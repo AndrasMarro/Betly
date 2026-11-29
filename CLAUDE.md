@@ -18,7 +18,9 @@ Spielgeld-Casino im Browser: Svelte 5 (Runes) + Vite + TypeScript, three.js r170
 ## Delegation
 - Opus (Hauptsitzung): Architektur, Plan, schwierige Entscheidungen, Review der Ergebnisse, Commit.
 - `scanner` (Haiku): Suchen, Fundstellen, Log- und Fehleranalyse. Zuerst ihn fragen, statt selbst viele Dateien zu lesen.
-- `implementer` (Sonnet): konkrete Code-/Config-Änderungen mit klarem Auftrag (Dateien, Ziel, Grenzen).
+- `world-3d` (Sonnet): Three.js-Szene, Materialien, Licht, Effekte, Blender-Skripte.
+- `builder` (Sonnet): UI, Svelte-Seiten/Komponenten, CSS, Audio-Modul.
+- `implementer` (Sonnet): sonstige konkrete Code-/Config-Änderungen.
 - `verifier` (Haiku): Checks, Build, Browser-Screenshots.
 - Nie zwei Agenten gleichzeitig an derselben Datei. Parallel nur bei getrennten Dateien.
 - Aufträge an Agenten kurz und vollständig: Ziel, Dateien, was nicht angefasst wird, wie geprüft wird.
