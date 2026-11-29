@@ -31,15 +31,19 @@
     card?.addEventListener('pointerenter', on); card?.addEventListener('pointerleave', off);
     const frame = () => {
       c.setTransform(dpr, 0, 0, dpr, 0, 0);
-      // dark cardboard floor, kraft cardboard walls, a thin box with an X
-      c.fillStyle = '#2a2018'; c.fillRect(0, 0, W, H);
-      c.fillStyle = 'rgba(255,220,170,.04)'; for (let x = 0; x < W; x += 6) c.fillRect(x, 0, 2.5, H);
-      c.fillStyle = 'rgba(0,0,0,.5)'; c.beginPath(); c.roundRect(4 * 30 + 5, 30 + 6, 30, 90, 3); c.roundRect(5 * 30 + 5, 3 * 30 + 6, 30, 30, 3); c.fill();
-      const g = c.createLinearGradient(120, 30, 180, 120); g.addColorStop(0, '#d9ab74'); g.addColorStop(1, '#b8854f');
-      c.fillStyle = g; c.beginPath(); c.roundRect(4 * 30 + 1, 30 + 1, 28, 88, 3); c.roundRect(5 * 30, 3 * 30 + 1, 29, 28, 3); c.fill();
-      c.fillStyle = 'rgba(120,80,40,.2)'; for (let k = 123; k < 179; k += 6) c.fillRect(k, 31, 2, k < 150 ? 88 : 58);
-      c.fillStyle = '#efe2c8'; c.beginPath(); c.roundRect(7 * 30 + 2, 5 * 30 + 2, 26, 26, 3); c.fill(); c.strokeStyle = '#1a130d'; c.lineWidth = 1.4; c.stroke();
-      c.strokeStyle = 'rgba(229,72,77,.8)'; c.lineWidth = 2; c.beginPath(); c.moveTo(218, 158); c.lineTo(232, 172); c.moveTo(232, 158); c.lineTo(218, 172); c.stroke();
+      // the toy diorama: sand play mat with a printed grid, slate-blue blocks, a coral foam block
+      c.fillStyle = '#e6d5b3'; c.fillRect(0, 0, W, H);
+      c.strokeStyle = 'rgba(120,95,60,.16)'; c.lineWidth = 1;
+      for (let x = 0; x <= W; x += 30) { c.beginPath(); c.moveTo(x + 0.5, 0); c.lineTo(x + 0.5, H); c.stroke(); }
+      for (let y = 0; y <= H; y += 30) { c.beginPath(); c.moveTo(0, y + 0.5); c.lineTo(W, y + 0.5); c.stroke(); }
+      const block = (x: number, y: number, top: string, side: string) => {
+        c.fillStyle = 'rgba(60,45,25,.22)'; c.beginPath(); c.roundRect(x + 5, y + 7, 28, 28, 6); c.fill();
+        c.fillStyle = side; c.beginPath(); c.roundRect(x + 1, y + 4, 28, 27, 6); c.fill();
+        c.fillStyle = top; c.beginPath(); c.roundRect(x + 1, y, 28, 25, 6); c.fill();
+        c.fillStyle = 'rgba(255,255,255,.35)'; c.beginPath(); c.roundRect(x + 4, y + 3, 22, 6, 3); c.fill();
+      };
+      for (const [x, y] of [[4, 1], [4, 2], [4, 3], [5, 3]]) block(x * 30, y * 30, '#9fb1d1', '#6f84aa');
+      block(7 * 30, 5 * 30, '#f39a80', '#c96a52');
       if (hot) t = Math.min(1.6, t + 0.012); else t = Math.max(0, t - 0.03);
       // the shell path: from the blue tank up to the block, bounce, down to the red one
       const k = Math.min(1, t), p1 = { x: 82, y: 150 }, p2 = { x: 118, y: 86 }, p3 = { x: 222, y: 110 };
@@ -322,8 +326,8 @@
   .splash i:nth-child(2) { animation-delay: 0.15s !important; } .splash i:nth-child(3) { animation-delay: 0.3s !important; }
   @keyframes rip { 0% { transform: scale(0.3); opacity: 1; } 100% { transform: scale(3.4); opacity: 0; } }
   @media (prefers-reduced-motion: reduce) { .naval .bship, .naval .dship, .hitf, .splash i { animation: none !important; } }
-  .art.tanks { background: linear-gradient(160deg, #5a3f24, #2c1d10); }
-  .tin { width: 300px; height: 210px; border-radius: 10px; box-shadow: 0 0 0 2px #8a6440, 0 16px 30px -12px rgba(0,0,0,.6); }
+  .art.tanks { background: radial-gradient(ellipse at 50% 30%, #2c3a5e, #141b2e 80%); }
+  .tin { width: 300px; height: 210px; border-radius: 12px; box-shadow: 0 0 0 5px #f6f1e7, 0 18px 34px -12px rgba(0,0,0,.7); }
   .art.doodle { background: radial-gradient(circle at 25% 20%, rgba(255,255,255,.16), transparent 45%), linear-gradient(160deg, #c79a62, #9c6c3a); }
   .kp { position: relative; width: 250px; height: 170px; }
   .kp .card { position: absolute; width: 118px; height: 88px; border-radius: 4px; background: #fffdf6; box-shadow: 0 10px 18px -8px rgba(0,0,0,.55); display: grid; place-items: center; transition: transform 0.6s var(--spring-smooth); }

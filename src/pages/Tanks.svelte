@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Pappkameraden: cardboard tanks in a big box. Clear every enemy tank of a mission without being hit; 20 missions,
+  // Pappkameraden: toy tanks in a tabletop diorama (drawn in 3D by lib/tanks3d.ts, 2D drawings as fallback). Clear every enemy tank of a mission without being hit; 20 missions,
   // then random ones. 3 lives, one more every 5 missions. Every round starts with a countdown; when you are hit your
   // tank blows up and the round starts over. The stake grows with every cleared mission and can be cashed out between
   // missions. Training: five short lessons to try the controls. Co-op: a friend in the room drives the orange tank;
@@ -14,6 +14,7 @@
   import { Room } from '../lib/net.svelte';
   import { newWorld, step, cleared as isCleared, wiped, goneSlots, enemyCount, missionMap, multFor, bonusLife, lessonWorld, lessonDone, LESSONS, NAMES, AW, AH, type World, type Input, type Kind } from '../games/tanks';
   import { drawStatic, drawWorld, drawAim, drawTank } from '../lib/tankDraw';
+  import { createView, tankPictures, type View3D } from '../lib/tanks3d';
   import { wallet, settle, stake as takeStake, fmt, settings } from '../lib/state.svelte';
   import { sfx, treads } from '../lib/sfx';
 
@@ -160,7 +161,8 @@
 
   // ---------- controls ----------
   const keys = new Set<string>();
-  let mouse = { x: AW / 2, y: AH / 2 };
+  // the cross hair in arena pixels, always kept inside the arena (no matter where the pointer is)
+  let aimPt = { x: AW / 2, y: AH / 2 };
   let fireQueued = false, mineQueued = false, fireN = 0, mineN = 0;
   let joy = $state({ on: false, x: 0, y: 0 });
   let touchUi = $state(false);
@@ -173,7 +175,7 @@
     if (keys.has('s') || keys.has('arrowdown')) my++;
     if (joy.on) { mx = joy.x; my = joy.y; }
     const me = (world?.tanks ?? []).find((t) => t.pid === room.myId) ?? snapMe();
-    const aim = me ? Math.atan2(mouse.y - me.y, mouse.x - me.x) : 0;
+    const aim = me ? Math.atan2(aimPt.y - me.y, aimPt.x - me.x) : 0;
     return { mx, my, aim, fire: fireQueued, mine: mineQueued };
   }
   const snapMe = () => snap?.tanks?.map(unpack).find((t: any) => t.pid === room.myId);
@@ -186,16 +188,69 @@
     if (!down || e.repeat || !playing()) return;
     if (k === ' ' || k === 'k' || k === 'shift') { mineQueued = true; mineN++; }
     if (k === 'j') { fireQueued = true; fireN++; }
-    if (k === 'p' && room.role === 'solo' && ['play', 'count'].includes(share.phase)) paused = !paused;
+    if (k === 'p' && room.role === 'solo' && ['play', 'count'].includes(share.phase)) { paused = !paused; if (!paused) lockPointer(); }
   }
-  let canvas: HTMLCanvasElement;
-  const toWorld = (e: PointerEvent | MouseEvent) => { const r = canvas.getBoundingClientRect(); return { x: ((e.clientX - r.left) / r.width) * AW, y: ((e.clientY - r.top) / r.height) * AH }; };
-  function pdown(e: PointerEvent) {
-    if (!playing()) return;
-    mouse = toWorld(e);
+
+  // ---------- pointer: the whole stage listens, the aim is clamped to the arena ----------
+  // In full screen the mouse is locked to the game (pointer lock): it moves a virtual cross hair that can never
+  // leave the arena or wander onto another monitor. Esc, leaving full screen, switching tabs or losing focus
+  // gives the mouse back, lets go of all keys and pauses a solo game; a click carries on.
+  let locked = $state(false);
+  const clampPt = (p: { x: number; y: number }) => ({ x: Math.max(4, Math.min(AW - 4, p.x)), y: Math.max(4, Math.min(AH - 4, p.y)) });
+  function toWorld(e: { clientX: number; clientY: number }) {
+    if (view) return view.pick(e.clientX, e.clientY);
+    // 2D fallback: the canvas is letterboxed (object-fit: contain), so map through the drawn area
+    const r = (canvas ?? stage!).getBoundingClientRect(), k = Math.min(r.width / AW, r.height / AH);
+    return clampPt({ x: (e.clientX - r.left - (r.width - AW * k) / 2) / k, y: (e.clientY - r.top - (r.height - AH * k) / 2) / k });
+  }
+  const onUi = (e: Event) => !!(e.target as HTMLElement).closest?.('button, a, input, label, dialog, .card, .stick');
+  function smove(e: PointerEvent) {
+    if (locked) {
+      const k = view ? view.unitsPerPx() : AW / Math.max(1, (canvas ?? stage!).clientWidth);
+      aimPt = clampPt({ x: aimPt.x + e.movementX * k, y: aimPt.y + e.movementY * k });
+    } else if (e.pointerType !== 'touch' || e.isPrimary) aimPt = toWorld(e);
+  }
+  function sdown(e: PointerEvent) {
+    if (!playing() || onUi(e)) return;
     if (e.pointerType === 'touch') touchUi = true;
+    if (paused && room.role === 'solo') { paused = false; lockPointer(); return; } // a click carries on
+    if (!locked) aimPt = toWorld(e);
+    if (e.pointerType === 'mouse') lockPointer();
     if (e.button === 2) { mineQueued = true; mineN++; } else { fireQueued = true; fireN++; }
   }
+  function lockPointer() {
+    if (!fs.on || touchUi || !stage || document.pointerLockElement === stage || !['play', 'count'].includes(share.phase)) return;
+    try { const p = stage.requestPointerLock() as unknown as Promise<void> | undefined; p?.catch?.(() => (locked = false)); } catch { locked = false; }
+  }
+  function unlockPointer() { if (document.pointerLockElement) document.exitPointerLock(); }
+  /** Let go of everything that is held: keys, the stick, queued shots. */
+  function release() { keys.clear(); joy = { on: false, x: 0, y: 0 }; fireQueued = mineQueued = false; }
+  function pauseSolo() { if (room.role === 'solo' && ['play', 'count'].includes(share.phase)) paused = true; }
+  $effect(() => {
+    const lockChange = () => {
+      const was = locked;
+      locked = !!stage && document.pointerLockElement === stage;
+      if (was && !locked) { release(); pauseSolo(); }
+    };
+    const hidden = () => { if (document.hidden) { release(); unlockPointer(); pauseSolo(); } };
+    const blur = () => { release(); pauseSolo(); };
+    const lockErr = () => (locked = false);
+    document.addEventListener('pointerlockchange', lockChange);
+    document.addEventListener('pointerlockerror', lockErr);
+    document.addEventListener('visibilitychange', hidden);
+    addEventListener('blur', blur);
+    return () => {
+      document.removeEventListener('pointerlockchange', lockChange);
+      document.removeEventListener('pointerlockerror', lockErr);
+      document.removeEventListener('visibilitychange', hidden);
+      removeEventListener('blur', blur);
+      unlockPointer();
+    };
+  });
+  // leaving full screen (Esc or the button) gives the mouse back and lets go of all keys
+  $effect(() => { if (!fs.on) untrack(() => { unlockPointer(); release(); }); });
+  // between rounds the mouse is free again
+  $effect(() => { if (share.phase !== 'play' && share.phase !== 'count') untrack(unlockPointer); });
   let stickEl = $state<HTMLElement>();
   function stick(e: PointerEvent) {
     if (e.type === 'pointerup' || e.type === 'pointercancel') { joy = { on: false, x: 0, y: 0 }; return; }
@@ -205,10 +260,7 @@
     joy = { on: true, x: l > 1 ? dx / l : dx, y: l > 1 ? dy / l : dy };
   }
 
-  // ---------- the loop ----------
-  let ctx: CanvasRenderingContext2D;
-  const stat = document.createElement('canvas');
-  let statFor: unknown = null, statScale = 0;
+  // ---------- the loop: the game ticks at 60 Hz, then one picture ----------
   let raf = 0, last = 0, acc = 0, lastSend = 0, sentGrid = -1, gridCopy: string[] | null = null, frames = 0;
   let hum: ReturnType<typeof treads> | null = null;
   function sound(e: string) {
@@ -221,7 +273,6 @@
     const dt = Math.min(0.05, (ts - (last || ts)) / 1000);
     last = ts;
     clock = performance.now();
-    if (!ctx) return;
     if (isHost && world && !paused) {
       acc += dt;
       while (acc >= 1 / 60) { tick(1 / 60); acc -= 1 / 60; }
@@ -284,7 +335,45 @@
       debris: (snap.debris ?? []).map((d: any[]) => ({ x: d[0], y: d[1], a: d[2], s: d[3], k: d[4] })),
     } as World);
   }
-  /** The static layer is drawn at the screen's resolution, so the cardboard stays crisp, also in full screen. */
+
+  // ---------- drawing: the three.js diorama, or the 2D drawings when WebGL is not available ----------
+  let glHost = $state<HTMLDivElement>();
+  let view: View3D | null = null;
+  let flat = $state(false);
+  $effect(() => {
+    const el = glHost;
+    if (!el) return;
+    let gone = false;
+    createView(el).then((v) => { if (gone) v.dispose(); else view = v; }).catch(() => { if (!gone) flat = true; });
+    return () => { gone = true; view?.dispose(); view = null; };
+  });
+  // the lobby shows a mission with its tanks looking around
+  let preview: World | null = null;
+  function lobbyWorld() {
+    preview ??= newWorld(2, ['me']);
+    preview.t += 0.016;
+    for (const t of preview.tanks) t.turret = t.body + Math.sin(preview.t * 0.8 + t.id) * 0.6;
+    return preview;
+  }
+  function render() {
+    const w = isHost ? world : guestWorld();
+    const shown = w ?? lobbyWorld();
+    const orange = w?.tanks.find((t) => t.team === 'p' && t.pid && t.pid !== share.hostPid);
+    const me = w?.tanks.find((t) => t.pid === room.myId && t.alive);
+    const aiming = !!me && share.phase === 'play' && !touchUi && !paused;
+    if (view) { view.render(shown, { p2Id: orange?.id ?? -1, aim: aiming ? { x: aimPt.x, y: aimPt.y, from: me } : null, idle: !w }); return; }
+    if (!ctx) return;
+    ctx.setTransform(scaleK, 0, 0, scaleK, 0, 0);
+    ensureStatic(shown, w ? (isHost ? w : JSON.stringify(w.grid)) : 'preview');
+    drawWorld(ctx, shown, stat, orange?.id ?? -1);
+    if (aiming && me) drawAim(ctx, me, aimPt.x, aimPt.y);
+  }
+  // 2D fallback: canvas sized to the arena shape inside the box, static layer drawn at that resolution
+  let canvas = $state<HTMLCanvasElement>();
+  let ctx: CanvasRenderingContext2D | null = null;
+  const stat = document.createElement('canvas');
+  let statFor: unknown = null, statScale = 0, scaleK = 1;
+  let boxW = $state(800), boxH = $state(560);
   function ensureStatic(w: World, key: unknown) {
     if (statScale !== scaleK) { stat.width = Math.round(AW * scaleK); stat.height = Math.round(AH * scaleK); statScale = scaleK; statFor = null; }
     if (key === statFor && !w.dirty) return;
@@ -293,35 +382,16 @@
     drawStatic(c, w);
     statFor = key; w.dirty = false;
   }
-  function render() {
-    const w = isHost ? world : guestWorld();
-    ctx.setTransform(scaleK, 0, 0, scaleK, 0, 0);
-    if (!w) { drawPreview(); return; }
-    ensureStatic(w, isHost ? w : JSON.stringify(w.grid));
-    const orange = w.tanks.find((t) => t.team === 'p' && t.pid && t.pid !== share.hostPid);
-    drawWorld(ctx, w, stat, orange?.id ?? -1);
-    const me = w.tanks.find((t) => t.pid === room.myId && t.alive);
-    if (me && share.phase === 'play' && !touchUi) drawAim(ctx, me, mouse.x, mouse.y);
-  }
-  let preview: World | null = null;
-  function drawPreview() {
-    preview ??= newWorld(2, ['me']);
-    ensureStatic(preview, 'preview');
-    preview.t += 0.016;
-    for (const t of preview.tanks) t.turret = t.body + Math.sin(preview.t * 0.8 + t.id) * 0.6;
-    drawWorld(ctx, preview, stat);
-  }
-  let boxW = $state(800);
-  let scaleK = 1;
   $effect(() => {
-    void boxW;
+    void [boxW, boxH];
     if (!canvas) return;
-    const dpr = devicePixelRatio || 1;
-    canvas.width = Math.round(boxW * dpr); canvas.height = Math.round((boxW * AH) / AW * dpr);
+    ctx = canvas.getContext('2d');
+    const dpr = devicePixelRatio || 1, wpx = Math.min(boxW, (boxH * AW) / AH);
+    canvas.width = Math.round(wpx * dpr); canvas.height = Math.round((wpx * AH) / AW * dpr);
     scaleK = canvas.width / AW;
   });
-  onMount(() => { ctx = canvas.getContext('2d')!; raf = requestAnimationFrame(loop); touchUi = matchMedia('(pointer: coarse)').matches; });
-  onDestroy(() => { cancelAnimationFrame(raf); hum?.stop(); room.leave(); if (fs.on) toggleFullscreen(null, false); });
+  onMount(() => { raf = requestAnimationFrame(loop); touchUi = matchMedia('(pointer: coarse)').matches; });
+  onDestroy(() => { cancelAnimationFrame(raf); hum?.stop(); room.leave(); unlockPointer(); if (fs.on) toggleFullscreen(null, false); });
 
   // ---------- bits for the screen ----------
   const ROSTER: [Kind, string, string][] = $derived([
@@ -336,6 +406,9 @@
     ['shadow', L('Der Schnellste: Raketen, Minen, Ausweichen.', 'The fastest: rockets, mines, dodging.'), '13'],
   ]);
   let rosterOpen = $state(false);
+  // the enemy list shows the 3D models, rendered once as pictures
+  let pics = $state<Record<string, string>>({});
+  $effect(() => { if (rosterOpen && !Object.keys(pics).length) untrack(() => tankPictures(ROSTER.map((r) => r[0])).then((p) => (pics = p))); });
   function modal(d: HTMLDialogElement) {
     d.showModal();
     const click = (e: MouseEvent) => { if (e.target === d) d.close(); };
@@ -398,9 +471,12 @@
       {/if}
     </aside>
 
-    <div class="stage" class:full={fs.on} bind:this={stage}>
-      <div class="arena" bind:clientWidth={boxW} class:live={share.phase === 'play'}>
-        <canvas bind:this={canvas} onpointerdown={pdown} onpointermove={(e) => (mouse = toWorld(e))} oncontextmenu={(e) => e.preventDefault()}></canvas>
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="stage" class:full={fs.on} class:aiming={share.phase === 'play' && !touchUi && !paused} bind:this={stage}
+      onpointermove={smove} onpointerdown={sdown} oncontextmenu={(e) => playing() && e.preventDefault()}>
+      <div class="arena" bind:clientWidth={boxW} bind:clientHeight={boxH}>
+        <div class="gl" bind:this={glHost}></div>
+        {#if flat}<canvas class="flat" bind:this={canvas}></canvas>{/if}
 
         <div class="hud">
           {#if inGame}
@@ -457,7 +533,7 @@
             <span>{L('Räum jede Mission, ohne getroffen zu werden.', 'Clear every mission without being hit.')}</span>
           </div>
         {/if}
-        {#if paused}<div class="banner"><b>{L('Pause', 'Paused')}</b><span>P</span></div>{/if}
+        {#if paused}<div class="banner" in:scale={{ start: 0.9, duration: 300 }}><b>{L('Pause', 'Paused')}</b><span>{touchUi ? L('Tippen zum Weiterspielen', 'Tap to carry on') : L('Klick oder P zum Weiterspielen', 'Click or P to carry on')}</span></div>{/if}
         {#if touchUi && share.phase === 'play'}
           <div class="stick" bind:this={stickEl} onpointerdown={stick} onpointermove={stick} onpointerup={stick} onpointercancel={stick} role="presentation"><i style="transform: translate({joy.x * 30}px, {joy.y * 30}px)"></i></div>
           <button class="minebtn" onpointerdown={(e) => { e.stopPropagation(); mineQueued = true; mineN++; }}>💣</button>
@@ -472,7 +548,7 @@
     <header><h2>{L('Die Gegner', 'The enemies')}</h2><button class="x" onclick={() => (rosterOpen = false)} aria-label="×">×</button></header>
     <div class="grid">
       {#each ROSTER as [k, txt, from], i}
-        <div class="rc" style="--i:{i}"><canvas use:rosterArt={k}></canvas><div><b>{NAMES[k][settings.lang === 'de' ? 0 : 1]}</b><small>{txt}</small><em class="mono">{L('ab Mission', 'from mission')} {from}</em></div></div>
+        <div class="rc" style="--i:{i}">{#if pics[k]}<img src={pics[k]} alt="" />{:else}<canvas use:rosterArt={k}></canvas>{/if}<div><b>{NAMES[k][settings.lang === 'de' ? 0 : 1]}</b><small>{txt}</small><em class="mono">{L('ab Mission', 'from mission')} {from}</em></div></div>
       {/each}
     </div>
   </dialog>
@@ -503,17 +579,22 @@
   .keys { display: grid; gap: 6px; font-size: 0.8rem; color: var(--muted); }
   kbd { font: 600 0.68rem 'Geist Mono Variable', monospace; padding: 2px 6px; border-radius: 5px; background: var(--surface-2); color: var(--text); }
 
-  /* the stage is what goes full screen: the box sits in the middle, as big as the screen allows */
-  .stage { padding: 12px; border-radius: 26px; background: linear-gradient(160deg, #5a3f24, #2c1d10); box-shadow: inset 0 0 0 1px rgba(255,220,170,.2), 0 30px 60px -30px rgba(0,0,0,.7); }
-  .stage.full { display: grid; place-items: center; padding: 0; border-radius: 0; background: radial-gradient(ellipse at 50% 40%, #3a2817, #120b05 75%); }
-  .stage.full .arena { width: min(100vw - 24px, (100vh - 24px) * 800 / 560); border-radius: 10px; }
-  .arena { position: relative; width: 100%; aspect-ratio: 800 / 560; border-radius: 14px; overflow: hidden; box-shadow: inset 0 0 0 3px #1a120a, 0 0 0 2px #8a6440; }
-  .arena canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
-  .arena.live canvas { cursor: none; }
+  /* the stage is what goes full screen. In full screen it covers the whole screen without any border: the 3D
+     camera fits the arena into any screen shape and the table fills the rest, so the pointer is always over the game */
+  .stage { position: relative; border-radius: 26px; overflow: hidden; background: #1e2740; box-shadow: 0 30px 60px -30px rgba(0,0,0,.7), inset 0 0 0 1px rgba(255,255,255,.06); touch-action: none; user-select: none; }
+  .stage.full { position: fixed; inset: 0; width: 100vw; height: 100vh; max-width: none; border-radius: 0; box-shadow: none; overflow: hidden; }
+  .stage:fullscreen::backdrop { background: #1e2740; }
+  .stage.aiming { cursor: none; }
+  .stage.aiming :global(button) { cursor: pointer; }
+  .arena { position: relative; width: 100%; aspect-ratio: 16 / 10; overflow: hidden; }
+  .stage.full .arena { width: 100%; height: 100%; aspect-ratio: auto; }
+  .gl { position: absolute; inset: 0; }
+  .gl :global(canvas) { display: block; }
+  .flat { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; touch-action: none; }
   .hud { position: absolute; left: 10px; right: 10px; top: 10px; display: flex; gap: 8px; align-items: center; pointer-events: none; z-index: 2; }
   .hud > :global(*) { pointer-events: auto; }
   .hud .sp { flex: 1; }
-  .pill { display: flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 12px; background: rgba(26,19,13,.72); color: #f3e6cf; backdrop-filter: blur(4px); box-shadow: inset 0 0 0 1px rgba(255,220,170,.18); font-size: 0.85rem; }
+  .pill { display: flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 12px; background: rgba(16,22,40,.66); color: #f3e6cf; backdrop-filter: blur(4px); box-shadow: inset 0 0 0 1px rgba(255,255,255,.14); font-size: 0.85rem; }
   .pill small { font-size: 0.62rem; letter-spacing: 0.08em; text-transform: uppercase; color: #c9b08a; }
   .pill .gold { color: #f3d488; }
   .pill.lives { gap: 2px; padding: 3px 8px; min-height: 30px; }
@@ -534,7 +615,7 @@
   .card .muted { color: #6b5a48; }
   .card .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   .card .btn:not(.primary) { background: #fffaf0; color: #2b1d10; border-color: rgba(0,0,0,.15); }
-  .lobbycta { position: absolute; left: 50%; bottom: 22px; translate: -50% 0; display: grid; justify-items: center; gap: 2px; padding: 10px 22px; border-radius: 14px; background: rgba(26,19,13,.75); color: #f3e6cf; box-shadow: inset 0 0 0 1px rgba(255,220,170,.2); text-align: center; pointer-events: none; }
+  .lobbycta { position: absolute; left: 50%; bottom: 22px; translate: -50% 0; display: grid; justify-items: center; gap: 2px; padding: 10px 22px; border-radius: 14px; background: rgba(16,22,40,.7); color: #f3e6cf; box-shadow: inset 0 0 0 1px rgba(255,220,170,.2); text-align: center; pointer-events: none; }
   .lobbycta b { font-size: 1.2rem; }
   .lobbycta span { font-size: 0.85rem; color: #c9b08a; }
   .stick { position: absolute; left: 18px; bottom: 18px; width: 120px; height: 120px; border-radius: 50%; background: rgba(243,230,207,.12); box-shadow: inset 0 0 0 2px rgba(243,230,207,.4); display: grid; place-items: center; touch-action: none; z-index: 3; }
@@ -542,7 +623,7 @@
   .minebtn { position: absolute; right: 18px; bottom: 18px; width: 72px; height: 72px; border-radius: 50%; border: 0; background: rgba(245,217,10,.9); font-size: 1.8rem; box-shadow: 0 6px 14px rgba(0,0,0,.35); z-index: 3; }
   .minebtn:active { transform: scale(0.92); }
 
-  .roster { width: min(820px, calc(100vw - 24px)); max-height: 86dvh; padding: 0; border: 0; border-radius: 22px; background: #2a2018; color: #f3e6cf; box-shadow: 0 40px 80px -20px rgba(0,0,0,.7), inset 0 0 0 1px rgba(255,220,170,.2); }
+  .roster { width: min(820px, calc(100vw - 24px)); max-height: 86dvh; padding: 0; border: 0; border-radius: 22px; background: #1e2740; color: #f3e6cf; box-shadow: 0 40px 80px -20px rgba(0,0,0,.7), inset 0 0 0 1px rgba(255,220,170,.2); }
   .roster::backdrop { background: rgba(0,0,0,.55); backdrop-filter: blur(4px); }
   .roster[open] { animation: pop 0.45s var(--spring-snappy); }
   @keyframes pop { from { opacity: 0; transform: translateY(10px) scale(0.97); } }
@@ -551,7 +632,7 @@
   .roster .x { width: 36px; height: 36px; border-radius: 50%; border: 1px solid rgba(255,220,170,.3); background: none; color: inherit; font-size: 1.3rem; }
   .roster .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; padding: 8px 20px 20px; }
   .rc { display: flex; gap: 8px; align-items: center; padding: 8px 10px; border-radius: 14px; background: rgba(243,230,207,.95); color: #2b1d10; animation: rise 0.45s var(--spring-snappy) calc(var(--i) * 50ms) backwards; }
-  .rc canvas { width: 52px; height: 52px; flex: none; border-radius: 10px; background: #2a2018; }
+  .rc canvas, .rc img { width: 56px; height: 56px; flex: none; border-radius: 12px; background: #1e2740; object-fit: cover; }
   .rc div { display: grid; gap: 1px; min-width: 0; }
   .rc b { font-size: 0.92rem; }
   .rc small { font-size: 0.74rem; color: #5b4a38; line-height: 1.25; }

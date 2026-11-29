@@ -3,6 +3,7 @@
   import { onDestroy, onMount } from 'svelte';
   import { newWorld, step, trace, T, AW, AH, type World, type Input } from '../games/tanks';
   import { drawStatic, drawWorld } from '../lib/tankDraw';
+  import { createView, type View3D } from '../lib/tanks3d';
   let { n }: { n: number } = $props();
   const open = (rows: Record<number, string>) => Array.from({ length: 14 }, (_, y) => rows[y] ?? '....................');
   type Scene = { map: string[]; len: number; cx: number; start?: number; setup?: (w: World) => void; input: (t: number, w: World) => Partial<Input> };
@@ -22,20 +23,23 @@
     { map: open({ 2: '....#.........#.....', 6: '..P.................', 9: '..........w.........', 10: '....#.........#.....' }), len: 6, start: 2, cx: 8,
       input: (t) => ({ aim: Math.sin(t) * 0.5, mx: 0, my: 0 }) },
   ];
-  let cv: HTMLCanvasElement, raf = 0;
+  let cv: HTMLCanvasElement, host: HTMLDivElement, raf = 0, view: View3D | null = null, gone = false;
   const stat = document.createElement('canvas');
-  onMount(() => {
-    const sc = SCENES[n], ctx = cv.getContext('2d')!, dpr = devicePixelRatio || 1;
-    const W = cv.clientWidth, H = cv.clientHeight, k = W / (11 * T);
-    cv.width = W * dpr; cv.height = H * dpr;
-    stat.width = AW * k * dpr; stat.height = AH * k * dpr;
+  onMount(async () => {
+    const sc = SCENES[n];
+    // the films use the same 3D diorama as the game; without WebGL they fall back to the drawings
+    try { view = await createView(host); } catch { view = null; }
+    if (gone) { view?.dispose(); return; }
+    const ctx = view ? null : cv.getContext('2d')!, dpr = devicePixelRatio || 1;
+    const W = cv.clientWidth || host.clientWidth, H = cv.clientHeight || host.clientHeight, k = W / (11 * T);
+    if (ctx) { cv.width = W * dpr; cv.height = H * dpr; stat.width = AW * k * dpr; stat.height = AH * k * dpr; }
     let w: World, t = 0, last = 0, camY = 6.5 * T;
     const reset = () => {
       w = newWorld(0, ['me'], [], Math.random, sc.map);
       w.t = sc.start ?? 0;
       for (const e of w.tanks) if (e.team === 'e') e.cool = 99;
       sc.setup?.(w);
-      const c = stat.getContext('2d')!; c.setTransform(k * dpr, 0, 0, k * dpr, 0, 0); drawStatic(c, w); w.dirty = false;
+      if (ctx) { const c = stat.getContext('2d')!; c.setTransform(k * dpr, 0, 0, k * dpr, 0, 0); drawStatic(c, w); w.dirty = false; }
       t = 0;
     };
     reset();
@@ -45,23 +49,27 @@
       t += dt;
       const i = sc.input(t, w);
       step(w, dt, { me: { mx: 0, my: 0, aim: 0, fire: false, mine: false, ...i } });
-      if (w.dirty) { const c = stat.getContext('2d')!; c.setTransform(k * dpr, 0, 0, k * dpr, 0, 0); drawStatic(c, w); w.dirty = false; }
-      // show the middle band of the box
       // the camera looks at the scene's middle and follows the player up and down
       const me = w.tanks.find((x) => x.pid === 'me');
       camY += ((me ? me.y : 6.5 * T) - camY) * 0.08;
-      const left = Math.max(0, Math.min(AW - W / k, sc.cx * T - W / k / 2)), top = Math.max(0, Math.min(AH - H / k, camY - H / k / 2));
-      ctx.setTransform(k * dpr, 0, 0, k * dpr, -left * k * dpr, -top * k * dpr);
-      drawWorld(ctx, w, stat);
+      if (view) { view.render(w, { focus: { x: sc.cx * T, y: camY, w: 11 * T } }); }
+      else if (ctx) {
+        if (w.dirty) { const c = stat.getContext('2d')!; c.setTransform(k * dpr, 0, 0, k * dpr, 0, 0); drawStatic(c, w); w.dirty = false; }
+        const left = Math.max(0, Math.min(AW - W / k, sc.cx * T - W / k / 2)), top = Math.max(0, Math.min(AH - H / k, camY - H / k / 2));
+        ctx.setTransform(k * dpr, 0, 0, k * dpr, -left * k * dpr, -top * k * dpr);
+        drawWorld(ctx, w, stat);
+      }
       if (t > sc.len) reset();
     };
     raf = requestAnimationFrame(frame);
   });
-  onDestroy(() => cancelAnimationFrame(raf));
+  onDestroy(() => { gone = true; cancelAnimationFrame(raf); view?.dispose(); view = null; });
 </script>
 
-<canvas bind:this={cv} class="tscene"></canvas>
+<div bind:this={host} class="tscene"></div>
+<canvas bind:this={cv} class="tscene flat"></canvas>
 
 <style>
   .tscene { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .flat { pointer-events: none; }
 </style>
