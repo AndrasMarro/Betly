@@ -193,7 +193,7 @@ export function buildArena(THREE: THREE, RoundedBoxGeometry: RoundedBox, RoomEnv
 
   const floorMid = new THREE.Color(WOOD.floorLight).lerp(new THREE.Color(WOOD.floorDark), 0.35);
   return {
-    halfW: trayW / 2 + 0.15, halfD: trayD / 2 + 0.15, bottom: trayBottom, top: 1.15, floorMid,
+    halfW: trayW / 2 + 0.15, halfD: trayD / 2 + 0.15, bottom: trayBottom, top: F.height + 0.25, floorMid,
     setDistance(d: number) { fog.near = d * 1.25; fog.far = d * 2.8; },
     dispose() { owned.forEach((o) => o.dispose()); key.shadow.map?.dispose(); },
   };

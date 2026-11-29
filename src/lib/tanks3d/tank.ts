@@ -1,5 +1,6 @@
 // The 3D toy tank: running gear, hull, turret and gun, painted per kind (theme.ts: TANK and TANK_PAINT).
-// Built from shared geometry once per view; every tank gets its own materials (the phantom fades on its own).
+// Built from shared geometry once per view; tanks of the same paint share their materials (only the phantom, which fades, and the
+// tread belts, whose texture rolls, are per tank).
 //
 //   root (position + body angle)
 //   ├─ tracks left/right: rubber belt with rolling lugs, road wheels with spinning hubs, sprockets, fenders, skirts
@@ -33,12 +34,13 @@ export function gunGeometry() {
   return { muzzle: (TANK.turretRadius * 0.7 + TANK.barrelLength + 0.03) * TANK.scale, height: TANK.barrelHeight * TANK.scale };
 }
 
-export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox) {
+export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGeometries: typeof import('three/examples/jsm/utils/BufferGeometryUtils.js').mergeGeometries) {
   const owned: { dispose(): void }[] = [];
   const keep = <X extends { dispose(): void }>(x: X) => (owned.push(x), x);
   const K = TANK, R = K.turretRadius, xs = K.hullLength / 2, gz = K.trackGap / 2, top = K.hullTop;
   const axisX = (g: THREE_NS.BufferGeometry) => g.rotateZ(-Math.PI / 2); // cylinder along +X
   const axisZ = (g: THREE_NS.BufferGeometry) => g.rotateX(Math.PI / 2); // cylinder along Z (wheels)
+  const M4 = new THREE.Matrix4(), Q4 = new THREE.Quaternion(), V3 = new THREE.Vector3(), ONE = new THREE.Vector3(1, 1, 1), AZ = new THREE.Vector3(0, 0, 1); // scratch for the wheel update
 
   // ---------- shared geometry ----------
   const G = {
@@ -109,55 +111,92 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox) {
     for (let x = -16; x < 80; x += 16) { c.beginPath(); c.moveTo(x, 16); c.lineTo(x + 8, 16); c.lineTo(x + 16, 0); c.lineTo(x + 8, 0); c.fill(); }
   }));
 
-  function make(kind: Kind, p2 = false): TankModel {
-    const paint: TankPaint = TANK_PAINT[p2 ? 'player2' : kind] ?? TANK_PAINT.patrol;
+  // ---------- materials: one set per paint, shared by every tank wearing it (clear coat only on the lacquered parts) ----------
+  type Pal = { mats: THREE_NS.Material[]; body: THREE_NS.Material; bodyFacets: THREE_NS.Material; shade: THREE_NS.Material; shadeFacets: THREE_NS.Material; trim: THREE_NS.Material; rubber: THREE_NS.Material; barrel: THREE_NS.Material; steel: THREE_NS.Material; gun: THREE_NS.Material; dark: THREE_NS.Material; lamp: THREE_NS.Material; lens: THREE_NS.Material; skirt: THREE_NS.Material; accent: THREE_NS.Material };
+  function palette(paint: TankPaint): Pal {
     const mats: THREE_NS.Material[] = [];
     const mat = <M extends THREE_NS.Material>(m: M) => (mats.push(m), m);
     const P = K.paint;
     const plastic = (color: string, flat = false) => mat(new THREE.MeshPhysicalMaterial({ color, roughness: P.roughness, metalness: P.metalness, clearcoat: P.clearcoat, clearcoatRoughness: P.clearcoatRoughness, flatShading: flat }));
-    const body = plastic(paint.body), bodyFacets = plastic(paint.body, true), shade = plastic(paint.shade), shadeFacets = plastic(paint.shade, true), trim = plastic(paint.trim);
-    const rubber = mat(new THREE.MeshStandardMaterial({ color: K.rubber.color, roughness: K.rubber.roughness }));
-    const barrelMat = mat(new THREE.MeshStandardMaterial({ color: K.barrel.color, roughness: K.barrel.roughness, metalness: K.barrel.metalness }));
-    const steel = mat(new THREE.MeshStandardMaterial({ color: K.steel.color, roughness: K.steel.roughness, metalness: K.steel.metalness, flatShading: true }));
-    const gun = mat(new THREE.MeshStandardMaterial({ color: K.gunMetal.color, roughness: K.gunMetal.roughness, metalness: K.gunMetal.metalness }));
-    const dark = mat(new THREE.MeshBasicMaterial({ color: '#0b0c10' }));
-    const lamp = mat(new THREE.MeshStandardMaterial({ color: K.light, emissive: K.light, emissiveIntensity: 0.55, roughness: 0.3 }));
+    const body = plastic(paint.body);
     const lensColor = paint.deco === 'spikes' ? '#ff3355' : paint.deco === 'ghost' ? '#b79bff' : K.lens;
-    const lens = mat(new THREE.MeshStandardMaterial({ color: lensColor, emissive: lensColor, emissiveIntensity: 0.8, roughness: 0.2 }));
+    return {
+      mats, body, bodyFacets: plastic(paint.body, true), shade: plastic(paint.shade), shadeFacets: plastic(paint.shade, true), trim: plastic(paint.trim),
+      rubber: mat(new THREE.MeshStandardMaterial({ color: K.rubber.color, roughness: K.rubber.roughness })),
+      barrel: mat(new THREE.MeshStandardMaterial({ color: K.barrel.color, roughness: K.barrel.roughness, metalness: K.barrel.metalness })),
+      steel: mat(new THREE.MeshStandardMaterial({ color: K.steel.color, roughness: K.steel.roughness, metalness: K.steel.metalness, flatShading: true })),
+      gun: mat(new THREE.MeshStandardMaterial({ color: K.gunMetal.color, roughness: K.gunMetal.roughness, metalness: K.gunMetal.metalness })),
+      dark: mat(new THREE.MeshBasicMaterial({ color: '#0b0c10' })),
+      lamp: mat(new THREE.MeshStandardMaterial({ color: K.light, emissive: K.light, emissiveIntensity: 0.55, roughness: 0.3 })),
+      lens: mat(new THREE.MeshStandardMaterial({ color: lensColor, emissive: lensColor, emissiveIntensity: 0.8, roughness: 0.2 })),
+      skirt: paint.deco === 'hazard' ? mat(new THREE.MeshStandardMaterial({ map: hazardTex, roughness: 0.45 })) : body,
+      accent: paint.deco === 'beacon' ? mat(new THREE.MeshStandardMaterial({ color: '#ffb020', emissive: '#ff9a00', emissiveIntensity: 0.9, roughness: 0.3 }))
+        : paint.deco === 'crown' ? mat(new THREE.MeshStandardMaterial({ color: paint.trim, roughness: 0.28, metalness: 0.55, side: THREE.DoubleSide })) : body, // the beacon lamp / the crown's gold
+    };
+  }
+  const palettes = new Map<string, Pal>();
+  // contact shadow: multiplies the floor dark where the tank stands (alpha map = the blurred shape)
+  const newShadow = () => maskByHoles(THREE, new THREE.MeshBasicMaterial({ color: '#000', alphaMap: shadowTex, transparent: true, opacity: K.shadow.strength, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }));
+  const sharedShadow = newShadow();
+
+  function make(kind: Kind, p2 = false): TankModel {
+    const paint: TankPaint = TANK_PAINT[p2 ? 'player2' : kind] ?? TANK_PAINT.patrol;
+    // the phantom fades, so it needs materials of its own; everybody else shares the set of their paint
+    const own = !!SPEC[kind]?.stealth, key = p2 ? 'player2' : kind;
+    let pal = own ? undefined : palettes.get(key);
+    if (!pal) { pal = palette(paint); if (!own) palettes.set(key, pal); }
+    const mats: THREE_NS.Material[] = own ? [...pal.mats] : []; // what this tank owns (and fades)
+    const { body, bodyFacets, shade, shadeFacets, trim, rubber, steel, gun, dark, lamp, lens } = pal, barrelMat = pal.barrel, skirtMat = pal.skirt;
     const tread = treadTex.clone(); tread.needsUpdate = true;
-    const belt = mat(new THREE.MeshStandardMaterial({ map: tread, roughness: K.rubber.roughness }));
-    const skirtMat = paint.deco === 'hazard' ? mat(new THREE.MeshStandardMaterial({ map: hazardTex, roughness: 0.45 })) : body;
+    const belt = new THREE.MeshStandardMaterial({ map: tread, roughness: K.rubber.roughness });
+    mats.push(belt);
 
     const root = new THREE.Group();
     root.scale.setScalar(K.scale);
-    // contact shadow: multiplies the floor dark where the tank stands (alpha map = the blurred shape)
-    const shadowMat = maskByHoles(THREE, new THREE.MeshBasicMaterial({ color: '#000', alphaMap: shadowTex, transparent: true, opacity: K.shadow.strength, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }));
+    const shadowMat = own ? newShadow() : sharedShadow;
     const decal = new THREE.Mesh(shadowGeo, shadowMat);
     decal.position.y = 0.006; decal.renderOrder = 2;
     root.add(decal);
-    const meshes: THREE_NS.Mesh[] = [];
+    const meshes: THREE_NS.Mesh[] = []; // built one by one, then merged per material at the end (see "merge" below): few draw calls
     const add = (geo: THREE_NS.BufferGeometry, m: THREE_NS.Material, x: number, y: number, z: number, parent: THREE_NS.Object3D = root) => {
       const mesh = new THREE.Mesh(geo, m); mesh.position.set(x, y, z); mesh.castShadow = true; mesh.receiveShadow = true; parent.add(mesh); meshes.push(mesh); return mesh;
     };
 
     // ---------- running gear ----------
-    const spinners: THREE_NS.Object3D[] = [];
+    // the tyres are round and stay put; hubs, sprockets and their bolts turn, so they are instanced (three draws for all of them) and turned together
+    type Spin = { x: number; y: number; z: number; ox: number }; // centre and the offset of a bolt from the axle
+    const hubs: Spin[] = [], sprockets: Spin[] = [], bolts: Spin[] = [];
     const th = K.trackHeight, tw = K.trackWidth;
     for (const side of [-1, 1]) {
       const z = side * gz, out = side * (gz + tw / 2 + 0.004);
       add(G.belt, belt, 0, th / 2 + 0.004, z);
       for (let i = 0; i < K.wheels; i++) {
-        const x = -K.trackLength * 0.32 + (i * K.trackLength * 0.64) / Math.max(1, K.wheels - 1);
-        const wheel = new THREE.Group(); wheel.position.set(x, K.wheelRadius + 0.03, out); root.add(wheel); spinners.push(wheel);
-        add(G.tire, rubber, 0, 0, 0, wheel); add(G.hub, steel, 0, 0, side * 0.002, wheel); add(G.bolt, gun, K.wheelRadius * 0.32, 0, side * 0.004, wheel);
+        const x = -K.trackLength * 0.32 + (i * K.trackLength * 0.64) / Math.max(1, K.wheels - 1), y = K.wheelRadius + 0.03;
+        add(G.tire, rubber, x, y, out);
+        hubs.push({ x, y, z: out + side * 0.002, ox: 0 }); bolts.push({ x, y, z: out + side * 0.004, ox: K.wheelRadius * 0.32 });
       }
       for (const end of [-1, 1]) {
-        const s = new THREE.Group(); s.position.set(end * K.trackLength * 0.44, th * 0.56, out); root.add(s); spinners.push(s);
-        add(G.sprocket, steel, 0, 0, 0, s); add(G.bolt, gun, K.wheelRadius * 0.5, 0, side * 0.004, s);
+        const x = end * K.trackLength * 0.44, y = th * 0.56;
+        sprockets.push({ x, y, z: out, ox: 0 }); bolts.push({ x, y, z: out + side * 0.004, ox: K.wheelRadius * 0.5 });
       }
       add(G.fender, shade, 0, th + 0.025, z);
       add(G.skirt, skirtMat, -0.02, th - 0.015, side * (gz + tw / 2 + 0.03));
     }
+    const spinMeshes = ([[G.hub, steel, hubs], [G.sprocket, steel, sprockets], [G.bolt, gun, bolts]] as const).map(([geo, m, list]) => {
+      const im = new THREE.InstancedMesh(geo, m, list.length); im.frustumCulled = false; im.receiveShadow = true; root.add(im);
+      return { im, list };
+    });
+    let spin = 0;
+    const turnWheels = () => {
+      const c = Math.cos(spin), sn = Math.sin(spin);
+      Q4.setFromAxisAngle(AZ, spin);
+      for (let k = 0; k < spinMeshes.length; k++) {
+        const { im, list } = spinMeshes[k];
+        for (let i = 0; i < list.length; i++) im.setMatrixAt(i, M4.compose(V3.set(list[i].x + list[i].ox * c, list[i].y + list[i].ox * sn, list[i].z), Q4, ONE));
+        im.instanceMatrix.needsUpdate = true;
+      }
+    };
+    turnWheels();
 
     // ---------- hull ----------
     add(G.tub, shade, 0, 0.17, 0);
@@ -208,7 +247,7 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox) {
     if (d === 'star') add(G.star, trim, 0.1, topY + 0.03, -0.02, turret);
     if (d === 'target') { add(G.torus, trim, 0.06, topY + 0.03, 0, turret); add(G.dot, trim, 0.06, topY + 0.03, 0, turret); }
     if (d === 'patch') for (const [x, z] of [[-0.25, 0.22], [0.2, -0.24], [-0.05, -0.27]]) add(G.patch, shade, x, top + 0.008, z).rotation.y = x * 3;
-    if (d === 'beacon') add(G.beacon, mat(new THREE.MeshStandardMaterial({ color: '#ffb020', emissive: '#ff9a00', emissiveIntensity: 0.9, roughness: 0.3 })), 0.08, topY + 0.06, 0.1, turret);
+    if (d === 'beacon') add(G.beacon, pal.accent, 0.08, topY + 0.06, 0.1, turret);
     if (d === 'pods') for (const side of [-1, 1]) {
       const pod = add(G.pod, shade, 0.02, gy + 0.02, side * (R + 0.06), turret);
       for (const [py, pz] of [[0.025, 0.025], [0.025, -0.025], [-0.025, 0.025], [-0.025, -0.025]]) add(G.podHole, dark, 0.101, py, pz, pod).castShadow = false;
@@ -216,7 +255,7 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox) {
     if (d === 'stripes') for (const z of [-0.09, 0.09]) add(G.racing, trim, -0.01, top + 0.006, z);
     if (d === 'scope') { const s = add(G.scope, gun, 0.06, topY + 0.07, R * 0.5, turret); add(G.lens, lens, 0.13, 0, 0, s); }
     if (d === 'crown') {
-      const gold = mat(new THREE.MeshStandardMaterial({ color: paint.trim, roughness: 0.28, metalness: 0.55, side: THREE.DoubleSide }));
+      const gold = pal.accent;
       const crown = add(G.crown, gold, 0.09, topY + 0.04, -0.02, turret);
       for (let i = 0; i < 5; i++) { const a = (i / 5) * Math.PI * 2 + Math.PI / 2; add(G.crownTip, gold, Math.cos(a) * 0.066, 0.045, Math.sin(a) * 0.066, crown); }
       const flag = add(G.flag, gold, -R * 0.62 - 0.08, topY + 0.28, -R * 0.42, turret);
@@ -228,6 +267,32 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox) {
       for (const x of [-0.08, 0.08]) add(G.spike, gun, K.trackLength / 2 + 0.02, th * 0.75, side * gz + x * 0.5);
     }
 
+    // ---------- merge: every static part with the same material and shadow flag in one group becomes one mesh ----------
+    // (a tank was ~70 meshes, now ~25; the turret and the gun stay separate groups because they move)
+    const dyn: THREE_NS.Object3D[] = [root, turret, gunGroup];
+    root.updateMatrixWorld(true);
+    const buckets = new Map<string, { g: THREE_NS.Object3D; m: THREE_NS.Material; cast: boolean; geos: THREE_NS.BufferGeometry[] }>();
+    for (const m of meshes) {
+      let g: THREE_NS.Object3D | null = m.parent;
+      while (g && !dyn.includes(g)) g = g.parent;
+      const mat = m.material as THREE_NS.Material, k = `${g!.id}|${mat.uuid}|${m.castShadow}`;
+      let b = buckets.get(k);
+      if (!b) buckets.set(k, (b = { g: g!, m: mat, cast: m.castShadow, geos: [] }));
+      const geo = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone(); // the merge needs all indexed or none
+      b.geos.push(geo.applyMatrix4(M4.copy(g!.matrixWorld).invert().multiply(m.matrixWorld)));
+    }
+    for (const m of meshes) m.removeFromParent();
+    meshes.length = 0;
+    const merged: THREE_NS.BufferGeometry[] = [];
+    for (const b of buckets.values()) {
+      const geo = mergeGeometries(b.geos)!;
+      b.geos.forEach((x) => x.dispose());
+      merged.push(geo);
+      const mesh = new THREE.Mesh(geo, b.m); mesh.castShadow = b.cast; mesh.receiveShadow = true; b.g.add(mesh); meshes.push(mesh);
+    }
+
+    const casters = meshes.filter((m) => m.castShadow); // the phantom stops casting while it is faded out
+
     // ---------- moving ----------
     let kick = 0, lastRolled = 0;
     return {
@@ -238,7 +303,7 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox) {
         tread.offset.x = -((rolled * 3) / K.trackLength) % 1; // the tread texture repeats 3 times along the belt
         const turn = (rolled - lastRolled) / K.wheelRadius;
         lastRolled = rolled;
-        if (turn) for (const s of spinners) s.rotation.z -= turn;
+        if (turn) { spin -= turn; turnWheels(); }
         kick = Math.max(0, kick - dt * 6);
         gunGroup.position.x = -K.recoil * (kick * kick * (3 - 2 * kick)); // smooth return
       },
@@ -249,13 +314,13 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox) {
           if (m.transparent === see) { m.transparent = !see; m.needsUpdate = true; } // three only swaps the opaque shader on needsUpdate
           m.opacity = a; m.depthWrite = see;
         }
-        for (const m of meshes) m.castShadow = a > 0.5;
+        for (const m of casters) m.castShadow = a > 0.5;
         shadowMat.opacity = K.shadow.strength * a;
       },
-      dispose() { mats.forEach((m) => m.dispose()); shadowMat.dispose(); tread.dispose(); },
+      dispose() { mats.forEach((m) => m.dispose()); merged.forEach((g) => g.dispose()); spinMeshes.forEach((s) => s.im.dispose()); if (own) shadowMat.dispose(); tread.dispose(); },
     };
   }
-  return { make, dispose: () => owned.forEach((o) => o.dispose()) };
+  return { make, dispose: () => { for (const p of palettes.values()) p.mats.forEach((m) => m.dispose()); sharedShadow.dispose(); owned.forEach((o) => o.dispose()); } };
 }
 
 /** Upper hull seen from the side (sloped glacis in front, short slope at the back), extruded across with bevels. */

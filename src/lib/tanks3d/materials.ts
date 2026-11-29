@@ -1,8 +1,8 @@
-// Procedural materials for the diorama: the wooden floor boards, the solid wooden blocks and the cork blocks.
+// Procedural materials for the diorama: the wooden floor boards, the solid wooden blocks and the cardboard boxes.
 // Everything is painted once into canvases (colour, roughness and a normal map from a height field), so there are
 // no image files to load. Colours and strengths come from theme.ts (WOOD); the caller disposes the textures.
 import type * as THREE_NS from 'three';
-import { WOOD, type WoodPalette } from './theme';
+import { WOOD, CARTON, type WoodPalette } from './theme';
 
 type THREE = typeof THREE_NS;
 type Maps = { map: THREE_NS.Texture; normal: THREE_NS.Texture; rough: THREE_NS.Texture };
@@ -111,19 +111,57 @@ export function woodMaps(THREE: THREE, P: WoodPalette, o: { size?: number; seed?
   return bake(THREE, s, s, colour, rough, height, o.tile ?? true);
 }
 
-/** Cork / pressboard: a dark brown base full of pits and lighter, crumbly granules (high contrast, rough surface, deep normal map). */
-export function cork(THREE: THREE, s = 128): Maps {
-  const rnd = rng(5), n = noise2(s, s, 3, rnd), n2 = noise2(s, s, 12, rnd), n3 = noise2(s, s, 2, rnd);
-  const base = rgb(THREE, WOOD.cork), dark = rgb(THREE, WOOD.corkDark), light = rgb(THREE, WOOD.corkLight);
-  const colour = new Float32Array(s * s * 3), rough = new Float32Array(s * s), height = new Float32Array(s * s);
-  for (let y = 0; y < s; y++) for (let x = 0; x < s; x++) {
-    const i = y * s + x, v = n(x, y) * 0.7 + n3(x, y) * 0.3, big = n2(x, y);
-    const d = v < 0.46 ? Math.min(1, (0.46 - v) / 0.3) : 0, l = v > 0.64 ? Math.min(1, (v - 0.64) / 0.2) : 0; // dark pits and light granules
-    for (let c = 0; c < 3; c++) colour[i * 3 + c] = (base[c] * (0.8 + big * 0.4)) * (1 - d * 0.85) + dark[c] * d * 0.85 + (light[c] - base[c]) * l * 0.85;
-    rough[i] = WOOD.corkRoughness - l * 0.1;
-    height[i] = (v - 0.5) * WOOD.corkRelief * 1.4 - d * 2 + l * 0.6;
+/** The textures of one cardboard box: the lid (tape over the seam), and the sides (`tape` = the two sides the tape tail runs down; the other
+ *  two carry a printed arrow). Faces of a box geometry each map 0..1, so the side textures are as tall as the box is (no stretching). */
+export function cartonMaps(THREE: THREE, s = 192) {
+  const sideH = Math.round((s * CARTON.height) / CARTON.width);
+  return { top: cartonFace(THREE, s, s, 'top', 5), side: cartonFace(THREE, s, sideH, 'side', 9), tape: cartonFace(THREE, s, sideH, 'tape', 13) };
+}
+function cartonFace(THREE: THREE, w: number, h: number, kind: 'top' | 'side' | 'tape', seed: number): Maps {
+  const C = CARTON, rnd = rng(seed), n1 = noise2(w, h, 24, rnd), n2 = noise2(w, h, 6, rnd), n3 = noise2(w, h, 2, rnd), nj = noise2(w, h, 3, rnd);
+  const light = rgb(THREE, C.light), dark = rgb(THREE, C.dark), edgeC = rgb(THREE, C.edge), crease = rgb(THREE, C.crease), tape = rgb(THREE, C.tape), tapeEdge = rgb(THREE, C.tapeEdge), ink = rgb(THREE, C.ink);
+  // a printed "this side up" mark on the plain sides: two arrows and a small bar, drawn once as a mask
+  let print: Uint8ClampedArray | null = null;
+  if (kind === 'side') {
+    const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+    const c = cv.getContext('2d')!;
+    c.fillStyle = '#fff'; c.strokeStyle = '#fff'; c.lineWidth = w * 0.016;
+    for (const ax of [0.36, 0.5]) { const x = w * ax, y = h * 0.66, a = w * 0.05; c.beginPath(); c.moveTo(x, y - a * 1.6); c.lineTo(x + a, y - a * 0.2); c.lineTo(x - a, y - a * 0.2); c.fill(); c.fillRect(x - a * 0.35, y - a * 0.3, a * 0.7, a * 2); }
+    c.strokeRect(w * 0.28, h * 0.58, w * 0.30, h * 0.14);
+    c.fillRect(w * 0.64, h * 0.62, w * 0.06, h * 0.06); c.fillRect(w * 0.64, h * 0.625 + h * 0.06, w * 0.14, h * 0.012);
+    print = c.getImageData(0, 0, w, h).data;
   }
-  return bake(THREE, s, s, colour, rough, height, true);
+  const bw = Math.round(w * 0.04), tapeHalf = (C.tapeWidth * w) / 2, tailEnd = C.tapeTail * h, yc = C.creaseAt * h;
+  const colour = new Float32Array(w * h * 3), rough = new Float32Array(w * h), height = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = y * w + x;
+    const t = Math.min(1, n1(x, y) * 0.55 + n2(x, y) * 0.45), fibre = n3(x, y), jit = nj(x * 0.3, y * 2.2); // jit: long fibres
+    // corrugation: flutes run across the face, warped a little so they are not ruler straight
+    const phase = ((x + (n1(x * 0.5, y * 0.5) - 0.5) * 3) * Math.PI * 2) / C.fluteWidth, flute = 0.5 + 0.5 * Math.sin(phase);
+    const e = Math.min(x, y, w - 1 - x, h - 1 - y), bev = e < bw ? (1 - e / bw) ** 2 : 0; // paper edge at the bevels
+    let k = 1 + (flute - 0.5) * C.flute + (fibre - 0.5) * 0.12 + (jit - 0.5) * 0.06 - (fibre > 0.86 ? 0.08 : 0), r = C.roughness + (fibre - 0.5) * 0.08, ht = flute * C.fluteRelief + (fibre - 0.5) * C.fibreRelief * 2;
+    const col = [0, 0, 0];
+    for (let c = 0; c < 3; c++) { const base = light[c] * (1 - t) + dark[c] * t; col[c] = (base + (edgeC[c] - base) * bev * 0.8) * k; }
+    // fold line of the lid flap, a shade under it
+    if (kind !== 'top') {
+      const d = Math.abs(y - yc);
+      if (d < 1.3) { for (let c = 0; c < 3; c++) col[c] = col[c] * 0.45 + crease[c] * 0.55; ht -= 2.2; }
+      else if (d < 5 && y > yc) { for (let c = 0; c < 3; c++) col[c] *= 1 - 0.1 * (1 - (d - 1.3) / 3.7); }
+    }
+    // packing tape: over the lid seam, and its tail down the two taped sides
+    const inTape = Math.abs(x - w / 2 + (nj(y * 0.4, 3) - 0.5) * 1.2) < tapeHalf && (kind === 'top' || (kind === 'tape' && y < tailEnd + (n2(x, 7) - 0.5) * 5));
+    if (inTape) {
+      const edge = tapeHalf - Math.abs(x - w / 2), shine = 0.5 + 0.5 * Math.sin((x / w) * 9 + n2(x, y) * 3); // a soft streak of light along the tape
+      const end = kind === 'tape' ? tailEnd - y : 99, line = edge < 1.4 || end < 1.4 ? 1 : 0;
+      for (let c = 0; c < 3; c++) col[c] = (tape[c] * (0.94 + shine * 0.08) + (light[c] - tape[c]) * 0.1 * fibre) * (1 - line * 0.1) + tapeEdge[c] * line * 0.35;
+      if (kind === 'top' && Math.abs(x - w / 2) < 0.9) for (let c = 0; c < 3; c++) col[c] *= 0.82; // the lid seam seen through the tape
+      r = C.tapeRoughness + fibre * 0.08; ht = 2.4 + (line ? -0.8 : 0) + shine * 0.2 - bev * 1.5;
+    }
+    if (print && print[i * 4 + 3] > 40 && !inTape) { const a = print[i * 4 + 3] / 255 * 0.7; for (let c = 0; c < 3; c++) col[c] = col[c] * (1 - a) + ink[c] * a; }
+    for (let c = 0; c < 3; c++) colour[i * 3 + c] = col[c];
+    rough[i] = r; height[i] = ht - bev * 1.2;
+  }
+  return bake(THREE, w, h, colour, rough, height, false);
 }
 
 /** Lets a material draw only OUTSIDE the holes: the hole cutters (tanks3d.ts) write stencil 1 into their opening,
