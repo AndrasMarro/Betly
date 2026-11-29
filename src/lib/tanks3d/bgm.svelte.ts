@@ -10,30 +10,33 @@
 import { musicOut } from '../sfx';
 import { VERSION } from '../version';
 
-/** Tune the soundtrack here. */
+/** Tune the soundtrack here (see public/audio/bgm/LIESMICH.md for a table). */
 export const MUSIC = {
+  // ---- General ----
   /** Folder (inside public/) with your own tracks and playlist.json. */
   folder: 'audio/bgm/',
   /** Loudness of the soundtrack before the HUD level and the settings slider (0..1). */
   level: 0.75,
-  /** Built-in march: beats per minute (a march is 110-125). */
-  tempo: 116,
-  /** Seconds of overlap when one of your tracks hands over to the next. */
-  crossfade: 1.5,
   /** Level while the game is paused (share of the normal level). */
   ducked: 0.35,
+  /** Seconds of overlap when one of your tracks hands over to the next. */
+  crossfade: 1.5,
+
+  // ---- Built-in march ----
+  /** Beats per minute (a march is 110-125). */
+  tempo: 116,
   /** Lead-Instrument des Marschs (alles per Web Audio synthetisiert, keine Samples). */
   lead: 'marimba' as 'marimba' | 'xylophone' | 'glockenspiel' | 'square',
-  /** Lautstärkefaktoren je Stimme (1 = Standard, 0 = stumm). */
-  mix: { lead: 1, bass: 1, chords: 1, snare: 1, kick: 1, cymbal: 1 },
+  /** Transposition des Leads in Oktaven (z. B. -1 eine Oktave tiefer). */
+  octave: 0,
+  /** Swing 0..0.3: jede zweite Sechzehntel kommt um swing * Sechzehntel später. */
+  swing: 0,
   /** Trommelwirbel in Takt 8 jeder Phrase. */
   rolls: true,
   /** Leise Zwischenschläge der Snare. */
   ghostNotes: true,
-  /** Swing 0..0.3: jede zweite Sechzehntel kommt um swing * Sechzehntel später. */
-  swing: 0,
-  /** Transposition des Leads in Oktaven (z. B. -1 eine Oktave tiefer). */
-  octave: 0,
+  /** Lautstärkefaktoren je Stimme (1 = Standard, 0 = stumm). */
+  mix: { lead: 1, bass: 1, chords: 1, snare: 1, kick: 1, cymbal: 1 },
 };
 
 const saved = (() => { try { return JSON.parse(localStorage.getItem('betly:bgm') ?? '{}'); } catch { return {}; } })();
@@ -100,11 +103,11 @@ function begin() {
   fetch(`${MUSIC.folder}playlist.json?v=${VERSION}`)
     .then((r) => (r.ok ? r.json() : { tracks: [] }))
     .catch(() => ({ tracks: [] }))
-    .then(async (pl: { tracks?: string[] }) => {
-      const list = (pl.tracks ?? []).filter((t) => typeof t === 'string' && t);
+    .then(async (pl: { tracks?: (string | { file?: string; gain?: number })[] }) => {
+      const list = (pl.tracks ?? []).map((t) => (typeof t === 'string' ? { file: t, gain: 1 } : { file: t?.file ?? '', gain: typeof t?.gain === 'number' ? t.gain : 1 })).filter((t) => t.file);
       if (!alive) return;
       if (list.length) {
-        const first = await decode(ctx, list[0]);
+        const first = await decode(ctx, list[0].file);
         if (!alive) return;
         if (first) { bgm.source = 'tracks'; inner = playTracks(ctx, m, list, first); return; }
       }
@@ -119,7 +122,7 @@ function decode(ctx: AudioContext, name: string) {
   if (!decoded.has(name)) decoded.set(name, fetch(MUSIC.folder + name).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject())).then((b) => ctx.decodeAudioData(b)).catch(() => null));
   return decoded.get(name)!;
 }
-function playTracks(ctx: AudioContext, dest: AudioNode, list: string[], first: AudioBuffer) {
+function playTracks(ctx: AudioContext, dest: AudioNode, list: { file: string; gain: number }[], first: AudioBuffer) {
   let alive = true, timer = 0;
   let current: { src: AudioBufferSourceNode; g: GainNode } | null = null;
   const play = (buf: AudioBuffer, i: number) => {
@@ -127,16 +130,16 @@ function playTracks(ctx: AudioContext, dest: AudioNode, list: string[], first: A
     src.buffer = buf;
     src.loop = list.length === 1;
     g.gain.setValueAtTime(0, now);
-    g.gain.linearRampToValueAtTime(1, now + (current ? x : 0.6));
+    g.gain.linearRampToValueAtTime(list[i].gain, now + (current ? x : 0.6));
     src.connect(g).connect(dest);
     src.start(now);
     if (current) { const old = current; old.g.gain.setTargetAtTime(0, now, x / 3); old.src.stop(now + x * 2); }
     current = { src, g };
     if (list.length > 1) {
       const next = (i + 1) % list.length;
-      decode(ctx, list[next]); // load the next one while this one plays
+      decode(ctx, list[next].file); // load the next one while this one plays
       timer = window.setTimeout(async () => {
-        const b = await decode(ctx, list[next]);
+        const b = await decode(ctx, list[next].file);
         if (alive) play(b ?? buf, b ? next : i);
       }, Math.max(1, buf.duration - x) * 1000);
     }
