@@ -9,7 +9,8 @@ Betly folgt [Semantic Versioning](https://semver.org/lang/de/): `MAJOR.MINOR.PAT
 
 Jede Version gehört zu einem Commit (Kurz-Hash in der Liste); `bash scripts/tag-versions.sh` setzt dafür die Git-Tags `vX.Y.Z` und pusht sie. Die Version steht auch in `package.json` und klein im Footer der Seite. Die drei Commits mit dem vorläufigen Präfix `v2.1.10a` sind nachträglich als 2.20.0, 2.20.1 und 2.21.0 eingeordnet.
 
-- **2.30.3** (2026-11-29) Info-Leiste flacher und schlichter auf dem unteren Rahmen; Musik-Regler in bgm.svelte.ts geordnet, Playlist-Einträge mit eigener Lautstärke (gain)
+- **2.31.0** (2026-11-29) Panzer-Diorama Schritt 5: echte Bodenlöcher (Schacht mit Innenwand, dunklem Grund und gefaster Holzkante), natürlichere Holzmaserung und krümeliger Kork, Nieten und Panel-Linien an den Panzern, deutlichere Kettenabdrücke, durchgehende Geschossspuren, mehrteilige Explosionen mit Nachzündungen und Splittern, warmes Licht und Kontaktschatten unter dem Sockel
+- **2.30.3** `2fab76d` (2026-11-29) Info-Leiste flacher und schlichter auf dem unteren Rahmen; Musik-Regler in bgm.svelte.ts geordnet, Playlist-Einträge mit eigener Lautstärke (gain)
 - **2.30.2** `19ae6d2` (2026-11-29) Claude-Code-Setup: Subagenten world-3d (3D/Blender) und builder (UI/Audio)
 - **2.30.1** `ae8b303` (2026-11-29) Info-Leiste auf dem Handy einzeilig und kompakt (Leben als ×N), verdeckt das Spielfeld nicht mehr
 - **2.30.0** `bb6830f` (2026-11-29) Panzer-Diorama Schritt 4: Holzdielen-Boden, Holzklötze und Korkblöcke mit prozeduralen Farb-, Rauheits- und Normal-Maps, kräftigere Farben (Neutral-Tonemapping), Kettenabdrücke auch beim Drehen, Rauchspuren hinter Geschossen, Abprall-Blitze, grössere Explosionen mit Druckwelle; Info-Leiste unten im Holzschild-Look; Marsch mit Marimba und einstellbarem Mix

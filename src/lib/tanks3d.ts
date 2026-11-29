@@ -6,8 +6,8 @@ import type * as THREE_NS from 'three';
 import { T, COLS, ROWS, AW, AH, SPEC, KIND_OF, newWorld, type World, type Kind } from '../games/tanks';
 import { buildArena } from './tanks3d/arena';
 import { loadPlayroom } from './tanks3d/props';
-import { ARENA, BLOCKS, TANK, TANK_PAINT, IDLE_BREATH, WOOD, TRACKS, FX } from './tanks3d/theme';
-import { blockWood, cork, treadPrint } from './tanks3d/materials';
+import { ARENA, HOLES, TANK, TANK_PAINT, IDLE_BREATH, WOOD, TRACKS, FX } from './tanks3d/theme';
+import { blockWood, cork, treadPrint, maskByHoles } from './tanks3d/materials';
 import { tankKit, gunGeometry, type TankModel } from './tanks3d/tank';
 
 type THREE = typeof THREE_NS;
@@ -49,7 +49,7 @@ function canvasTex(THREE: THREE, w: number, h: number, paint: (c: CanvasRenderin
 }
 export async function createView(host: HTMLElement): Promise<View3D> {
   const { THREE, RoundedBoxGeometry } = await load();
-  const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+  const renderer = new THREE.WebGLRenderer({ antialias: true, stencil: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(2, devicePixelRatio || 1));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   const cv = renderer.domElement;
@@ -72,17 +72,33 @@ export async function createView(host: HTMLElement): Promise<View3D> {
   const woodMaps = blockWood(THREE), corkMaps = cork(THREE);
   for (const t of [...Object.values(woodMaps), ...Object.values(corkMaps)]) keep(t);
   // material colour stays white: the colour comes from the texture times a near-white tint per block
-  const wallMat = keep(new THREE.MeshStandardMaterial({ color: 0xffffff, map: woodMaps.map, roughnessMap: woodMaps.rough, normalMap: woodMaps.normal, normalScale: new THREE.Vector2(0.6, 0.6) }));
+  const wallMat = keep(new THREE.MeshStandardMaterial({ color: 0xffffff, map: woodMaps.map, roughnessMap: woodMaps.rough, normalMap: woodMaps.normal, normalScale: new THREE.Vector2(0.9, 0.9) }));
   const foamMat = keep(new THREE.MeshStandardMaterial({ color: 0xffffff, map: corkMaps.map, roughnessMap: corkMaps.rough, normalMap: corkMaps.normal, normalScale: new THREE.Vector2(1.1, 1.1) }));
   const walls = new THREE.InstancedMesh(wallGeo, wallMat, COLS * ROWS);
   const foams = new THREE.InstancedMesh(foamGeo, foamMat, COLS * ROWS);
   walls.castShadow = walls.receiveShadow = foams.castShadow = foams.receiveShadow = true;
-  const holeGeo = keep(new THREE.CircleGeometry(0.4, 32)), rimGeo = keep(new THREE.TorusGeometry(0.42, 0.06, 10, 36));
-  const holeTex = keep(canvasTex(THREE, 64, 64, (c) => { const g = c.createRadialGradient(32, 32, 4, 32, 32, 32); g.addColorStop(0, '#050608'); g.addColorStop(0.75, '#1a1d24'); g.addColorStop(1, '#3a3a40'); c.fillStyle = g; c.fillRect(0, 0, 64, 64); }));
-  const holes = new THREE.InstancedMesh(holeGeo, keep(new THREE.MeshBasicMaterial({ map: holeTex })), COLS * ROWS);
-  const holeRims = new THREE.InstancedMesh(rimGeo, keep(new THREE.MeshStandardMaterial({ color: BLOCKS.holeRim, roughness: 0.5 })), COLS * ROWS);
-  holeRims.castShadow = true;
-  scene.add(walls, foams, holes, holeRims);
+  // holes: a real shaft. An invisible "cutter" disc writes stencil 1 over the opening; the mat, its slab and the base
+  // skip those pixels (maskByHoles), so the eye looks down a wooden shaft: wall (dark towards the bottom), floor, and a
+  // bevelled wooden edge around it.
+  const HR = HOLES.radius, HD = HOLES.depth, HN = COLS * ROWS;
+  const cutterGeo = keep(new THREE.CircleGeometry(HR, 40).rotateX(-Math.PI / 2));
+  const cutter = new THREE.InstancedMesh(cutterGeo, keep(new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, stencilWrite: true, stencilRef: 1, stencilFunc: THREE.AlwaysStencilFunc, stencilZPass: THREE.ReplaceStencilOp })), HN);
+  cutter.renderOrder = -10;
+  const wallTex = keep(canvasTex(THREE, 64, 128, (c) => {
+    const g = c.createLinearGradient(0, 0, 0, 128); g.addColorStop(0, HOLES.wallTop); g.addColorStop(0.45, '#2a190d'); g.addColorStop(1, HOLES.wallBottom);
+    c.fillStyle = g; c.fillRect(0, 0, 64, 128);
+    for (let i = 0; i < 90; i++) { c.fillStyle = `rgba(0,0,0,${0.05 + Math.random() * 0.1})`; c.fillRect(Math.random() * 64, Math.random() * 128, 1 + Math.random() * 3, 6 + Math.random() * 30); }
+    const ao = c.createLinearGradient(0, 0, 0, 20); ao.addColorStop(0, 'rgba(0,0,0,.45)'); ao.addColorStop(1, 'rgba(0,0,0,0)'); c.fillStyle = ao; c.fillRect(0, 0, 64, 20); // dark just under the edge
+  }));
+  const shaftWall = new THREE.InstancedMesh(keep(new THREE.CylinderGeometry(HR, HR, HD, 40, 1, true).translate(0, -HD / 2 + 0.01, 0)), keep(new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.95, side: THREE.BackSide })), HN);
+  const shaftGround = new THREE.InstancedMesh(keep(new THREE.CircleGeometry(HR, 40).rotateX(-Math.PI / 2)), keep(new THREE.MeshBasicMaterial({ color: HOLES.ground })), HN);
+  // edge: a lathe (outer wall, bevel, flat top, inner bevel) - listed from the outside so the faces point outwards
+  const rw = HOLES.rimWidth, rh = HOLES.rimHeight, rb = rh * 0.55;
+  const rimProfile = [[HR + rw, -0.02], [HR + rw, rh - rb], [HR + rw - rb, rh], [HR + 0.012 + rb, rh], [HR + 0.012, rh - rb], [HR + 0.012, -0.02]].map(([x, y]) => new THREE.Vector2(x, y));
+  const holeRims = new THREE.InstancedMesh(keep(new THREE.LatheGeometry(rimProfile, 40)), keep(new THREE.MeshStandardMaterial({ color: HOLES.rim, roughness: HOLES.rimRoughness })), HN);
+  holeRims.castShadow = true; holeRims.receiveShadow = true; shaftWall.receiveShadow = true;
+  for (const m of [cutter, shaftWall, shaftGround, holeRims]) m.frustumCulled = false;
+  scene.add(cutter, walls, foams, shaftWall, shaftGround, holeRims);
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), V = new THREE.Vector3(), S1 = new THREE.Vector3(1, 1, 1), C = new THREE.Color(), UP = new THREE.Vector3(0, 1, 0);
   const flat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
   let gridKey = '';
@@ -101,26 +117,28 @@ export async function createView(host: HTMLElement): Promise<View3D> {
         foams.setMatrixAt(nf, M.compose(V.set(px, 0.31, pz), Q.setFromAxisAngle(UP, ((x * 3 + y) % 4) * 0.04 - 0.06), S1));
         foams.setColorAt(nf++, C.setRGB(1, 1, 1).offsetHSL(0, 0, ((x + y) % 3) * -0.03));
       } else if (c === 'o') {
-        holes.setMatrixAt(nh, M.compose(V.set(px, 0.006, pz), flat, S1));
-        holeRims.setMatrixAt(nh++, M.compose(V.set(px, 0.015, pz), flat, S1));
+        cutter.setMatrixAt(nh, M.compose(V.set(px, 0.01, pz), Q.identity(), S1));
+        shaftWall.setMatrixAt(nh, M.compose(V.set(px, 0, pz), Q.identity(), S1));
+        shaftGround.setMatrixAt(nh, M.compose(V.set(px, 0.01 - HD, pz), Q.identity(), S1));
+        holeRims.setMatrixAt(nh++, M.compose(V.set(px, 0, pz), Q.identity(), S1));
       }
     }
-    walls.count = nw; foams.count = nf; holes.count = holeRims.count = nh;
-    for (const m of [walls, foams, holes, holeRims]) { m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; }
+    walls.count = nw; foams.count = nf; cutter.count = shaftWall.count = shaftGround.count = holeRims.count = nh;
+    for (const m of [walls, foams, cutter, shaftWall, shaftGround, holeRims]) { m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; }
   }
 
   // ---------- floor marks: tread marks, scorch marks, scraps ----------
   // tread prints: a lug pattern pressed into the wood. Subtractive blending darkens whatever floor lies below,
   // and a print fades by turning its instance colour towards black (= no change).
-  const TRACK_MAX = 2000;
+  const TRACK_MAX = 3200;
   const trackGeoMark = keep(new THREE.PlaneGeometry(0.27, TANK.trackWidth * TANK.scale * 0.95));
-  const tracks = new THREE.InstancedMesh(trackGeoMark, keep(new THREE.MeshBasicMaterial({ map: keep(treadPrint(THREE)), blending: THREE.SubtractiveBlending, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 })), TRACK_MAX);
+  const tracks = new THREE.InstancedMesh(trackGeoMark, keep(maskByHoles(THREE, new THREE.MeshBasicMaterial({ map: keep(treadPrint(THREE)), blending: THREE.SubtractiveBlending, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }))), TRACK_MAX);
   tracks.count = 0; tracks.renderOrder = 1;
   const trackOff = (TANK.trackGap / 2) * TANK.scale;
   // the game leaves prints only while driving; turning on the spot leaves a few here as well (renderer only)
   const spins: { x: number; y: number; a: number; t: number }[] = [], spinAt = new Map<number, { x: number; y: number; a: number }>();
   const scorchTex = keep(canvasTex(THREE, 64, 64, (c) => { const g = c.createRadialGradient(32, 32, 0, 32, 32, 32); g.addColorStop(0, 'rgba(30,22,14,.75)'); g.addColorStop(0.6, 'rgba(30,22,14,.35)'); g.addColorStop(1, 'rgba(30,22,14,0)'); c.fillStyle = g; c.fillRect(0, 0, 64, 64); }));
-  const scorch = new THREE.InstancedMesh(keep(new THREE.PlaneGeometry(1, 1)), keep(new THREE.MeshBasicMaterial({ map: scorchTex, transparent: true, depthWrite: false })), 80);
+  const scorch = new THREE.InstancedMesh(keep(new THREE.PlaneGeometry(1, 1)), keep(maskByHoles(THREE, new THREE.MeshBasicMaterial({ map: scorchTex, transparent: true, depthWrite: false }))), 80);
   scorch.count = 0; scorch.renderOrder = 1;
   Object.assign(scorch.material, { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
   const scraps = new THREE.InstancedMesh(keep(new THREE.BoxGeometry(1, 0.35, 0.7)), keep(new THREE.MeshStandardMaterial({ roughness: 0.6 })), 520);
@@ -144,7 +162,7 @@ export async function createView(host: HTMLElement): Promise<View3D> {
   const rocketGeo = keep(new THREE.CapsuleGeometry(0.07, 0.24, 4, 10)); rocketGeo.rotateZ(Math.PI / 2);
   const shellMat = keep(new THREE.MeshStandardMaterial({ color: '#fff4c2', emissive: '#ffcf5a', emissiveIntensity: 1.4, roughness: 0.3 }));
   const rocketMat = keep(new THREE.MeshStandardMaterial({ color: '#ffffff', emissive: '#ff7a2a', emissiveIntensity: 0.9, roughness: 0.3 }));
-  const shells = new Map<number, { m: THREE_NS.Mesh; vx: number; vy: number; seen: number }>();
+  const shells = new Map<number, { m: THREE_NS.Mesh; vx: number; vy: number; seen: number; px: number; pz: number }>();
   const mineTex = keep(canvasTex(THREE, 128, 16, (c) => { c.fillStyle = '#f5d90a'; c.fillRect(0, 0, 128, 16); c.fillStyle = '#1f1d2b'; for (let x = -16; x < 128; x += 16) { c.beginPath(); c.moveTo(x, 16); c.lineTo(x + 8, 16); c.lineTo(x + 16, 0); c.lineTo(x + 8, 0); c.fill(); } }));
   const mineGeo = keep(new THREE.CylinderGeometry(0.22, 0.24, 0.09, 28));
   const mineMat = keep(new THREE.MeshStandardMaterial({ map: mineTex, roughness: 0.5 }));
@@ -213,10 +231,10 @@ export async function createView(host: HTMLElement): Promise<View3D> {
     return {
       spawn(x: number, y: number, z: number, vx: number, vy: number, vz: number, lifeS: number, size0: number, size1: number, from: string, to: string, al = 1, g = 0, dr = 0) {
         const i = head; head = (head + 1) % n;
-        pos.set([x, y, z], i * 3); vel.set([vx, vy, vz], i * 3);
+        pos[i * 3] = x; pos[i * 3 + 1] = y; pos[i * 3 + 2] = z; vel[i * 3] = vx; vel[i * 3 + 1] = vy; vel[i * 3 + 2] = vz;
         life[i] = max[i] = lifeS; s0[i] = size0; s1[i] = size1; a0[i] = al; grav[i] = g; drag[i] = dr;
         tmp0.set(from); tmp1.set(to);
-        c0.set([tmp0.r, tmp0.g, tmp0.b], i * 3); c1.set([tmp1.r, tmp1.g, tmp1.b], i * 3);
+        c0[i * 3] = tmp0.r; c0[i * 3 + 1] = tmp0.g; c0[i * 3 + 2] = tmp0.b; c1[i * 3] = tmp1.r; c1[i * 3 + 1] = tmp1.g; c1[i * 3 + 2] = tmp1.b;
       },
       update(dt: number) {
         for (let i = 0; i < n; i++) {
@@ -233,7 +251,7 @@ export async function createView(host: HTMLElement): Promise<View3D> {
       },
     };
   }
-  const glow = particles(1600, true), smoke = particles(1100, false);
+  const glow = particles(2600, true), smoke = particles(1700, false);
   const R = Math.random, spread = (s: number) => (R() - 0.5) * s;
   const many = (k: number) => Math.round(k * FX.amount);
   // shock waves: flat glowing rings that race out over the floor (a few, reused)
@@ -259,29 +277,53 @@ export async function createView(host: HTMLElement): Promise<View3D> {
       (w.m.material as THREE_NS.MeshBasicMaterial).opacity = 0.55 * (1 - w.t) ** 2;
     }
   }
-  /** Explosions: a white-hot core, a ball of fire, sparks that fall, dark smoke that rolls up and a shock wave. */
+  /** Explosions: white-hot core, a rolling ball of fire, flying sparks, dark splinters that fall, dust ring, a column of
+   *  smoke and two shock waves. Big ones then re-ignite a few times (see `queue` below). */
   function burst(x: number, z: number, big: boolean) {
     const S = FX.explosion;
     if (big) {
-      glow.spawn(x, 0.45, z, 0, 0.6, 0, 0.14, 2.4 * S, 3.4 * S, '#ffffff', '#ffc061', 0.85);
-      glow.spawn(x, 0.5, z, 0, 0.9, 0, 0.45, 2.4 * S, 3.4 * S, '#ffd27a', '#ff5a1f', 0.9);
+      glow.spawn(x, 0.45, z, 0, 0.5, 0, 0.09, 2.0 * S, 2.8 * S, '#fff6dc', '#ffd890', 0.8); // core
+      for (let i = 0; i < 6; i++) glow.spawn(x + spread(0.5), 0.4 + R() * 0.4, z + spread(0.5), spread(0.8), 0.7 + R() * 0.9, spread(0.8), 0.35 + R() * 0.3, (1.3 + R() * 0.9) * S, (2.2 + R() * 0.8) * S, '#ffb347', '#d8330f', 0.55); // fireball
       for (let i = 0; i < many(26); i++) { const a = R() * 6.28, s = (0.6 + R() * 1.6) * S; glow.spawn(x + spread(0.4), 0.35 + R() * 0.4, z + spread(0.4), Math.cos(a) * s, 0.8 + R() * 1.8, Math.sin(a) * s, 0.45 + R() * 0.45, (0.9 + R() * 0.7) * S, 0.25, R() < 0.4 ? '#fff1b8' : '#ffa53a', '#c8301a', 0.95, 1.5, 2.5); }
-      for (let i = 0; i < many(44); i++) { const a = R() * 6.28, s = (2 + R() * 4.5) * S; glow.spawn(x, 0.4, z, Math.cos(a) * s, 2 + R() * 3.5, Math.sin(a) * s, 0.5 + R() * 0.6, 0.18 + R() * 0.12, 0.05, '#fffbe0', '#ff7a2a', 1, 9, 1.2); }
-      for (let i = 0; i < many(30); i++) smoke.spawn(x + spread(1), 0.4 + R() * 0.3, z + spread(1), spread(1.6), 0.9 + R() * 1.2, spread(1.6), 1.4 + R() * 1.4, (0.7 + R() * 0.4) * S, (2.4 + R() * 1.2) * S, '#3a3230', '#a89c8c', 0.8, -0.35, 1.5);
-      for (let i = 0; i < many(16); i++) { const a = R() * 6.28, s = 1.5 + R() * 3; smoke.spawn(x, 0.4, z, Math.cos(a) * s, 2.5 + R() * 2.5, Math.sin(a) * s, 0.9 + R() * 0.5, 0.24, 0.2, '#2a2420', '#4a4038', 1, 9, 0.6); }
-      wave(x, z, 2.6 * S, 0.5);
+      for (let i = 0; i < many(46); i++) { const a = R() * 6.28, s = (2 + R() * 4.5) * S; glow.spawn(x, 0.4, z, Math.cos(a) * s, 2 + R() * 3.5, Math.sin(a) * s, 0.5 + R() * 0.6, 0.18 + R() * 0.12, 0.05, '#fffbe0', '#ff7a2a', 1, 9, 1.2); } // sparks
+      for (let i = 0; i < many(FX.splinters); i++) { const a = R() * 6.28, s = (1.4 + R() * 3.4) * S; smoke.spawn(x, 0.4, z, Math.cos(a) * s, 2.5 + R() * 4, Math.sin(a) * s, 0.9 + R() * 0.8, 0.12 + R() * 0.1, 0.1, '#2a1b10', '#4a3422', 1, 9.5, 0.5); } // dark splinters
+      for (let i = 0; i < many(12); i++) { const a = R() * 6.28, s = 2 + R() * 1.8; smoke.spawn(x + Math.cos(a) * 0.3, 0.12, z + Math.sin(a) * 0.3, Math.cos(a) * s, 0.05, Math.sin(a) * s, 0.7 + R() * 0.4, 0.4, 1.3 * S, '#8a6f54', '#cdbba4', 0.45, 0, 2.6); } // dust ring
+      for (let i = 0; i < many(30); i++) smoke.spawn(x + spread(0.6), 0.5 + R() * 0.3, z + spread(0.6), spread(0.6), (1.6 + R() * 1.8) * FX.column, spread(0.6), 1.4 + R() * 1.4, (0.7 + R() * 0.4) * S, (2.2 + R() * 1.0) * S, '#2b2420', '#9a8d7d', 0.8, -0.4, 1.4); // smoke column
+      wave(x, z, 2.8 * S, 0.5); wave(x, z, 1.6 * S, 0.3);
+      for (let i = 0; i < FX.afterBlasts; i++) if (queue.length < 24) queue.push({ at: clock + (i + 1) * FX.afterGap + R() * 0.05, x: x + spread(1.1), z: z + spread(1.1), s: 1 - i * 0.15 });
     } else {
       glow.spawn(x, 0.4, z, 0, 0.3, 0, 0.14, 1.4 * S, 2 * S, '#ffffff', '#ffb347', 1);
       for (let i = 0; i < many(18); i++) { const a = R() * 6.28, s = (0.8 + R() * 2.2) * S; glow.spawn(x, 0.35, z, Math.cos(a) * s, 0.8 + R() * 1.6, Math.sin(a) * s, 0.25 + R() * 0.25, 0.3 + R() * 0.2, 0.06, '#fff2b0', '#ff6a1a', 1, 6, 2); }
+      for (let i = 0; i < many(6); i++) { const a = R() * 6.28, s = 1 + R() * 2; smoke.spawn(x, 0.3, z, Math.cos(a) * s, 1.5 + R() * 2, Math.sin(a) * s, 0.6 + R() * 0.4, 0.09 + R() * 0.07, 0.08, '#2a1b10', '#4a3422', 1, 9.5, 0.5); }
       for (let i = 0; i < many(9); i++) smoke.spawn(x + spread(0.4), 0.3, z + spread(0.4), spread(0.8), 0.6 + R() * 0.5, spread(0.8), 0.8 + R() * 0.5, 0.35, 1.2 * S, '#5a5048', '#cfc4b4', 0.65, -0.2, 1.8);
       wave(x, z, 1.3 * S, 0.35);
     }
   }
-  /** A shell bounces: a bright flash at the wall, a spray of sparks and a puff. */
+  /** A delayed re-ignition of a big explosion: a smaller fireball with sparks and a puff, no new shock wave. */
+  const queue: { at: number; x: number; z: number; s: number }[] = [];
+  function reignite(x: number, z: number, k: number) {
+    const S = FX.explosion * k;
+    glow.spawn(x, 0.4, z, 0, 0.6, 0, 0.1, 1.0 * S, 1.5 * S, '#fff6dc', '#ffc061', 0.8);
+    glow.spawn(x, 0.45, z, 0, 0.9, 0, 0.3 + R() * 0.15, 1.0 * S, 1.7 * S, '#ffb347', '#d8330f', 0.6);
+    for (let i = 0; i < many(12); i++) { const a = R() * 6.28, s = (1 + R() * 2.5) * S; glow.spawn(x, 0.4, z, Math.cos(a) * s, 1.5 + R() * 2.5, Math.sin(a) * s, 0.35 + R() * 0.3, 0.16 + R() * 0.1, 0.04, '#fffbe0', '#ff7a2a', 1, 9, 1.2); }
+    for (let i = 0; i < 4; i++) smoke.spawn(x + spread(0.4), 0.5, z + spread(0.4), spread(0.6), 1.2 + R() * 1.2, spread(0.6), 1 + R() * 0.8, 0.5 * S, 1.8 * S, '#2b2420', '#8a7e70', 0.7, -0.35, 1.5);
+    for (let i = 0; i < 4; i++) { const a = R() * 6.28, s = 1 + R() * 2.5; smoke.spawn(x, 0.4, z, Math.cos(a) * s, 2 + R() * 3, Math.sin(a) * s, 0.7 + R() * 0.5, 0.11, 0.09, '#2a1b10', '#4a3422', 1, 9.5, 0.5); }
+  }
+  function updateQueue() {
+    for (let i = queue.length - 1; i >= 0; i--) {
+      const q = queue[i];
+      if (q.at > clock) continue;
+      reignite(q.x, q.z, q.s);
+      queue[i] = queue[queue.length - 1]; queue.pop();
+    }
+  }
+  /** A shell bounces: a crisp white flash at the wall, a spray of fast sparks, a few slow embers and a puff. */
   function sparks(x: number, z: number) {
     const y = gun.height;
-    glow.spawn(x, y, z, 0, 0, 0, 0.1, 0.9, 1.3, '#ffffff', '#ffe08a', 1);
-    for (let i = 0; i < many(14); i++) { const a = R() * 6.28, s = 1.5 + R() * 3; glow.spawn(x, y, z, Math.cos(a) * s, 0.5 + R() * 1.6, Math.sin(a) * s, 0.18 + R() * 0.18, 0.16, 0.04, '#ffffff', '#ffc23a', 1, 6, 2.5); }
+    glow.spawn(x, y, z, 0, 0, 0, 0.07, 1.5, 1.9, '#ffffff', '#fff3c0', 1);
+    glow.spawn(x, y, z, 0, 0, 0, 0.14, 0.9, 1.5, '#fff0b0', '#ff9a2a', 0.9);
+    for (let i = 0; i < many(20); i++) { const a = R() * 6.28, s = 2 + R() * 5; glow.spawn(x, y, z, Math.cos(a) * s, 0.5 + R() * 2, Math.sin(a) * s, 0.14 + R() * 0.18, 0.15, 0.03, '#ffffff', '#ffb22a', 1, 7, 2.2); }
+    for (let i = 0; i < many(5); i++) { const a = R() * 6.28, s = 0.6 + R() * 1.2; glow.spawn(x, y, z, Math.cos(a) * s, 0.8 + R() * 1.2, Math.sin(a) * s, 0.4 + R() * 0.3, 0.1, 0.03, '#ffd27a', '#c8301a', 0.9, 3, 1.5); }
     for (let i = 0; i < 3; i++) smoke.spawn(x + spread(0.15), y, z + spread(0.15), spread(0.4), 0.3, spread(0.4), 0.55, 0.2, 0.6, '#d8cfc2', '#f3eee6', 0.5, -0.1, 2);
   }
   function muzzle(x: number, z: number, a: number) {
@@ -397,7 +439,7 @@ export async function createView(host: HTMLElement): Promise<View3D> {
       let o2 = shells.get(s.id);
       const x = SX(s.x), z = SZ(s.y);
       if (!o2) {
-        o2 = { m: new THREE.Mesh(s.rocket ? rocketGeo : shellGeo, s.rocket ? rocketMat : shellMat), vx: s.vx, vy: s.vy, seen: 0 };
+        o2 = { m: new THREE.Mesh(s.rocket ? rocketGeo : shellGeo, s.rocket ? rocketMat : shellMat), vx: s.vx, vy: s.vy, seen: 0, px: x, pz: z };
         o2.m.castShadow = true; scene.add(o2.m); shells.set(s.id, o2);
         muzzle(x, z, Math.atan2(s.vy, s.vx));
         tanks.get(s.owner)?.model.fire();
@@ -405,10 +447,16 @@ export async function createView(host: HTMLElement): Promise<View3D> {
       o2.vx = s.vx; o2.vy = s.vy;
       o2.m.position.set(x, gun.height, z);
       o2.m.rotation.y = -Math.atan2(s.vy, s.vx);
-      // glowing trail
-      // trail: a bright streak in the team colour plus a thin smoke ribbon that lingers (rockets: a lot more smoke)
-      glow.spawn(x, gun.height, z, 0, 0, 0, (s.rocket ? 0.34 : 0.24) * FX.trail, s.rocket ? 0.36 : 0.26, 0.05, s.team === 'p' ? '#e4eeff' : '#fff0d8', s.team === 'p' ? '#3d7bff' : '#ff5a2a', 0.95);
-      if (FX.trailSmoke) smoke.spawn(x + spread(0.05), gun.height, z + spread(0.05), spread(0.15), 0.12, spread(0.15), (s.rocket ? 1.1 : 0.7) * FX.trail, s.rocket ? 0.16 : 0.1, s.rocket ? 0.6 : 0.34, '#e9e2d6', '#fbf8f2', s.rocket ? 0.55 : 0.4, -0.08, 1.2);
+      // trail: points every ~0.1 tile along the path since the last frame, so it is one connected streak: a bright core in
+      // the team colour, a thin smoke ribbon that lingers (rockets: a hotter flame core and a lot more smoke)
+      const dx = x - o2.px, dz = z - o2.pz, steps = Math.min(8, Math.max(1, Math.ceil(Math.hypot(dx, dz) / 0.1)));
+      for (let k = 1; k <= steps; k++) {
+        const f = k / steps, tx = o2.px + dx * f, tz = o2.pz + dz * f;
+        glow.spawn(tx, gun.height, tz, 0, 0, 0, (s.rocket ? 0.34 : 0.24) * FX.trail, s.rocket ? 0.36 : 0.26, 0.05, s.team === 'p' ? '#e4eeff' : '#fff0d8', s.team === 'p' ? '#3d7bff' : '#ff5a2a', 0.9);
+        if (s.rocket) glow.spawn(tx, gun.height, tz, 0, 0, 0, 0.2 * FX.rocketCore, 0.3 * FX.rocketCore, 0.04, '#fff8d0', '#ff8a1c', 1); // fire core
+        if (FX.trailSmoke && (s.rocket || k % 2 === 0)) smoke.spawn(tx + spread(0.05), gun.height, tz + spread(0.05), spread(0.15), 0.12, spread(0.15), (s.rocket ? 1.2 : 0.7) * FX.trail, s.rocket ? 0.16 : 0.1, s.rocket ? 0.6 : 0.34, s.rocket ? '#8c8277' : '#e9e2d6', s.rocket ? '#e2dacd' : '#fbf8f2', s.rocket ? 0.6 : 0.4, -0.08, 1.2);
+      }
+      o2.px = x; o2.pz = z;
     }
     for (const [id, o2] of shells) if (!live.has(id)) { scene.remove(o2.m); shells.delete(id); }
 
@@ -438,9 +486,9 @@ export async function createView(host: HTMLElement): Promise<View3D> {
       if (!t.alive) continue;
       const s0 = spinAt.get(t.id);
       if (!s0 || Math.hypot(t.x - s0.x, t.y - s0.y) > 6) spinAt.set(t.id, { x: t.x, y: t.y, a: t.body });
-      else if (Math.abs(Math.atan2(Math.sin(t.body - s0.a), Math.cos(t.body - s0.a))) > 0.35) {
+      else if (Math.abs(Math.atan2(Math.sin(t.body - s0.a), Math.cos(t.body - s0.a))) > 0.22) {
         spins.push({ x: t.x, y: t.y, a: t.body, t: w.t }); s0.a = t.body;
-        if (spins.length > 240) spins.shift();
+        if (spins.length > 420) spins.shift();
       }
     }
     let n = 0;
@@ -493,6 +541,7 @@ export async function createView(host: HTMLElement): Promise<View3D> {
       } else aimLine.visible = false;
     }
 
+    updateQueue();
     glow.update(dt); smoke.update(dt); updateWaves(dt);
     renderer.render(scene, camera);
   }
@@ -505,7 +554,7 @@ export async function createView(host: HTMLElement): Promise<View3D> {
     disposables.forEach((d) => d.dispose());
     arena.dispose();
     room.dispose();
-    walls.dispose(); foams.dispose(); holes.dispose(); holeRims.dispose(); tracks.dispose(); scorch.dispose(); scraps.dispose();
+    walls.dispose(); foams.dispose(); cutter.dispose(); shaftWall.dispose(); shaftGround.dispose(); holeRims.dispose(); tracks.dispose(); scorch.dispose(); scraps.dispose();
     renderer.dispose();
     renderer.forceContextLoss();
     cv.remove();

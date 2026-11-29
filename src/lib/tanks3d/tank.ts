@@ -71,6 +71,9 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox) {
     longBarrel: keep(axisX(new THREE.CylinderGeometry(K.barrelRadius * 0.82, K.barrelRadius * 0.9, K.barrelLength * 1.18, 16))),
     muzzle: keep(axisX(new THREE.CylinderGeometry(K.barrelRadius * 1.32, K.barrelRadius * 1.32, 0.06, 18))),
     bore: keep(new THREE.CircleGeometry(K.barrelRadius * 0.62, 14)).rotateY(Math.PI / 2),
+    // small detail: domed rivets (pointing +z) and thin panel lines
+    rivet: keep(new THREE.SphereGeometry(0.016, 8, 5, 0, Math.PI * 2, 0, Math.PI / 2).rotateX(Math.PI / 2)),
+    panel: keep(new THREE.BoxGeometry(0.008, 0.1, 0.004)),
     // decorations
     star: keep(starGeometry(THREE)),
     torus: keep(new THREE.TorusGeometry(0.11, 0.016, 8, 32).rotateX(Math.PI / 2)),
@@ -150,6 +153,12 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox) {
       add(G.lamp, lamp, xs * 0.79, K.trackHeight + 0.085, side * K.hullWidth * 0.32).rotation.z = 1.25; // flat on the glacis
       add(G.exhaust, gun, -xs - 0.015, 0.33, side * 0.15);
     }
+    // rivets and panel lines on both hull sides
+    for (const side of [-1, 1]) {
+      const zf = side * (K.hullWidth / 2 + 0.002);
+      for (const x of [-0.34, -0.22, -0.1, 0.02, 0.14]) { const r = add(G.rivet, steel, x, 0.29, zf); r.castShadow = false; if (side < 0) r.rotation.y = Math.PI; }
+      for (const x of [-0.28, -0.16, -0.04, 0.08]) add(G.panel, shade, x, 0.325, zf).castShadow = false;
+    }
     for (let i = 0; i < 3; i++) add(G.slat, shade, -xs * 0.62 + i * 0.065, top + 0.009, 0);
 
     // ---------- turret ----------
@@ -157,6 +166,11 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox) {
     const H = K.turretHeight, topY = 0.045 + H;
     add(G.ring, gun, 0, 0.022, 0, turret);
     add(G.turret, bodyFacets, 0, 0.045, 0, turret);
+    for (let k = 0; k < K.turretFaces; k++) { // rivets on the turret flats (not the gun side, a quarter turn = k 2)
+      if (k === K.turretFaces / 4) continue;
+      const a = (k * Math.PI * 2) / K.turretFaces, r = add(G.rivet, steel, Math.sin(a) * R * 0.9, 0.045 + H * 0.4, Math.cos(a) * R * 0.9, turret);
+      r.rotation.y = a; r.castShadow = false;
+    }
     add(G.plate, shadeFacets, 0, topY + 0.012, 0, turret).rotation.y = Math.PI / K.turretFaces;
     const hatch = add(G.hatch, trim, -0.1, topY + 0.03, 0.06, turret);
     add(G.handle, gun, 0, 0.026, 0, hatch);

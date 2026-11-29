@@ -4,7 +4,7 @@
 import type * as THREE_NS from 'three';
 import { COLS, ROWS } from '../../games/tanks';
 import { ARENA, WOOD } from './theme';
-import { floorBoards } from './materials';
+import { floorBoards, maskByHoles } from './materials';
 
 type THREE = typeof THREE_NS;
 type RoundedBox = typeof import('three/examples/jsm/geometries/RoundedBoxGeometry.js').RoundedBoxGeometry;
@@ -55,7 +55,8 @@ export function buildArena(THREE: THREE, RoundedBoxGeometry: RoundedBox, scene: 
   const outerW = COLS + 2 * sz.rimWidth, outerD = ROWS + 2 * sz.rimWidth;
   const baseW = outerW + 2 * sz.plinthOverhang, baseD = outerD + 2 * sz.plinthOverhang;
   const baseTop = -0.04, baseBottom = baseTop - sz.plinthHeight;
-  const plinth = add(new RoundedBoxGeometry(baseW, sz.plinthHeight, baseD, 4, 0.16), std(ARENA.plinth, 0.6));
+  // plinth, mat and slab below are masked by the hole cutters (see maskByHoles) so the shafts can be seen through them
+  const plinth = add(new RoundedBoxGeometry(baseW, sz.plinthHeight, baseD, 4, 0.16), maskByHoles(THREE, std(ARENA.plinth, 0.6)));
   plinth.position.y = baseTop - sz.plinthHeight / 2;
   // an accent band low on the base
   const band = add(new RoundedBoxGeometry(baseW + 0.1, 0.16, baseD + 0.1, 3, 0.07), std(ARENA.accent, ARENA.accentRoughness, ARENA.accentMetal));
@@ -74,6 +75,19 @@ export function buildArena(THREE: THREE, RoundedBoxGeometry: RoundedBox, scene: 
   }
   const poolTex = keep(new THREE.CanvasTexture(pool));
   poolTex.colorSpace = THREE.SRGBColorSpace;
+  // soft dark contact shadow (ambient occlusion) on the table all around the base
+  {
+    const sp = ARENA.contact.spread, pw = baseW + 2 * sp, pd = baseD + 2 * sp, N = 256, cs = document.createElement('canvas');
+    cs.width = cs.height = N;
+    const c = cs.getContext('2d')!, iw = (baseW / pw) * N, id = (baseD / pd) * N;
+    c.shadowColor = `rgba(8,3,0,${ARENA.contact.strength})`; c.shadowBlur = N * 0.07; c.shadowOffsetX = N * 2;
+    c.fillRect((N - iw) / 2 - N * 2, (N - id) / 2, iw, id); // drawn off canvas: only its blurred shadow lands inside
+    const aoTex = keep(new THREE.CanvasTexture(cs));
+    aoTex.colorSpace = THREE.SRGBColorSpace;
+    const ao = new THREE.Mesh(keep(new THREE.PlaneGeometry(pw, pd)), keep(new THREE.MeshBasicMaterial({ map: aoTex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 })));
+    ao.rotation.x = -Math.PI / 2; ao.position.y = baseBottom + 0.004; ao.renderOrder = 1;
+    scene.add(ao);
+  }
   const table = add(new THREE.PlaneGeometry(130, 130), keep(new THREE.MeshStandardMaterial({ map: poolTex, roughness: 0.95 })), false, true);
   table.rotation.x = -Math.PI / 2;
   table.position.y = baseBottom - 0.005;
@@ -81,12 +95,11 @@ export function buildArena(THREE: THREE, RoundedBoxGeometry: RoundedBox, scene: 
   // ---------- play mat ----------
   const { map, normal, rough } = floorBoards(THREE, COLS, ROWS);
   keep(map); keep(normal); keep(rough);
-  keep(map); keep(normal);
-  const mat = keep(new THREE.MeshStandardMaterial({ map, normalMap: normal, roughnessMap: rough, normalScale: new THREE.Vector2(WOOD.floorNormal, WOOD.floorNormal), roughness: 1 }));
+  const mat = keep(maskByHoles(THREE, new THREE.MeshStandardMaterial({ map, normalMap: normal, roughnessMap: rough, normalScale: new THREE.Vector2(WOOD.floorNormal, WOOD.floorNormal), roughness: 1 })));
   const floor = add(new THREE.PlaneGeometry(COLS, ROWS), mat, false, true);
   floor.rotation.x = -Math.PI / 2;
   // a thin slab under the mat so its edge never shows a gap against the rim
-  const under = add(new THREE.BoxGeometry(COLS + 0.2, 0.06, ROWS + 0.2), std(WOOD.floorDark, 0.9), false, true);
+  const under = add(new THREE.BoxGeometry(COLS + 0.2, 0.06, ROWS + 0.2), maskByHoles(THREE, std(WOOD.floorDark, 0.9)), false, true);
   under.position.y = -0.031;
 
   // ---------- rim: one bevelled frame, flush with the mat on the inside ----------

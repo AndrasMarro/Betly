@@ -11,10 +11,12 @@ import playroomUrl from '../../assets/tanks/playroom.glb?url';
 export const ARENA = {
   // ---------- around the diorama ----------
   /** Page/background colour behind everything (also the fog colour in the distance). */
-  background: '#1a1220',
+  background: '#1d130c',
   /** The games table the diorama stands on, and the softer pool of light right under it. */
-  table: '#24182c',
-  tablePool: '#47304f',
+  table: '#2b1b10',
+  tablePool: '#54371f',
+  /** Soft dark contact shadow (ambient occlusion) on the table around the base: how far it spreads beyond the base (tiles) and how dark (0..1). */
+  contact: { spread: 1.6, strength: 0.6 },
 
   // ---------- play mat: see WOOD below ----------
 
@@ -44,22 +46,22 @@ export const ARENA = {
   // ---------- light ----------
   light: {
     /** Sky/ground fill: lights everything softly from above and a little from below. */
-    sky: '#fff3df', ground: '#3a2a42', hemisphere: 0.7,
+    sky: '#fff0d8', ground: '#3b2616', hemisphere: 0.62,
     /** Key light (the only one with shadows): warm, from the front left, high up. */
-    key: '#ffe5c0', keyIntensity: 3.3, keyPosition: [-9, 19, 11] as const,
+    key: '#ffdcaa', keyIntensity: 3.5, keyPosition: [-9, 19, 11] as const,
     /** Cool fill from the right so shadow sides are not dead. */
-    fill: '#a8d2ff', fillIntensity: 0.5, fillPosition: [11, 6, 5] as const,
+    fill: '#9cc4ff', fillIntensity: 0.38, fillPosition: [11, 6, 5] as const,
     /** Warm back light from behind: draws bright edges on the far side of the rim and blocks. */
-    back: '#ff9f78', backIntensity: 1.15, backPosition: [3, 7, -15] as const,
+    back: '#ff9a6a', backIntensity: 1.05, backPosition: [3, 7, -15] as const,
     /** Overall brightness after tone mapping. */
-    exposure: 1.05,
+    exposure: 1.0,
   },
 
   // ---------- shadows ----------
   shadow: {
-    mapSize: 2048, // sharper = higher (4096 costs four times the memory)
-    bias: -0.00025, // against shadow acne on flat surfaces
-    normalBias: 0.03, // against acne on rounded surfaces (blocks, rim)
+    mapSize: 3072, // sharper = higher (4096 costs almost twice the memory of 3072)
+    bias: -0.0002, // against shadow acne on flat surfaces
+    normalBias: 0.022, // against acne on rounded surfaces (blocks, rim)
   },
 
   // ---------- camera ----------
@@ -71,8 +73,15 @@ export const ARENA = {
 /** The camera in the lobby/selection: a very slow sideways breath (tiles, radians per second). 0 = completely still. */
 export const IDLE_BREATH = { amount: 0.12, speed: 0.12 };
 
-/** Hole rims in the floor. (Blocks and floor take their look from WOOD.) */
-export const BLOCKS = { holeRim: '#e9d3a7' };
+/** Holes in the floor: real shafts cut into the mat (stencil), with a bevelled wooden edge. Blocks and floor take their look from WOOD. */
+export const HOLES = {
+  radius: 0.4, // opening, in tiles
+  depth: 0.72, // how deep the shaft goes under the mat
+  rim: '#b98350', rimRoughness: 0.55, // bevelled wooden edge: a little darker than the boards
+  rimWidth: 0.085, rimHeight: 0.055, // how far it reaches over the opening's edge outwards, and how high it stands
+  wallTop: '#6a4426', wallBottom: '#0c0705', // shaft wall: warm wood at the top fading to near black
+  ground: '#070403', // bottom of the shaft
+};
 
 // ======================================================================================================
 // WOOD & CORK: the floor boards, the solid wooden blocks (cannot be destroyed) and the cork blocks (can be shot
@@ -80,27 +89,35 @@ export const BLOCKS = { holeRim: '#e9d3a7' };
 // ======================================================================================================
 export const WOOD = {
   // floor: warm honey boards one tile wide, staggered joints
-  floorLight: '#f2cf98', floorDark: '#dcaa6c', seam: '#6b4022',
+  floorLight: '#f2cf98', floorDark: '#dcaa6c', seam: '#5a3418',
   /** 0 = no visible grain, 1 = strong grain. */
   grain: 0.85,
   /** Width of the dark seams between boards in texture pixels (48 per tile). */
-  seamWidth: 2.2,
+  seamWidth: 1.5,
   floorRoughness: 0.62,
   /** Depth of grain and seams (normal map strength). */
-  relief: 0.35, floorNormal: 0.9,
+  relief: 0.5, floorNormal: 1.1,
   // solid blocks: deeper reddish wood so they stand off the floor
-  blockLight: '#b8713d', blockDark: '#8a4c26', blockRoughness: 0.5,
+  blockLight: '#bf7640', blockDark: '#82441f', blockRoughness: 0.5,
+  /** Lighter bevel along the edges of the wooden blocks (0 = none) and its tint. */
+  blockEdge: 0.35, blockEdgeColor: '#e6a468',
   // cork blocks: light tan, full of dark pits; clearly not wood
-  cork: '#d9a45e', corkDark: '#7a4a24', corkLight: '#f3d39a', corkRelief: 1.6,
+  cork: '#d4995a', corkDark: '#5e3519', corkLight: '#f6dca6', corkRelief: 2.2,
 };
 
 /** Tread prints on the floor: seconds until gone, darkness (0..1) and its tint per colour channel (more blue
  *  taken away than red = a warm brown print). */
 /** Shots and explosions: size of explosions, number of particles, trail length (1 = default), smoke ribbons
  *  behind shells and the flat shock wave over the floor. Lower `amount` on weak devices. */
-export const FX = { explosion: 1.15, amount: 1, trail: 1, trailSmoke: true, shockwave: true };
+export const FX = {
+  explosion: 1.15, amount: 1, trail: 1, trailSmoke: true, shockwave: true,
+  /** Big explosions: number of delayed re-ignitions, their spacing (s), dark splinters that fly and fall (non-additive), height of the smoke column. */
+  afterBlasts: 3, afterGap: 0.11, splinters: 26, column: 1.0,
+  /** Rocket flame core length scale and the dark smoke that shells leave (0 = none). */
+  rocketCore: 1.0,
+};
 
-export const TRACKS = { fade: 14, strength: 0.26, tint: [0.75, 1, 1.3] as const };
+export const TRACKS = { fade: 16, strength: 0.4, tint: [0.75, 1, 1.3] as const };
 
 // ======================================================================================================
 // TANKS: shape, size, materials and the paint of every tank. One tile = 1 unit; the game's hit circle is
