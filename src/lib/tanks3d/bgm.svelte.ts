@@ -1,7 +1,10 @@
 // Background music for Cardboard Tanks. Plays the tracks listed in public/audio/bgm/playlist.json; when that list is
 // empty (or nothing loads) it plays a built-in toy march made with Web Audio: tuba oom-pah, a snare groove with
-// little rolls and a friendly lead with a glockenspiel on top.
+// little rolls and a friendly marimba lead.
 // It runs for as long as the tanks page is open: mission changes, pauses and full screen never restart it.
+// Tuning the built-in march: edit MUSIC below. Instrument = MUSIC.lead ('marimba' | 'xylophone' | 'glockenspiel' |
+// 'square'), speed = MUSIC.tempo (takes effect at the next start), balance = MUSIC.mix (one factor per voice),
+// feel = rolls / ghostNotes / swing / octave. The melody itself lives in A and B further down.
 // Everything goes through the music stage of the site's settings (sfx.musicOut), so the music slider and the
 // sound switch keep working; the HUD button here only mutes/sets the level of this soundtrack.
 import { musicOut } from '../sfx';
@@ -19,6 +22,18 @@ export const MUSIC = {
   crossfade: 1.5,
   /** Level while the game is paused (share of the normal level). */
   ducked: 0.35,
+  /** Lead-Instrument des Marschs (alles per Web Audio synthetisiert, keine Samples). */
+  lead: 'marimba' as 'marimba' | 'xylophone' | 'glockenspiel' | 'square',
+  /** Lautstärkefaktoren je Stimme (1 = Standard, 0 = stumm). */
+  mix: { lead: 1, bass: 1, chords: 1, snare: 1, kick: 1, cymbal: 1 },
+  /** Trommelwirbel in Takt 8 jeder Phrase. */
+  rolls: true,
+  /** Leise Zwischenschläge der Snare. */
+  ghostNotes: true,
+  /** Swing 0..0.3: jede zweite Sechzehntel kommt um swing * Sechzehntel später. */
+  swing: 0,
+  /** Transposition des Leads in Oktaven (z. B. -1 eine Oktave tiefer). */
+  octave: 0,
 };
 
 const saved = (() => { try { return JSON.parse(localStorage.getItem('betly:bgm') ?? '{}'); } catch { return {}; } })();
@@ -191,30 +206,47 @@ function march(ctx: AudioContext, dest: AudioNode) {
     s.connect(flt).connect(g).connect(bus);
     s.start(at, Math.random() * 0.5); s.stop(at + decay + 0.05);
   };
-  const snare = (at: number, peak: number) => { hiss(at, peak, 0.11, 'highpass', 1400); tone(190, at, 'triangle', peak * 0.6, 0.002, 0.06); };
-  const kick = (at: number) => { const o = tone(110, at, 'sine', 0.5, 0.003, 0.16); o.frequency.setValueAtTime(110, at); o.frequency.exponentialRampToValueAtTime(42, at + 0.12); };
+  const snare = (at: number, peak: number) => { peak *= MUSIC.mix.snare; hiss(at, peak, 0.11, 'highpass', 1400); tone(190, at, 'triangle', peak * 0.6, 0.002, 0.06); };
+  const kick = (at: number) => { const o = tone(110, at, 'sine', 0.5 * MUSIC.mix.kick, 0.003, 0.16); o.frequency.setValueAtTime(110, at); o.frequency.exponentialRampToValueAtTime(42, at + 0.12); };
 
   const sixteenth = 60 / MUSIC.tempo / 4, total = SONG.length * 8;
   let step = 0, next = ctx.currentTime + 0.1, alive = true;
-  const play = (s: number, at: number) => {
+  const mallet = (f: number, at: number, len: number, v: number) => {
+    switch (MUSIC.lead) {
+      case 'marimba': // soft strike, warm fundamental, a quick high partial
+        tone(f, at, 'sine', 0.075 * v, 0.003, 0.5);
+        tone(f * 4, at, 'sine', 0.015 * v, 0.002, 0.08);
+        break;
+      case 'xylophone': // brighter, shorter, a bit harder attack
+        tone(f, at, 'sine', 0.07 * v, 0.002, 0.25);
+        tone(f * 3, at, 'sine', 0.03 * v, 0.002, 0.1);
+        tone(f * 6.27, at, 'sine', 0.015 * v, 0.002, 0.05);
+        break;
+      case 'glockenspiel':
+        tone(f * 2, at, 'sine', 0.06 * v, 0.002, 0.9);
+        tone(f * 5.4, at, 'sine', 0.012 * v, 0.002, 0.3);
+        break;
+      default: // 'square': the old soft square with a bell an octave up
+        tone(f, at, 'square', 0.05 * v, 0.008, Math.max(0.12, len * 0.95), 2600);
+        tone(f * 2, at, 'sine', 0.035 * v, 0.002, 0.45);
+    }
+  };
+  const play = (s: number, at0: number) => {
+    const at = at0 + (s % 2 ? Math.min(0.3, Math.max(0, MUSIC.swing)) * sixteenth : 0), mx = MUSIC.mix;
     const bar = Math.floor(s / 8), pos = s % 8, ch = CHORD[SONG[bar][0]], section = bar % 8;
     // tuba oom-pah and offbeat chord stabs
-    if (pos === 0) tone(hz(ch.root), at, 'triangle', 0.2, 0.01, 0.22, 700);
-    if (pos === 4) tone(hz(ch.fifth), at, 'triangle', 0.17, 0.01, 0.2, 700);
-    if (pos === 2 || pos === 6) for (const n of ch.pah) tone(hz(n), at, 'square', 0.014, 0.004, 0.09, 1600);
+    if (pos === 0) tone(hz(ch.root), at, 'triangle', 0.2 * mx.bass, 0.01, 0.22, 700);
+    if (pos === 4) tone(hz(ch.fifth), at, 'triangle', 0.17 * mx.bass, 0.01, 0.2, 700);
+    if (pos === 2 || pos === 6) for (const n of ch.pah) tone(hz(n), at, 'square', 0.014 * mx.chords, 0.004, 0.09, 1600);
     // drums: bass drum on the beats, snare on the offbeats, ghost notes, a roll into every eighth bar
     if (pos === 0 || pos === 4) kick(at);
     if (pos === 2 || pos === 6) snare(at, 0.16);
-    if (pos === 3 || pos === 7) snare(at, 0.045);
-    if (section === 7 && pos >= 4) { snare(at, 0.07 + (pos - 4) * 0.025); snare(at + sixteenth / 2, 0.05 + (pos - 4) * 0.02); }
-    if (section === 0 && pos === 0) hiss(at, 0.07, 1.1, 'highpass', 6000); // a soft cymbal at every new section
-    // lead: a soft square with a glockenspiel an octave up
+    if (MUSIC.ghostNotes && (pos === 3 || pos === 7)) snare(at, 0.045);
+    if (MUSIC.rolls && section === 7 && pos >= 4) { snare(at, 0.07 + (pos - 4) * 0.025); snare(at + sixteenth / 2, 0.05 + (pos - 4) * 0.02); }
+    if (section === 0 && pos === 0) hiss(at, 0.07 * mx.cymbal, 1.1, 'highpass', 6000); // a soft cymbal at every new section
+    // lead: marimba by default (see MUSIC.lead)
     const lead = LEAD.get(s);
-    if (lead) {
-      const f = hz(lead[0]), len = lead[1] * sixteenth;
-      tone(f, at, 'square', 0.05, 0.008, Math.max(0.12, len * 0.95), 2600);
-      tone(f * 2, at, 'sine', 0.035, 0.002, 0.45);
-    }
+    if (lead) mallet(hz(lead[0]) * 2 ** MUSIC.octave, at, lead[1] * sixteenth, mx.lead);
   };
   const tick = () => {
     if (!alive) return;

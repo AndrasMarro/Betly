@@ -1,0 +1,136 @@
+// Procedural materials for the diorama: the wooden floor boards, the solid wooden blocks and the cork blocks.
+// Everything is painted once into canvases (colour, roughness and a normal map from a height field), so there are
+// no image files to load. Colours and strengths come from theme.ts (WOOD); the caller disposes the textures.
+import type * as THREE_NS from 'three';
+import { WOOD } from './theme';
+
+type THREE = typeof THREE_NS;
+type Maps = { map: THREE_NS.Texture; normal: THREE_NS.Texture; rough: THREE_NS.Texture };
+
+// ---------- small helpers ----------
+function rng(seed: number) {
+  return () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+}
+/** Smooth value noise on a tileable lattice of cell size `cell`. */
+function noise2(w: number, h: number, cell: number, rnd: () => number) {
+  const gw = Math.ceil(w / cell), gh = Math.ceil(h / cell), g = Float32Array.from({ length: gw * gh }, rnd);
+  const at = (x: number, y: number) => g[((y + gh) % gh) * gw + ((x + gw) % gw)];
+  return (x: number, y: number) => {
+    const fx = x / cell, fy = y / cell, x0 = Math.floor(fx), y0 = Math.floor(fy), tx = fx - x0, ty = fy - y0;
+    const sx = tx * tx * (3 - 2 * tx), sy = ty * ty * (3 - 2 * ty);
+    const a = at(x0, y0) + (at(x0 + 1, y0) - at(x0, y0)) * sx, b = at(x0, y0 + 1) + (at(x0 + 1, y0 + 1) - at(x0, y0 + 1)) * sx;
+    return a + (b - a) * sy;
+  };
+}
+const rgb = (THREE: THREE, hex: string) => {
+  const c = new THREE.Color(hex).convertLinearToSRGB();
+  return [c.r * 255, c.g * 255, c.b * 255];
+};
+function canvasTex(THREE: THREE, w: number, h: number, data: Uint8ClampedArray<ArrayBuffer>, srgb: boolean) {
+  const cv = document.createElement('canvas');
+  cv.width = w; cv.height = h;
+  cv.getContext('2d')!.putImageData(new ImageData(data, w, h), 0, 0);
+  const t = new THREE.CanvasTexture(cv);
+  if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
+}
+/** Colour, roughness and height → three textures (the normal map comes from the height by central differences). */
+function bake(THREE: THREE, w: number, h: number, colour: Float32Array, rough: Float32Array, height: Float32Array, wrap: boolean): Maps {
+  const c = new Uint8ClampedArray(new ArrayBuffer(w * h * 4)), r = new Uint8ClampedArray(new ArrayBuffer(w * h * 4)), n = new Uint8ClampedArray(new ArrayBuffer(w * h * 4));
+  const hh = (x: number, y: number) => height[(wrap ? (y + h) % h : Math.min(h - 1, Math.max(0, y))) * w + (wrap ? (x + w) % w : Math.min(w - 1, Math.max(0, x)))];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = y * w + x, j = i * 4;
+    c[j] = colour[i * 3]; c[j + 1] = colour[i * 3 + 1]; c[j + 2] = colour[i * 3 + 2]; c[j + 3] = 255;
+    r[j] = r[j + 1] = r[j + 2] = rough[i] * 255; r[j + 3] = 255; // three reads roughness from the green channel
+    const dx = hh(x - 1, y) - hh(x + 1, y), dy = hh(x, y - 1) - hh(x, y + 1), len = Math.hypot(dx, dy, 1);
+    n[j] = (dx / len * 0.5 + 0.5) * 255; n[j + 1] = (-dy / len * 0.5 + 0.5) * 255; n[j + 2] = (1 / len * 0.5 + 0.5) * 255; n[j + 3] = 255;
+  }
+  const out = { map: canvasTex(THREE, w, h, c, true), rough: canvasTex(THREE, w, h, r, false), normal: canvasTex(THREE, w, h, n, false) };
+  if (wrap) for (const t of Object.values(out)) t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  return out;
+}
+/** Wood grain at (x, y): long fibres along x with slowly wandering growth rings; returns 0..1 (1 = dark ring). */
+function grain(n1: (x: number, y: number) => number, n2: (x: number, y: number) => number, x: number, y: number, rings: number) {
+  const warp = n1(x * 0.35, y * 2.2) * 6;
+  const ring = Math.sin((y + warp) * rings + n2(x * 0.2, y) * 4) * 0.5 + 0.5;
+  const fibre = n2(x * 0.08, y * 9);
+  return Math.pow(ring, 3) * 0.7 + fibre * 0.3;
+}
+
+/** The arena floor: boards one tile wide running left to right, staggered joints, warm grain, dark seams. */
+export function floorBoards(THREE: THREE, cols: number, rows: number, k = 48): Maps & { mid: string } {
+  const W = cols * k, H = rows * k, rnd = rng(11);
+  const n1 = noise2(W, H, 18, rnd), n2 = noise2(W, H, 6, rnd);
+  const light = rgb(THREE, WOOD.floorLight), dark = rgb(THREE, WOOD.floorDark), seam = rgb(THREE, WOOD.seam);
+  // each row of boards gets its own joints and a slight tone of its own per board
+  const joints: number[][] = [];
+  for (let r = 0; r < rows; r++) {
+    const js = [], off = Math.floor(rnd() * 4);
+    for (let x = off - 6; x < cols + 6; x += 3 + Math.floor(rnd() * 4)) js.push(x * k);
+    joints.push(js);
+  }
+  const colour = new Float32Array(W * H * 3), rough = new Float32Array(W * H), height = new Float32Array(W * H);
+  for (let y = 0; y < H; y++) {
+    const row = Math.floor(y / k), fy = y % k, js = joints[row];
+    for (let x = 0; x < W; x++) {
+      const i = y * W + x;
+      let b = 0;
+      while (b < js.length - 1 && js[b + 1] <= x) b++;
+      const fromJoint = Math.min(x - js[b], (js[b + 1] ?? 1e9) - x);
+      const edge = Math.min(fy, k - 1 - fy, fromJoint);
+      const seamT = edge < WOOD.seamWidth ? 1 - edge / WOOD.seamWidth : 0;
+      const board = (row * 31 + b * 17) % 7 / 7; // per-board tone
+      const g = grain(n1, n2, x + b * 97, y + row * 13, 0.32 + board * 0.12);
+      const t = Math.min(1, g * WOOD.grain + board * 0.18);
+      const bevel = edge < 4 ? (4 - edge) / 4 : 0; // the board edges are slightly rounded down
+      for (let c = 0; c < 3; c++) colour[i * 3 + c] = (light[c] * (1 - t) + dark[c] * t) * (1 - seamT * 0.75) + seam[c] * seamT * 0.75;
+      rough[i] = WOOD.floorRoughness + g * 0.12 + seamT * 0.1;
+      height[i] = -seamT * 2.2 - bevel * bevel * 0.8 + g * WOOD.relief;
+    }
+  }
+  return { ...bake(THREE, W, H, colour, rough, height, false), mid: WOOD.floorLight };
+}
+
+/** Grain for the solid wooden blocks (tiles on every face of the box). */
+export function blockWood(THREE: THREE, s = 128): Maps {
+  const rnd = rng(23), n1 = noise2(s, s, 16, rnd), n2 = noise2(s, s, 4, rnd);
+  const light = rgb(THREE, WOOD.blockLight), dark = rgb(THREE, WOOD.blockDark);
+  const colour = new Float32Array(s * s * 3), rough = new Float32Array(s * s), height = new Float32Array(s * s);
+  for (let y = 0; y < s; y++) for (let x = 0; x < s; x++) {
+    const i = y * s + x, g = grain(n1, n2, x, y, 0.42), t = Math.min(1, g * WOOD.grain);
+    for (let c = 0; c < 3; c++) colour[i * 3 + c] = light[c] * (1 - t) + dark[c] * t;
+    rough[i] = WOOD.blockRoughness + g * 0.1;
+    height[i] = g * WOOD.relief * 1.2;
+  }
+  return bake(THREE, s, s, colour, rough, height, true);
+}
+
+/** Cork: a warm tan base full of dark and light granules with a crumbly surface. */
+export function cork(THREE: THREE, s = 128): Maps {
+  const rnd = rng(5), n = noise2(s, s, 3, rnd), n2 = noise2(s, s, 12, rnd);
+  const base = rgb(THREE, WOOD.cork), dark = rgb(THREE, WOOD.corkDark), light = rgb(THREE, WOOD.corkLight);
+  const colour = new Float32Array(s * s * 3), rough = new Float32Array(s * s), height = new Float32Array(s * s);
+  for (let y = 0; y < s; y++) for (let x = 0; x < s; x++) {
+    const i = y * s + x, v = n(x, y), big = n2(x, y);
+    const d = v < 0.3 ? (0.3 - v) / 0.3 : 0, l = v > 0.78 ? (v - 0.78) / 0.22 : 0; // dark pits and light granules
+    for (let c = 0; c < 3; c++) colour[i * 3 + c] = (base[c] * (0.92 + big * 0.16)) * (1 - d * 0.7) + dark[c] * d * 0.7 + (light[c] - base[c]) * l * 0.6;
+    rough[i] = 0.92;
+    height[i] = (v - 0.5) * WOOD.corkRelief - d * 1.5;
+  }
+  return bake(THREE, s, s, colour, rough, height, true);
+}
+
+/** Tread print mask for the floor: white where a lug presses in. Drawn with subtractive blending, so the floor is
+ *  darkened by mask × instance colour and a black instance colour leaves no trace (that is how prints fade). */
+export function treadPrint(THREE: THREE) {
+  const w = 64, h = 32, data = new Uint8ClampedArray(new ArrayBuffer(w * h * 4));
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const j = (y * w + x) * 4, lug = x % 16 < 9 ? 1 : 0.35, side = Math.min(y, h - 1 - y) < 3 ? 0.4 : 1;
+    const v = 255 * lug * side;
+    data[j] = data[j + 1] = data[j + 2] = v; data[j + 3] = 255;
+  }
+  const t = canvasTex(THREE, w, h, data, false);
+  t.colorSpace = THREE.NoColorSpace;
+  return t;
+}

@@ -3,7 +3,8 @@
 // world (and aiming, which picks on that plane) lines up with it. Obstacles, tanks and effects live elsewhere.
 import type * as THREE_NS from 'three';
 import { COLS, ROWS } from '../../games/tanks';
-import { ARENA } from './theme';
+import { ARENA, WOOD } from './theme';
+import { floorBoards } from './materials';
 
 type THREE = typeof THREE_NS;
 type RoundedBox = typeof import('three/examples/jsm/geometries/RoundedBoxGeometry.js').RoundedBoxGeometry;
@@ -17,51 +18,6 @@ export type Arena = {
   setDistance(d: number): void;
   dispose(): void;
 };
-
-/** Play mat: warm two-tone tiles, pressed seams and a fine woven grain, as a colour map plus a matching normal map. */
-function matMaps(THREE: THREE) {
-  const k = 48, W = COLS * k, H = ROWS * k;
-  const a = new THREE.Color(ARENA.floorA), b = new THREE.Color(ARENA.floorB), seam = new THREE.Color(ARENA.floorSeam);
-  const toRgb = (c: THREE_NS.Color) => [Math.round(c.r * 255), Math.round(c.g * 255), Math.round(c.b * 255)];
-  // work in sRGB bytes for the picture (Color stores linear values, so convert back for the canvas)
-  const A = toRgb(a.clone().convertLinearToSRGB()), B = toRgb(b.clone().convertLinearToSRGB()), S = toRgb(seam.clone().convertLinearToSRGB());
-  const height = new Float32Array(W * H);
-  const colour = new Uint8ClampedArray(new ArrayBuffer(W * H * 4));
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    const i = y * W + x, fx = x % k, fy = y % k;
-    const edge = Math.min(fx, k - 1 - fx, fy, k - 1 - fy); // distance to the nearest seam in pixels
-    const groove = edge < 2 ? 1 - edge / 2 : 0;
-    // woven grain: a fine diagonal weave plus a little random fuzz
-    const weave = ((x + y) % 4 < 2 ? 1 : -1) * 0.5 + ((x - y + 1000) % 6 < 3 ? 0.5 : -0.5);
-    const fuzz = Math.random() - 0.5;
-    height[i] = -groove * 1.2 + weave * 0.06 + fuzz * 0.12;
-    const base = ((Math.floor(x / k) + Math.floor(y / k)) % 2 ? B : A);
-    const shade = 1 + weave * 0.018 + fuzz * 0.03 - groove * 0.06;
-    const t = edge < 1.5 ? 0.3 * (1 - edge / 1.5) : 0; // seams take on the seam colour
-    for (let c = 0; c < 3; c++) colour[i * 4 + c] = (base[c] * (1 - t) + S[c] * t) * shade;
-    colour[i * 4 + 3] = 255;
-  }
-  const mk = (data: Uint8ClampedArray<ArrayBuffer>) => {
-    const cv = document.createElement('canvas');
-    cv.width = W; cv.height = H;
-    cv.getContext('2d')!.putImageData(new ImageData(data, W, H), 0, 0);
-    const tex = new THREE.CanvasTexture(cv);
-    tex.anisotropy = 8;
-    return tex;
-  };
-  const map = mk(colour);
-  map.colorSpace = THREE.SRGBColorSpace;
-  // normal map from the height field (central differences)
-  const nrm = new Uint8ClampedArray(new ArrayBuffer(W * H * 4));
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    const h = (xx: number, yy: number) => height[Math.min(H - 1, Math.max(0, yy)) * W + Math.min(W - 1, Math.max(0, xx))];
-    const dx = h(x - 1, y) - h(x + 1, y), dy = h(x, y - 1) - h(x, y + 1);
-    const len = Math.hypot(dx, dy, 1), i = (y * W + x) * 4;
-    nrm[i] = ((dx / len) * 0.5 + 0.5) * 255; nrm[i + 1] = ((-dy / len) * 0.5 + 0.5) * 255; nrm[i + 2] = ((1 / len) * 0.5 + 0.5) * 255; nrm[i + 3] = 255;
-  }
-  const normal = mk(nrm); // data, not colour: no colour space
-  return { map, normal };
-}
 
 /** A flat ring with rounded outer corners and a rectangular hole, extruded with bevels: rim and skirting line. */
 function ring(THREE: THREE, outW: number, outD: number, inW: number, inD: number, r: number, depth: number, bevel: number) {
@@ -89,7 +45,7 @@ export function buildArena(THREE: THREE, RoundedBoxGeometry: RoundedBox, scene: 
   // ---------- renderer and surroundings ----------
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMapping = THREE.NeutralToneMapping; // keeps toy colours saturated (ACES washes them out)
   renderer.toneMappingExposure = L.exposure;
   scene.background = new THREE.Color(ARENA.background);
   const fog = new THREE.Fog(ARENA.background, 30, 80);
@@ -123,13 +79,14 @@ export function buildArena(THREE: THREE, RoundedBoxGeometry: RoundedBox, scene: 
   table.position.y = baseBottom - 0.005;
 
   // ---------- play mat ----------
-  const { map, normal } = matMaps(THREE);
+  const { map, normal, rough } = floorBoards(THREE, COLS, ROWS);
+  keep(map); keep(normal); keep(rough);
   keep(map); keep(normal);
-  const mat = keep(new THREE.MeshStandardMaterial({ map, normalMap: normal, normalScale: new THREE.Vector2(ARENA.floorRelief, ARENA.floorRelief), roughness: ARENA.floorRoughness }));
+  const mat = keep(new THREE.MeshStandardMaterial({ map, normalMap: normal, roughnessMap: rough, normalScale: new THREE.Vector2(WOOD.floorNormal, WOOD.floorNormal), roughness: 1 }));
   const floor = add(new THREE.PlaneGeometry(COLS, ROWS), mat, false, true);
   floor.rotation.x = -Math.PI / 2;
   // a thin slab under the mat so its edge never shows a gap against the rim
-  const under = add(new THREE.BoxGeometry(COLS + 0.2, 0.06, ROWS + 0.2), std(ARENA.floorB, 0.9), false, true);
+  const under = add(new THREE.BoxGeometry(COLS + 0.2, 0.06, ROWS + 0.2), std(WOOD.floorDark, 0.9), false, true);
   under.position.y = -0.031;
 
   // ---------- rim: one bevelled frame, flush with the mat on the inside ----------
@@ -174,7 +131,7 @@ export function buildArena(THREE: THREE, RoundedBoxGeometry: RoundedBox, scene: 
   back.position.set(...L.backPosition);
   scene.add(fill, back);
 
-  const floorMid = new THREE.Color(ARENA.floorA).lerp(new THREE.Color(ARENA.floorB), 0.5);
+  const floorMid = new THREE.Color(WOOD.floorLight).lerp(new THREE.Color(WOOD.floorDark), 0.35);
   return {
     halfW: baseW / 2 + 0.15, halfD: baseD / 2 + 0.15, bottom: baseBottom, top: sz.rimHeight + 0.25, floorMid,
     setDistance(d: number) { fog.near = d * 1.25; fog.far = d * 2.8; },

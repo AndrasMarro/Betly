@@ -16,16 +16,7 @@ export const ARENA = {
   table: '#24182c',
   tablePool: '#47304f',
 
-  // ---------- play mat ----------
-  /** Two warm sand tones that alternate per tile (keep them close: a calm checker, not a chessboard). */
-  floorA: '#f4dcae',
-  floorB: '#efd09c',
-  /** Colour of the pressed seams between tiles and of the fine grain. */
-  floorSeam: '#c79559',
-  /** 0 = mirror, 1 = completely matt. A play mat is matt. */
-  floorRoughness: 0.86,
-  /** How deep the seams and grain look (normal map strength). */
-  floorRelief: 0.75,
+  // ---------- play mat: see WOOD below ----------
 
   // ---------- rim and base ----------
   /** The rim around the play mat: body colour and its roughness (lower = a bit of sheen on the chamfers). */
@@ -80,8 +71,36 @@ export const ARENA = {
 /** The camera in the lobby/selection: a very slow sideways breath (tiles, radians per second). 0 = completely still. */
 export const IDLE_BREATH = { amount: 0.12, speed: 0.12 };
 
-/** The obstacles keep their colours for now (later steps): slate-blue blocks, coral foam blocks, hole rims. */
-export const BLOCKS = { wall: '#8ea2c6', foam: '#f08a6e', holeRim: '#e9d3a7' };
+/** Hole rims in the floor. (Blocks and floor take their look from WOOD.) */
+export const BLOCKS = { holeRim: '#e9d3a7' };
+
+// ======================================================================================================
+// WOOD & CORK: the floor boards, the solid wooden blocks (cannot be destroyed) and the cork blocks (can be shot
+// to pieces). All painted procedurally in tanks3d/materials.ts: colour, roughness and a normal map each.
+// ======================================================================================================
+export const WOOD = {
+  // floor: warm honey boards one tile wide, staggered joints
+  floorLight: '#f2cf98', floorDark: '#dcaa6c', seam: '#6b4022',
+  /** 0 = no visible grain, 1 = strong grain. */
+  grain: 0.85,
+  /** Width of the dark seams between boards in texture pixels (48 per tile). */
+  seamWidth: 2.2,
+  floorRoughness: 0.62,
+  /** Depth of grain and seams (normal map strength). */
+  relief: 0.35, floorNormal: 0.9,
+  // solid blocks: deeper reddish wood so they stand off the floor
+  blockLight: '#b8713d', blockDark: '#8a4c26', blockRoughness: 0.5,
+  // cork blocks: light tan, full of dark pits; clearly not wood
+  cork: '#d9a45e', corkDark: '#7a4a24', corkLight: '#f3d39a', corkRelief: 1.6,
+};
+
+/** Tread prints on the floor: seconds until gone, darkness (0..1) and its tint per colour channel (more blue
+ *  taken away than red = a warm brown print). */
+/** Shots and explosions: size of explosions, number of particles, trail length (1 = default), smoke ribbons
+ *  behind shells and the flat shock wave over the floor. Lower `amount` on weak devices. */
+export const FX = { explosion: 1.15, amount: 1, trail: 1, trailSmoke: true, shockwave: true };
+
+export const TRACKS = { fade: 14, strength: 0.26, tint: [0.75, 1, 1.3] as const };
 
 // ======================================================================================================
 // TANKS: shape, size, materials and the paint of every tank. One tile = 1 unit; the game's hit circle is
@@ -102,7 +121,7 @@ export const TANK = {
   recoil: 0.09, // how far the barrel kicks back on a shot
   // ---------- materials ----------
   /** Painted toy plastic: a little gloss and a clear coat for bright highlights. */
-  paint: { roughness: 0.5, metalness: 0, clearcoat: 0.3, clearcoatRoughness: 0.22 },
+  paint: { roughness: 0.42, metalness: 0, clearcoat: 0.18, clearcoatRoughness: 0.2 },
   rubber: { color: '#2b2d35', roughness: 0.86 },
   steel: { color: '#8c94a3', roughness: 0.42, metalness: 0.45 },
   gunMetal: { color: '#3c414c', roughness: 0.4, metalness: 0.5 },

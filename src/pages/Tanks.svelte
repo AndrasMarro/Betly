@@ -484,13 +484,6 @@
         {#if flat}<canvas class="flat" bind:this={canvas}></canvas>{/if}
 
         <div class="hud">
-          {#if inGame}
-            <div class="pill lives">{#if share.tut}<b>🎯 {share.lesson + 1}/{LESSONS.length}</b>{:else}{#each Array(Math.max(0, Math.min(8, share.lives))) as _, i (i)}<MiniTank color={P1} />{/each}{/if}</div>
-            {#if !share.tut}<div class="pill"><small>Mission</small><b class="mono">{share.mission + 1}</b></div>{/if}
-            {#if !lesson || lesson.goal === 'kill'}<div class="pill"><small>{L('Gegner', 'Enemies')}</small><b class="mono">{share.left}/{share.enemies}</b></div>{/if}
-            {#if myStake}<div class="pill"><small>{L('Wert', 'Worth')}</small><b class="mono gold">{fmt(value(myStake))}</b></div>{/if}
-          {/if}
-          <span class="sp"></span>
           {#if settings.music && settings.sound}
             <div class="bgmctl" title={L('Musik', 'Music')}>
               <input type="range" min="0" max="1" step="0.05" bind:value={bgm.volume} aria-label={L('Musik-Lautstärke', 'Music volume')} oninput={() => (bgm.muted = false)} />
@@ -501,6 +494,15 @@
           {/if}
           <FullscreenButton target={stage} />
         </div>
+
+        {#if inGame}
+          <div class="infobar" class:touch={touchUi}>
+            <span class="lives">{#if share.tut}<b>🎯 {share.lesson + 1}/{LESSONS.length}</b>{:else}{#each Array(Math.max(0, Math.min(8, share.lives))) as _, i (i)}<MiniTank color={P1} />{/each}{/if}</span>
+            {#if !share.tut}<span>Mission {share.mission + 1}</span>{/if}
+            {#if !lesson || lesson.goal === 'kill'}<span>{L('Gegner', 'Enemies')} {share.left}/{share.enemies}</span>{/if}
+            {#if myStake}<span class="gold">{L('Wert', 'Worth')} {fmt(value(myStake))}</span>{/if}
+          </div>
+        {/if}
 
         {#if lesson && (share.phase === 'play' || share.phase === 'count')}
           <div class="lesson" in:fly={{ y: -10 }}><b>{share.lesson + 1}. {lesson[settings.lang === 'de' ? 'de' : 'en'][0]}</b><span>{lesson[settings.lang === 'de' ? 'de' : 'en'][1]}</span></div>
@@ -606,9 +608,9 @@
   .flat { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; touch-action: none; }
   .hud { position: absolute; left: 10px; right: 10px; top: 10px; display: flex; gap: 8px; align-items: center; pointer-events: none; z-index: 2; }
   .hud > :global(*) { pointer-events: auto; }
-  .hud .sp { flex: 1; }
+  .hud { justify-content: flex-end; }
   .bgmctl { display: flex; align-items: center; gap: 6px; }
-  .bgmctl button { width: 38px; height: 38px; display: grid; place-items: center; padding: 0; border-radius: 12px; border: 1px solid var(--line-2); background: color-mix(in srgb, var(--surface) 85%, transparent); color: var(--text); backdrop-filter: blur(6px); transition: transform 0.25s var(--spring-snappy), border-color 0.25s var(--ease-snap); }
+  .bgmctl button { width: 34px; height: 34px; display: grid; place-items: center; padding: 0; border-radius: 12px; border: 1px solid var(--line-2); background: color-mix(in srgb, var(--surface) 60%, transparent); color: var(--text); backdrop-filter: blur(6px); transition: transform 0.25s var(--spring-snappy), border-color 0.25s var(--ease-snap); }
   .bgmctl button:hover { border-color: var(--text); transform: scale(1.06); }
   .bgmctl button:active { transform: scale(0.92); }
   .bgmctl button[aria-pressed='false'] { opacity: 0.6; }
@@ -616,10 +618,13 @@
   .bgmctl input { width: 0; opacity: 0; accent-color: #f2b544; transition: width 0.25s var(--ease-snap), opacity 0.2s; }
   .bgmctl:hover input, .bgmctl:focus-within input { width: 84px; opacity: 1; }
   @media (hover: none) { .bgmctl input { display: none; } }
-  .pill { display: flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 12px; background: rgba(16,22,40,.66); color: #f3e6cf; backdrop-filter: blur(4px); box-shadow: inset 0 0 0 1px rgba(255,255,255,.14); font-size: 0.85rem; }
-  .pill small { font-size: 0.62rem; letter-spacing: 0.08em; text-transform: uppercase; color: #c9b08a; }
-  .pill .gold { color: #f3d488; }
-  .pill.lives { gap: 2px; padding: 3px 8px; min-height: 30px; }
+  .infobar { position: absolute; left: 50%; bottom: 12px; translate: -50% 0; max-width: calc(100% - 16px); display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 4px 0; padding: 6px 16px; border: 2px solid #8a5a2b; border-radius: 14px; background: linear-gradient(180deg, #f6e3c0, #e9c993); color: #4a2f1a; font-weight: 700; font-size: 0.9rem; box-shadow: 0 4px 10px rgba(0,0,0,.3); pointer-events: none; z-index: 2; }
+  .infobar > span { display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; }
+  .infobar > span + span { margin-left: 10px; padding-left: 10px; border-left: 1px solid rgba(74,47,26,.35); }
+  .infobar .gold { color: #b7791f; }
+  .infobar.touch { bottom: auto; top: 10px; }
+  .stage.full .infobar { font-size: 0.99rem; }
+  @media (max-width: 560px) { .infobar { font-size: 0.78rem; padding: 4px 10px; } .stage.full .infobar { font-size: 0.86rem; } }
   .lesson { position: absolute; left: 50%; top: 56px; translate: -50% 0; width: min(560px, 86%); display: grid; gap: 2px; padding: 10px 16px; border-radius: 14px; background: rgba(243,230,207,.96); color: #2b1d10; box-shadow: 0 12px 26px -10px rgba(0,0,0,.6); text-align: center; pointer-events: none; z-index: 2; }
   .lesson b { font-size: 1rem; } .lesson span { font-size: 0.88rem; }
   .count { position: absolute; inset: 0; display: grid; place-items: center; font: 800 clamp(5rem, 16vw, 11rem) 'Geist Variable', system-ui, sans-serif; color: #f3e6cf; text-shadow: 0 6px 0 #1a120a, 0 0 40px rgba(255,180,90,.45); pointer-events: none; -webkit-text-stroke: 3px #1a120a; }
