@@ -9,7 +9,8 @@ Betly folgt [Semantic Versioning](https://semver.org/lang/de/): `MAJOR.MINOR.PAT
 
 Jede Version gehört zu einem Commit (Kurz-Hash in der Liste); `bash scripts/tag-versions.sh` setzt dafür die Git-Tags `vX.Y.Z` und pusht sie. Die Version steht auch in `package.json` und klein im Footer der Seite. Die drei Commits mit dem vorläufigen Präfix `v2.1.10a` sind nachträglich als 2.20.0, 2.20.1 und 2.21.0 eingeordnet.
 
-- **2.32.2** (2026-11-29) Kontaktverschattung (GTAO) auf Handys und Tablets aus, schont mobile Grafikchips
+- **2.33.0** (2026-11-29) Panzer: Musik startet zuverlässig nach der ersten Berührung (auch bei pausiertem Audio), Musikknopf immer sichtbar und schaltet sie für das Spiel ein; Fanfare bei geschaffter Mission, Niederlagen-Sound beim Treffer, Kassenklang beim Auszahlen; Szene friert am Rundenende ein
+- **2.32.2** `d61fb55` (2026-11-29) Kontaktverschattung (GTAO) auf Handys und Tablets aus, schont mobile Grafikchips
 - **2.32.1** `d5166bd` (2026-11-29) Panzer-UI im Holz-Look: Karten und Dialoge als Nussbaum-Glas mit Ahornleiste, Ahorn-Gold-Buttons, klarere Banner, Countdown, HUD und Info-Leiste passend
 - **2.32.0** `d49ada8` (2026-11-29) Panzer-Diorama neu als Holz-Spielzeugkiste: Rahmen aus Naturholz-Bauklötzen mit abgeschrägten Ecken auf einem Holztablett, heller Ahornboden, Naturholz- und Korkblöcke, Nussbaum-Studiotisch statt Spielzimmer, Studio-Umgebungslicht, ACES, Kontaktverschattung (GTAO) und dezenter Bloom, lackierte Panzer mit Metallrohren, Holz- und Korksplitter in Explosionen
 - **2.31.0** `c20392d` (2026-11-29) Panzer-Diorama Schritt 5: echte Bodenlöcher (Schacht mit Innenwand, dunklem Grund und gefaster Holzkante), natürlichere Holzmaserung und krümeliger Kork, Nieten und Panel-Linien an den Panzern, deutlichere Kettenabdrücke, durchgehende Geschossspuren, mehrteilige Explosionen mit Nachzündungen und Splittern, warmes Licht und Kontaktschatten unter dem Sockel

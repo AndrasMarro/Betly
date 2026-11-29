@@ -62,18 +62,23 @@ export function duckBgm(on: boolean) {
   applyLevel();
 }
 
-/** Start the soundtrack (once; calling again does nothing). Browsers allow sound only after a click or key. */
+/** Start the soundtrack (once; calling again does nothing). The music is built right away; a suspended AudioContext
+ *  (browsers allow sound only after a click or key) is resumed by the first interaction, then the march just plays. */
 export function startBgm() {
-  if (stopper || waiting) return;
+  if (stopper) return;
   const { ctx } = musicOut();
-  if (ctx.state === 'running') return begin();
-  waiting = () => { forget(); if (musicOut().ctx.state === 'running') begin(); else musicOut().ctx.resume().then(begin, () => {}); };
-  addEventListener('pointerdown', waiting);
-  addEventListener('keydown', waiting);
+  begin();
+  if (ctx.state !== 'running' && !waiting) {
+    // capture phase: works even when a button stops the click from bubbling; stays until the context really runs
+    const w = () => { ctx.resume().catch(() => {}); };
+    waiting = w;
+    for (const ev of ['pointerdown', 'pointerup', 'keydown', 'touchend'] as const) addEventListener(ev, w, true);
+    ctx.addEventListener('statechange', () => { if (ctx.state === 'running' && waiting === w) forget(); });
+  }
 }
 function forget() {
   if (!waiting) return;
-  removeEventListener('pointerdown', waiting); removeEventListener('keydown', waiting);
+  for (const ev of ['pointerdown', 'pointerup', 'keydown', 'touchend'] as const) removeEventListener(ev, waiting, true);
   waiting = null;
 }
 export function stopBgm() {
@@ -100,20 +105,21 @@ function begin() {
     bgm.source = '';
   };
   // own tracks first; the march when there are none
-  fetch(`${MUSIC.folder}playlist.json?v=${VERSION}`)
+  fetch(`${MUSIC.folder}playlist.json?v=${VERSION}`, { signal: AbortSignal.timeout(4000) })
     .then((r) => (r.ok ? r.json() : { tracks: [] }))
     .catch(() => ({ tracks: [] }))
     .then(async (pl: { tracks?: (string | { file?: string; gain?: number })[] }) => {
       const list = (pl.tracks ?? []).map((t) => (typeof t === 'string' ? { file: t, gain: 1 } : { file: t?.file ?? '', gain: typeof t?.gain === 'number' ? t.gain : 1 })).filter((t) => t.file);
       if (!alive) return;
       if (list.length) {
-        const first = await decode(ctx, list[0].file);
+        const first = await Promise.race([decode(ctx, list[0].file), new Promise<null>((ok) => setTimeout(ok, 8000, null))]);
         if (!alive) return;
         if (first) { bgm.source = 'tracks'; inner = playTracks(ctx, m, list, first); return; }
       }
       bgm.source = 'march';
       inner = march(ctx, m);
-    });
+    })
+    .catch((e) => console.warn('bgm', e));
 }
 
 // ---------- your tracks: one loops seamlessly, several follow each other with a cross-fade ----------

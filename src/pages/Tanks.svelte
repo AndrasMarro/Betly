@@ -83,6 +83,8 @@
   let goAt = $state(0);
   function onPhase() {
     if (share.phase === 'play') { goAt = performance.now(); sfx('big'); }
+    if (share.phase === 'clear' && !share.tut) { sfx('fanfare'); duckFor(1800); }
+    if (share.phase === 'boom') { setTimeout(() => sfx('defeat'), 350); duckFor(2200); }
     if (share.phase !== 'play') hum?.set(0);
   }
   function tick(dt: number) {
@@ -102,7 +104,7 @@
           if (share.cleared > best) best = share.cleared;
         }
         setPhase('clear');
-        sfx('win');
+        if (share.tut) sfx('win');
       } else if (wiped(world)) setPhase('boom');
     } else if (share.phase === 'boom' || share.phase === 'clear') step(world, dt, {}); // let the explosion play out
     if (share.phase === 'boom' && now - phaseAt > 1900) {
@@ -156,7 +158,7 @@
       if (!mine) return;
       const back = share.cashed ? value(mine) : 0;
       settle(back, back);
-      sfx(back > mine ? 'big' : 'lose');
+      if (share.cashed) { sfx('cash'); if (back > mine) setTimeout(() => sfx('big'), 350); duckFor(2200); } // a lost campaign already sounded its defeat when the last tank blew up
     }
   }
 
@@ -169,7 +171,12 @@
   let touchUi = $state(false);
   let paused = $state(false);
   // soundtrack: runs for as long as this page is open (missions, pauses and full screen never restart it)
-  $effect(() => { if (settings.music && settings.sound) { startBgm(); return stopBgm; } });
+  // the HUD button works even when the music is off in the settings: a click turns it on for this game only
+  let bgmForced = $state(false);
+  const bgmOn = $derived(((settings.music && settings.sound) || bgmForced) && !bgm.muted);
+  $effect(() => { if ((settings.music && settings.sound) || bgmForced) { startBgm(); return stopBgm; } });
+  /** short dip of the soundtrack under a jingle, then back to normal (or to the pause level) */
+  function duckFor(ms: number) { duckBgm(true); setTimeout(() => duckBgm(paused), ms); }
   $effect(() => setBgmLevel(bgm.muted, bgm.volume));
   $effect(() => duckBgm(paused));
   function myInput(): Input {
@@ -269,7 +276,7 @@
   let raf = 0, last = 0, acc = 0, lastSend = 0, sentGrid = -1, gridCopy: string[] | null = null, frames = 0;
   let hum: ReturnType<typeof treads> | null = null;
   function sound(e: string) {
-    const map: Record<string, string> = { fire: 'pop', rocket: 'pump', bounce: 'bounce', pop: 'tick', boom: 'boom', kill: 'boom', lost: 'lose', mine: 'chip' };
+    const map: Record<string, string> = { fire: 'pop', rocket: 'pump', bounce: 'bounce', pop: 'tick', boom: 'boom', kill: 'boom', mine: 'chip' };
     if (map[e]) sfx(map[e] as any);
   }
   let myMoving = false;
@@ -365,8 +372,9 @@
     const shown = w ?? lobbyWorld();
     const orange = w?.tanks.find((t) => t.team === 'p' && t.pid && t.pid !== share.hostPid);
     const me = w?.tanks.find((t) => t.pid === room.myId && t.alive);
+    const ph = share.phase, freeze = ph === 'between' || ph === 'over' || ((ph === 'clear' || ph === 'boom') && performance.now() - phaseAt > 350); // the round is decided: the scene holds still
     const aiming = !!me && share.phase === 'play' && !touchUi && !paused;
-    if (view) { view.render(shown, { p2Id: orange?.id ?? -1, aim: aiming ? { x: aimPt.x, y: aimPt.y, from: me } : null, idle: !w }); return; }
+    if (view) { view.render(shown, { p2Id: orange?.id ?? -1, aim: aiming ? { x: aimPt.x, y: aimPt.y, from: me } : null, idle: !w, freeze }); return; }
     if (!ctx) return;
     ctx.setTransform(scaleK, 0, 0, scaleK, 0, 0);
     ensureStatic(shown, w ? (isHost ? w : JSON.stringify(w.grid)) : 'preview');
@@ -484,14 +492,12 @@
         {#if flat}<canvas class="flat" bind:this={canvas}></canvas>{/if}
 
         <div class="hud">
-          {#if settings.music && settings.sound}
-            <div class="bgmctl" title={L('Musik', 'Music')}>
-              <input type="range" min="0" max="1" step="0.05" bind:value={bgm.volume} aria-label={L('Musik-Lautstärke', 'Music volume')} oninput={() => (bgm.muted = false)} />
-              <button onclick={() => (bgm.muted = !bgm.muted)} aria-label={bgm.muted ? L('Musik an', 'Music on') : L('Musik aus', 'Music off')} aria-pressed={!bgm.muted}>
-                <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M9 18V6l10-2v12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /><circle cx="6.5" cy="18" r="2.5" fill="currentColor" /><circle cx="16.5" cy="16" r="2.5" fill="currentColor" />{#if bgm.muted}<path d="M3 3l18 18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" />{/if}</svg>
-              </button>
-            </div>
-          {/if}
+          <div class="bgmctl" title={L('Musik', 'Music')}>
+            <input type="range" min="0" max="1" step="0.05" bind:value={bgm.volume} aria-label={L('Musik-Lautstärke', 'Music volume')} oninput={() => { bgm.muted = false; bgmForced = true; }} />
+            <button onclick={() => { if (bgmOn) bgm.muted = true; else { bgm.muted = false; bgmForced = true; } }} aria-label={bgmOn ? L('Musik aus', 'Music off') : L('Musik an', 'Music on')} aria-pressed={bgmOn}>
+                <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M9 18V6l10-2v12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /><circle cx="6.5" cy="18" r="2.5" fill="currentColor" /><circle cx="16.5" cy="16" r="2.5" fill="currentColor" />{#if !bgmOn}<path d="M3 3l18 18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" />{/if}</svg>
+            </button>
+          </div>
           <FullscreenButton target={stage} />
         </div>
 

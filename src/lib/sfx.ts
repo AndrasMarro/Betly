@@ -153,7 +153,27 @@ const recipes = {
   // playful "bwomp"
   lose: (c: AudioContext, o: AudioNode, t: number) => { tone(c, o, 330, t, 0.22, 'triangle', 0.11, 250); tone(c, o, 247, t + 0.16, 0.38, 'triangle', 0.11, 150); },
   // ka-ching: two metallic pings and a shimmer
-  cash: (c: AudioContext, o: AudioNode, t: number) => { bell(c, o, 1568, t, 0.35, 0.07, 2.76); bell(c, o, 2093, t + 0.07, 0.6, 0.07, 2.76); burst(c, o, t + 0.07, 0.3, 7000, 0.7, 0.05, 'highpass'); },
+  cash: (c: AudioContext, o: AudioNode, t: number) => {
+    burst(c, o, t, 0.05, 1800, 1.5, 0.16, 'bandpass'); tone(c, o, 160, t, 0.08, 'sine', 0.1, 90); // drawer clack
+    bell(c, o, 1568, t + 0.06, 0.35, 0.07, 2.76); bell(c, o, 2093, t + 0.13, 0.9, 0.08, 2.76); bell(c, o, 2637, t + 0.2, 0.9, 0.05, 2.76);
+    for (let i = 0; i < 5; i++) bell(c, o, vary(3200 + i * 300, 0.05), t + 0.3 + i * 0.07, 0.25, 0.03, 2.4); // coins
+    burst(c, o, t + 0.13, 0.4, 7000, 0.7, 0.05, 'highpass');
+  },
+  // toy trumpet fanfare: quick triplet up, then a bright held chord with a xylophone on top (about 1 s)
+  fanfare: (c: AudioContext, o: AudioNode, t: number) => {
+    const horn = (s: number, at: number, d: number, v = 0.05) => { tone(c, o, note(s), at, d, 'sawtooth', v); tone(c, o, note(s) * 2, at, d * 0.7, 'square', v * 0.25); };
+    [0, 0, 0, 4].forEach((s, i) => horn(s, t + i * 0.11, i < 3 ? 0.14 : 0.3));
+    [7, 12, 16].forEach((s) => horn(s, t + 0.46, 0.55));
+    [0, 4, 7, 12, 16, 19, 24].forEach((s, i) => pluck(c, o, note(s + 12), t + 0.46 + i * 0.04, 0.5, 0.07));
+    burst(c, o, t + 0.46, 0.35, 8000, 0.7, 0.05, 'highpass');
+  },
+  // falling "wah wah wah womp" for a lost round (about 0.8 s)
+  defeat: (c: AudioContext, o: AudioNode, t: number) => {
+    [-1, -3, -5].forEach((s, i) => tone(c, o, note(s), t + i * 0.16, 0.2, 'sawtooth', 0.05, note(s - 1.5)));
+    tone(c, o, note(-12), t + 0.5, 0.35, 'sawtooth', 0.07, note(-19));
+    tone(c, o, 90, t + 0.5, 0.3, 'sine', 0.2, 40);
+    burst(c, o, t + 0.5, 0.2, 500, 0.8, 0.12, 'lowpass', 120);
+  },
   gem: (c: AudioContext, o: AudioNode, t: number) => { const f = note(PENTA[4 + Math.floor(Math.random() * 5)]); bell(c, o, f, t, 0.7, 0.07); bell(c, o, f * 1.5, t + 0.05, 0.5, 0.04); },
   // punchy explosion: sub drop + noise body + crackle tail
   boom: (c: AudioContext, o: AudioNode, t: number) => {
