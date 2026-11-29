@@ -90,7 +90,7 @@ export async function createView(host: HTMLElement, opts: { post?: boolean } = {
     const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4, stencilBuffer: true, depthBuffer: true });
     composer = new EffectComposer(renderer, rt);
     composer.addPass(new RenderPass(scene, camera));
-    if (POST.ao) {
+    if (POST.ao && !(POST.aoOffOnTouch && matchMedia('(pointer: coarse)').matches)) {
       aoPass = new GTAOPass(scene, camera, 1, 1);
       aoPass.updateGtaoMaterial({ radius: POST.aoRadius, distanceExponent: 1, thickness: 1, scale: 1, samples: POST.aoSamples, distanceFallOff: 1, screenSpaceRadius: false });
       aoPass.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 4, radiusExponent: 1, rings: 2, samples: POST.aoSamples });

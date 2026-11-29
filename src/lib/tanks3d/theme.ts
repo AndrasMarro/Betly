@@ -136,6 +136,8 @@ export const POST = {
   pixelRatio: 1.5,
   /** Ambient occlusion: render size (1 = full, 0.5 = half), reach in tiles, how much it darkens (1 = as computed), samples. */
   aoScale: 0.5, aoRadius: 0.55, aoIntensity: 0.9, aoSamples: 12,
+  /** Phones and tablets skip the occlusion pass (costly on mobile GPUs); the soft decals under tanks stay. */
+  aoOffOnTouch: true,
   /** Bloom: strength, radius, threshold (linear brightness above which things glow; the lit floor stays below it). */
   bloomStrength: 0.4, bloomRadius: 0.55, bloomThreshold: 1.05,
   /** Additive particles (fire, sparks) are multiplied by this so they climb above the threshold; only applied while bloom runs. */
