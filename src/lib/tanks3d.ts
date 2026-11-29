@@ -4,9 +4,9 @@
 // Effects (muzzle flash, sparks, explosions, smoke, shell trails) come from what changes between two frames.
 import type * as THREE_NS from 'three';
 import { T, COLS, ROWS, AW, AH, SPEC, KIND_OF, newWorld, type World, type Kind } from '../games/tanks';
-import { PAINT } from './tankDraw';
 import { buildArena } from './tanks3d/arena';
-import { ARENA, BLOCKS } from './tanks3d/theme';
+import { ARENA, BLOCKS, TANK_PAINT } from './tanks3d/theme';
+import { tankKit, gunGeometry, type TankModel } from './tanks3d/tank';
 
 type THREE = typeof THREE_NS;
 export type RenderOpts = {
@@ -118,56 +118,16 @@ export async function createView(host: HTMLElement): Promise<View3D> {
   const scraps = new THREE.InstancedMesh(keep(new THREE.BoxGeometry(1, 0.35, 0.7)), keep(new THREE.MeshStandardMaterial({ roughness: 0.6 })), 520);
   scraps.count = 0; scraps.castShadow = true;
   scene.add(tracks, scorch, scraps);
-  const scrapColor = (k: string) => (k === 'crate' ? FOAM : PAINT[k as Kind]?.body ?? '#888');
+  const scrapColor = (k: string) => (k === 'crate' ? FOAM : TANK_PAINT[k]?.body ?? '#888');
 
-  // ---------- tanks ----------
-  const hullGeo = keep(new RoundedBoxGeometry(0.8, 0.24, 0.54, 3, 0.07));
-  const deckGeo = keep(new RoundedBoxGeometry(0.62, 0.06, 0.4, 2, 0.03));
-  const trackGeo = keep(new RoundedBoxGeometry(0.9, 0.2, 0.17, 3, 0.07));
-  const turretGeo = keep(new THREE.CylinderGeometry(0.2, 0.24, 0.15, 28));
-  const domeGeo = keep(new THREE.SphereGeometry(0.2, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2));
-  const barrelGeo = keep(new THREE.CylinderGeometry(0.05, 0.055, 0.46, 14));
-  const fatBarrelGeo = keep(new THREE.CylinderGeometry(0.075, 0.08, 0.44, 16));
-  const muzzleGeo = keep(new THREE.CylinderGeometry(0.068, 0.068, 0.07, 14));
-  const hatchGeo = keep(new THREE.CylinderGeometry(0.075, 0.075, 0.03, 18));
-  const stripeGeo = keep(new THREE.BoxGeometry(0.62, 0.012, 0.07));
-  barrelGeo.rotateZ(-Math.PI / 2); fatBarrelGeo.rotateZ(-Math.PI / 2); muzzleGeo.rotateZ(-Math.PI / 2);
-  barrelGeo.translate(0.36, 0, 0); fatBarrelGeo.translate(0.35, 0, 0); muzzleGeo.translate(0.58, 0, 0);
-  const treadTex = keep(canvasTex(THREE, 64, 16, (c) => {
-    c.fillStyle = '#2b2d33'; c.fillRect(0, 0, 64, 16);
-    c.fillStyle = '#4a4d56'; for (let x = 0; x < 64; x += 8) c.fillRect(x, 0, 4, 16);
-    c.fillStyle = 'rgba(255,255,255,.08)'; c.fillRect(0, 0, 64, 3);
-  }));
-  treadTex.wrapS = THREE.RepeatWrapping; treadTex.repeat.set(3, 1);
-  type TankObj = { g: THREE_NS.Group; turret: THREE_NS.Group; mats: THREE_NS.MeshStandardMaterial[]; treads: THREE_NS.Texture[]; kind: string; seen: boolean };
-  const tanks = new Map<number, TankObj>();
-  function makeTank(kind: Kind, p2: boolean): TankObj {
-    const pt = PAINT[p2 ? 'player2' : kind];
-    const std = (color: string, r = 0.5, m = 0.05) => new THREE.MeshStandardMaterial({ color, roughness: r, metalness: m });
-    const body = std(pt.body, 0.42), dark = std(pt.dark, 0.55), trim = std(pt.trim, 0.4), steel = std('#3b3f47', 0.45, 0.35);
-    const tread = treadTex.clone(); tread.needsUpdate = true;
-    const treadMat = new THREE.MeshStandardMaterial({ map: tread, roughness: 0.8 });
-    const g = new THREE.Group();
-    const add = (geo: THREE_NS.BufferGeometry, mat: THREE_NS.Material, x: number, y: number, z: number, parent: THREE_NS.Object3D = g) => {
-      const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = true; m.receiveShadow = true; parent.add(m); return m;
-    };
-    add(trackGeo, treadMat, 0, 0.1, 0.32); add(trackGeo, treadMat, 0, 0.1, -0.32);
-    add(hullGeo, body, 0, 0.24, 0);
-    add(deckGeo, dark, -0.03, 0.38, 0);
-    add(stripeGeo, trim, 0, 0.365, 0.21); add(stripeGeo, trim, 0, 0.365, -0.21);
-    const turret = new THREE.Group(); turret.position.y = 0.41; g.add(turret);
-    add(turretGeo, body, 0, 0.02, 0, turret);
-    add(domeGeo, body, 0, 0.09, 0, turret);
-    add(SPEC[kind]?.rocket ? fatBarrelGeo : barrelGeo, steel, 0, 0.06, 0, turret);
-    add(muzzleGeo, dark, kind === 'sniper' ? 0.04 : 0, 0.06, 0, turret);
-    add(hatchGeo, trim, -0.06, 0.29, 0, turret);
-    return { g, turret, mats: [body, dark, trim, steel, treadMat], treads: [tread], kind: kind + (p2 ? '2' : ''), seen: true };
-  }
+  // ---------- tanks (tanks3d/tank.ts) ----------
+  const kit = tankKit(THREE, RoundedBoxGeometry);
+  const gun = gunGeometry();
+  const tanks = new Map<number, { model: TankModel; kind: string; alpha: number }>();
   function dropTank(id: number) {
     const t = tanks.get(id);
     if (!t) return;
-    scene.remove(t.g);
-    t.mats.forEach((m) => m.dispose()); t.treads.forEach((x) => x.dispose());
+    scene.remove(t.model.root); t.model.dispose();
     tanks.delete(id);
   }
 
@@ -283,9 +243,10 @@ export async function createView(host: HTMLElement): Promise<View3D> {
   }
   function muzzle(x: number, z: number, a: number) {
     const ux = Math.cos(a), uz = Math.sin(a);
-    glow.spawn(x, 0.47, z, ux * 0.5, 0, uz * 0.5, 0.09, 0.75, 1.1, '#fffbe6', '#ffb347', 1);
-    for (let i = 0; i < 6; i++) { const s = 1.4 + R() * 2; glow.spawn(x, 0.47, z, (ux + spread(0.8)) * s, spread(0.6), (uz + spread(0.8)) * s, 0.12 + R() * 0.08, 0.2, 0.05, '#fff2b0', '#ff7a2a', 1, 0, 6); }
-    for (let i = 0; i < 3; i++) smoke.spawn(x + ux * 0.1, 0.45, z + uz * 0.1, ux * 0.6 + spread(0.4), 0.35, uz * 0.6 + spread(0.4), 0.6 + R() * 0.3, 0.22, 0.75, '#cfc6b8', '#efe8dc', 0.55, -0.15, 2.4);
+    const y = gun.height;
+    glow.spawn(x, y, z, ux * 0.5, 0, uz * 0.5, 0.09, 0.75, 1.1, '#fffbe6', '#ffb347', 1);
+    for (let i = 0; i < 6; i++) { const s = 1.4 + R() * 2; glow.spawn(x, y, z, (ux + spread(0.8)) * s, spread(0.6), (uz + spread(0.8)) * s, 0.12 + R() * 0.08, 0.2, 0.05, '#fff2b0', '#ff7a2a', 1, 0, 6); }
+    for (let i = 0; i < 3; i++) smoke.spawn(x + ux * 0.1, y - 0.02, z + uz * 0.1, ux * 0.6 + spread(0.4), 0.35, uz * 0.6 + spread(0.4), 0.6 + R() * 0.3, 0.22, 0.75, '#cfc6b8', '#efe8dc', 0.55, -0.15, 2.4);
   }
   const seenBooms = new Map<string, number>();
 
@@ -371,20 +332,15 @@ export async function createView(host: HTMLElement): Promise<View3D> {
       if (!t.alive) continue;
       alive.add(t.id);
       const p2 = t.id === o.p2Id;
+      const kind = t.kind + (p2 ? '2' : '');
       let obj = tanks.get(t.id);
-      if (obj && obj.kind !== t.kind + (p2 ? '2' : '')) { dropTank(t.id); obj = undefined; }
-      if (!obj) { obj = makeTank(t.kind, p2); tanks.set(t.id, obj); scene.add(obj.g); }
-      obj.g.position.set(SX(t.x), 0, SZ(t.y));
-      obj.g.scale.setScalar(1.12);
-      obj.g.rotation.y = -t.body;
-      obj.turret.rotation.y = -(t.turret - t.body);
-      obj.treads[0].offset.x = -(t.key * 0.55) % 1;
+      if (obj && obj.kind !== kind) { dropTank(t.id); obj = undefined; }
+      if (!obj) { obj = { model: kit.make(t.kind, p2), kind, alpha: 1 }; tanks.set(t.id, obj); scene.add(obj.model.root); }
+      obj.model.root.position.set(SX(t.x), 0, SZ(t.y));
+      obj.model.pose(t.body, t.turret, t.key / 3.2, dt); // key grows by 0.08 per arena pixel = 3.2 per tile
       // the phantom fades away; only its tread marks give it away
       const a = t.team === 'e' && SPEC[t.kind]?.stealth ? Math.max(0.03, t.seen * 0.92) : 1;
-      const stealthy = a < 0.999;
-      if (stealthy || !obj.seen) for (const m of obj.mats) { m.transparent = stealthy; m.opacity = a; m.depthWrite = !stealthy; }
-      obj.seen = !stealthy;
-      obj.g.traverse((c) => { if ((c as THREE_NS.Mesh).isMesh) (c as THREE_NS.Mesh).castShadow = a > 0.5; });
+      if (a !== obj.alpha) { obj.model.setOpacity(a); obj.alpha = a; }
     }
     for (const id of [...tanks.keys()]) if (!alive.has(id)) dropTank(id);
 
@@ -398,13 +354,14 @@ export async function createView(host: HTMLElement): Promise<View3D> {
         o2 = { m: new THREE.Mesh(s.rocket ? rocketGeo : shellGeo, s.rocket ? rocketMat : shellMat), vx: s.vx, vy: s.vy, seen: 0 };
         o2.m.castShadow = true; scene.add(o2.m); shells.set(s.id, o2);
         muzzle(x, z, Math.atan2(s.vy, s.vx));
+        tanks.get(s.owner)?.model.fire();
       } else if (Math.sign(o2.vx) !== Math.sign(s.vx) || Math.sign(o2.vy) !== Math.sign(s.vy)) sparks(x, z);
       o2.vx = s.vx; o2.vy = s.vy;
-      o2.m.position.set(x, 0.3, z);
+      o2.m.position.set(x, gun.height, z);
       o2.m.rotation.y = -Math.atan2(s.vy, s.vx);
       // glowing trail
-      glow.spawn(x, 0.3, z, 0, 0, 0, s.rocket ? 0.32 : 0.2, s.rocket ? 0.34 : 0.22, 0.04, s.team === 'p' ? '#cfe0ff' : '#ffd7b0', s.team === 'p' ? '#3d7bff' : '#ff5a2a', 0.9);
-      if (s.rocket) smoke.spawn(x, 0.3, z, spread(0.2), 0.15, spread(0.2), 0.6, 0.12, 0.45, '#d8d0c4', '#f2ede4', 0.4, -0.1, 1);
+      glow.spawn(x, gun.height, z, 0, 0, 0, s.rocket ? 0.32 : 0.2, s.rocket ? 0.34 : 0.22, 0.04, s.team === 'p' ? '#cfe0ff' : '#ffd7b0', s.team === 'p' ? '#3d7bff' : '#ff5a2a', 0.9);
+      if (s.rocket) smoke.spawn(x, gun.height, z, spread(0.2), 0.15, spread(0.2), 0.6, 0.12, 0.45, '#d8d0c4', '#f2ede4', 0.4, -0.1, 1);
     }
     for (const [id, o2] of shells) if (!live.has(id)) { scene.remove(o2.m); shells.delete(id); }
 
@@ -471,9 +428,9 @@ export async function createView(host: HTMLElement): Promise<View3D> {
       reticle.position.set(ax, 0.03, az);
       reticle.rotation.y = clock * 0.6;
       if (o.aim.from) {
-        const f = o.aim.from, bx = SX(f.x) + Math.cos(f.turret) * 0.62, bz = SZ(f.y) + Math.sin(f.turret) * 0.62;
+        const f = o.aim.from, bx = SX(f.x) + Math.cos(f.turret) * gun.muzzle, bz = SZ(f.y) + Math.sin(f.turret) * gun.muzzle;
         const p = aimGeo.getAttribute('position') as THREE_NS.BufferAttribute;
-        p.setXYZ(0, bx, 0.47, bz); p.setXYZ(1, ax, 0.04, az); p.needsUpdate = true;
+        p.setXYZ(0, bx, gun.height, bz); p.setXYZ(1, ax, 0.04, az); p.needsUpdate = true;
         aimGeo.computeBoundingSphere();
         aimLine.computeLineDistances();
       } else aimLine.visible = false;
@@ -486,6 +443,7 @@ export async function createView(host: HTMLElement): Promise<View3D> {
   function dispose() {
     ro.disconnect();
     for (const id of [...tanks.keys()]) dropTank(id);
+    kit.dispose();
     for (const m of mines) m.lamp.dispose();
     disposables.forEach((d) => d.dispose());
     arena.dispose();
@@ -509,7 +467,7 @@ export async function tankPictures(kinds: Kind[], px = 128): Promise<Record<stri
       const letter = Object.entries(KIND_OF).find(([, v]) => v === k)?.[0] ?? 'b';
       const w = newWorld(0, [], [], Math.random, Array.from({ length: ROWS }, (_, y) => (y === 6 ? '.........' + letter + '..........' : '....................')));
       for (const t of w.tanks) { t.body = -0.45; t.turret = -0.85; t.seen = 1; }
-      view.render(w, { focus: { x: 9.5 * T, y: 6.5 * T, w: T * 1.8 } });
+      view.render(w, { focus: { x: 9.5 * T, y: 6.3 * T, w: T * 2.1 } });
       out[k] = (host.querySelector('canvas') as HTMLCanvasElement).toDataURL('image/png');
     }
     view.dispose();

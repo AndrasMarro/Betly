@@ -77,3 +77,50 @@ export const ARENA = {
 
 /** The obstacles keep their colours for now (later steps): slate-blue blocks, coral foam blocks, hole rims. */
 export const BLOCKS = { wall: '#8ea2c6', foam: '#f08a6e', holeRim: '#e9d3a7' };
+
+// ======================================================================================================
+// TANKS: shape, size, materials and the paint of every tank. One tile = 1 unit; the game's hit circle is
+// 0.75 units across, so with `scale` above ~1.1 a tank's nose starts to touch blocks it drives into.
+// ======================================================================================================
+export const TANK = {
+  /** Overall size of every tank (1 = the measures below). */
+  scale: 1.1,
+  // ---------- running gear (left and right) ----------
+  trackLength: 0.98, trackWidth: 0.21, trackHeight: 0.25, trackGap: 0.64, // trackGap = distance between the two track centres
+  wheelRadius: 0.075, wheels: 4,
+  // ---------- hull ----------
+  hullLength: 0.94, hullWidth: 0.66, hullTop: 0.42, // hullTop = height of the deck
+  // ---------- turret (turns around its own centre, which is the tank's centre) ----------
+  turretRadius: 0.28, turretHeight: 0.3, turretFaces: 8, // faces: 8 = octagonal with bevelled sides
+  // ---------- gun ----------
+  barrelLength: 0.38, barrelRadius: 0.064, barrelHeight: 0.6, // height = where shells fly; the muzzle ends near 0.6 from the centre, where shells start
+  recoil: 0.09, // how far the barrel kicks back on a shot
+  // ---------- materials ----------
+  /** Painted toy plastic: a little gloss and a clear coat for bright highlights. */
+  paint: { roughness: 0.5, metalness: 0, clearcoat: 0.3, clearcoatRoughness: 0.22 },
+  rubber: { color: '#2b2d35', roughness: 0.86 },
+  steel: { color: '#8c94a3', roughness: 0.42, metalness: 0.45 },
+  gunMetal: { color: '#3c414c', roughness: 0.4, metalness: 0.5 },
+  light: '#fff3c4', // headlights
+  lens: '#58e3ff', // optics
+};
+
+export type TankPaint = {
+  /** main body, darker second tone (lower hull, mantlet), bright trim (stripes, hatch, antenna tip), and decoration */
+  body: string; shade: string; trim: string; deco: 'star' | 'target' | 'patch' | 'beacon' | 'pods' | 'hazard' | 'stripes' | 'scope' | 'crown' | 'ghost' | 'spikes';
+};
+/** Bright toy colours: friend and foe apart at a glance. */
+export const TANK_PAINT: Record<string, TankPaint> = {
+  player: { body: '#2f6bff', shade: '#1c44c4', trim: '#eaf2ff', deco: 'star' },
+  player2: { body: '#ff8a1c', shade: '#cc5f05', trim: '#fff4e0', deco: 'star' },
+  dummy: { body: '#f6f0e4', shade: '#d6c9ae', trim: '#ef3e42', deco: 'target' },
+  rust: { body: '#c8703a', shade: '#8f4a22', trim: '#ffd7a3', deco: 'patch' },
+  patrol: { body: '#aeb8c6', shade: '#7c8798', trim: '#ffcf33', deco: 'beacon' },
+  arrow: { body: '#14c4c0', shade: '#0b8a87', trim: '#e6fffd', deco: 'pods' },
+  sapper: { body: '#ffc81a', shade: '#c99300', trim: '#22232a', deco: 'hazard' },
+  hunter: { body: '#ff3b30', shade: '#c4211a', trim: '#ffffff', deco: 'stripes' },
+  sniper: { body: '#3dbf45', shade: '#25862c', trim: '#e9ffd9', deco: 'scope' },
+  commander: { body: '#9b4dff', shade: '#6a26d1', trim: '#ffd34d', deco: 'crown' },
+  phantom: { body: '#f4f6ff', shade: '#c7cdf0', trim: '#a98bff', deco: 'ghost' },
+  shadow: { body: '#2a2a33', shade: '#16161c', trim: '#ff3355', deco: 'spikes' },
+};
