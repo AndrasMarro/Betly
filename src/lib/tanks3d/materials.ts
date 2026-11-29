@@ -2,7 +2,7 @@
 // Everything is painted once into canvases (colour, roughness and a normal map from a height field), so there are
 // no image files to load. Colours and strengths come from theme.ts (WOOD); the caller disposes the textures.
 import type * as THREE_NS from 'three';
-import { WOOD } from './theme';
+import { WOOD, type WoodPalette } from './theme';
 
 type THREE = typeof THREE_NS;
 type Maps = { map: THREE_NS.Texture; normal: THREE_NS.Texture; rough: THREE_NS.Texture };
@@ -60,8 +60,8 @@ function woodGrain(n1: (x: number, y: number) => number, n2: (x: number, y: numb
   return { g: Math.min(1, Math.pow(r1, 2.5) * 0.62 + r2 * 0.12 + fibre * 0.3), pore: p > 0.8 ? (p - 0.8) / 0.2 : 0 };
 }
 
-/** The arena floor: boards one tile wide running left to right, staggered joints, warm grain, dark seams. */
-export function floorBoards(THREE: THREE, cols: number, rows: number, k = 48): Maps & { mid: string } {
+/** The arena floor: pale boards one tile wide running left to right, staggered joints, fine grain, barely visible seams. */
+export function floorBoards(THREE: THREE, cols: number, rows: number, k = WOOD.floorTexel): Maps & { mid: string } {
   const W = cols * k, H = rows * k, rnd = rng(11);
   const n1 = noise2(W, H, 18, rnd), n2 = noise2(W, H, 6, rnd), n3 = noise2(W, H, 2, rnd);
   const light = rgb(THREE, WOOD.floorLight), dark = rgb(THREE, WOOD.floorDark), seam = rgb(THREE, WOOD.seam);
@@ -82,45 +82,45 @@ export function floorBoards(THREE: THREE, cols: number, rows: number, k = 48): M
       const fromJoint = Math.min(x - js[b], (js[b + 1] ?? 1e9) - x);
       const edge = Math.min(fy, k - 1 - fy, fromJoint);
       const seamT = Math.min(1, Math.max(0, WOOD.seamWidth - edge + 0.5)); // crisp, one pixel of anti-aliasing
-      const ao = Math.max(0, 1 - (edge - WOOD.seamWidth) / 3) * 0.08; // a soft shade beside every joint
+      const ao = Math.max(0, 1 - (edge - WOOD.seamWidth) / 3) * WOOD.seamShade; // a soft shade beside every joint
       const board = (row * 31 + b * 17) % 7 / 7; // per-board tone
       const { g, pore } = woodGrain(n1, n2, n3, x + b * 97, y + row * 13, 0.34 + board * 0.12);
       const t = Math.min(1, g * WOOD.grain * 1.15 + board * 0.16 + pore * 0.35);
       const bevel = edge < 4 ? (4 - edge) / 4 : 0; // the board edges are slightly rounded down
-      for (let c = 0; c < 3; c++) colour[i * 3 + c] = (light[c] * (1 - t) + dark[c] * t) * (1 - ao) * (1 - seamT * 0.8) + seam[c] * seamT * 0.8;
+      for (let c = 0; c < 3; c++) colour[i * 3 + c] = (light[c] * (1 - t) + dark[c] * t) * (1 - ao) * (1 - seamT * WOOD.seamMix) + seam[c] * seamT * WOOD.seamMix;
       rough[i] = WOOD.floorRoughness + g * 0.12 + seamT * 0.1 + pore * 0.1;
-      height[i] = -seamT * 2.6 - bevel * bevel * 0.8 + g * WOOD.relief - pore * 0.5;
+      height[i] = -seamT * WOOD.seamDepth - bevel * bevel * 0.4 + g * WOOD.relief - pore * 0.5;
     }
   }
   return { ...bake(THREE, W, H, colour, rough, height, false), mid: WOOD.floorLight };
 }
 
-/** Grain for the solid wooden blocks (tiles on every face of the box). The border of the tile is the bevel of the
- *  block: a lighter, worn edge. */
-export function blockWood(THREE: THREE, s = 128): Maps {
-  const rnd = rng(23), n1 = noise2(s, s, 16, rnd), n2 = noise2(s, s, 4, rnd), n3 = noise2(s, s, 2, rnd);
-  const light = rgb(THREE, WOOD.blockLight), dark = rgb(THREE, WOOD.blockDark), edgeC = rgb(THREE, WOOD.blockEdgeColor);
+/** Grain for a piece of wood (blocks, frame, tray, table), from a palette in theme.ts (WOOD.*). With `edge` > 0 the border of
+ *  the tile is the bevel of the piece: a lighter, worn edge (tiles on every face of a box). `tile` = repeats seamlessly. */
+export function woodMaps(THREE: THREE, P: WoodPalette, o: { size?: number; seed?: number; rings?: number; edge?: number; tile?: boolean } = {}): Maps {
+  const s = o.size ?? 128, rnd = rng(o.seed ?? 23), n1 = noise2(s, s, 16, rnd), n2 = noise2(s, s, 4, rnd), n3 = noise2(s, s, 2, rnd);
+  const light = rgb(THREE, P.light), dark = rgb(THREE, P.dark), edgeC = rgb(THREE, P.edge), edge = o.edge ?? 0, bw = Math.round(s * 0.07);
   const colour = new Float32Array(s * s * 3), rough = new Float32Array(s * s), height = new Float32Array(s * s);
   for (let y = 0; y < s; y++) for (let x = 0; x < s; x++) {
-    const i = y * s + x, { g, pore } = woodGrain(n1, n2, n3, x, y, 0.4), t = Math.min(1, g * WOOD.grain * 0.95 + pore * 0.35);
-    const e = Math.min(x, y, s - 1 - x, s - 1 - y), bev = e < 9 ? (1 - e / 9) ** 2 * WOOD.blockEdge : 0;
+    const i = y * s + x, { g, pore } = woodGrain(n1, n2, n3, x, y, o.rings ?? 0.4), t = Math.min(1, g * P.grain + pore * 0.35);
+    const e = Math.min(x, y, s - 1 - x, s - 1 - y), bev = edge && e < bw ? (1 - e / bw) ** 2 * edge : 0;
     for (let c = 0; c < 3; c++) { const base = light[c] * (1 - t) + dark[c] * t; colour[i * 3 + c] = base + (edgeC[c] - base) * bev; }
-    rough[i] = WOOD.blockRoughness + g * 0.1 + pore * 0.1 - bev * 0.12;
+    rough[i] = P.roughness + g * 0.1 + pore * 0.1 - bev * 0.12;
     height[i] = g * WOOD.relief * 1.6 - pore * 0.8;
   }
-  return bake(THREE, s, s, colour, rough, height, true);
+  return bake(THREE, s, s, colour, rough, height, o.tile ?? true);
 }
 
-/** Cork: a warm tan base full of dark pits and light, crumbly granules (high contrast, rough surface). */
+/** Cork / pressboard: a dark brown base full of pits and lighter, crumbly granules (high contrast, rough surface, deep normal map). */
 export function cork(THREE: THREE, s = 128): Maps {
   const rnd = rng(5), n = noise2(s, s, 3, rnd), n2 = noise2(s, s, 12, rnd), n3 = noise2(s, s, 2, rnd);
   const base = rgb(THREE, WOOD.cork), dark = rgb(THREE, WOOD.corkDark), light = rgb(THREE, WOOD.corkLight);
   const colour = new Float32Array(s * s * 3), rough = new Float32Array(s * s), height = new Float32Array(s * s);
   for (let y = 0; y < s; y++) for (let x = 0; x < s; x++) {
     const i = y * s + x, v = n(x, y) * 0.7 + n3(x, y) * 0.3, big = n2(x, y);
-    const d = v < 0.4 ? (0.4 - v) / 0.4 : 0, l = v > 0.68 ? Math.min(1, (v - 0.68) / 0.2) : 0; // dark pits and light granules
+    const d = v < 0.46 ? Math.min(1, (0.46 - v) / 0.3) : 0, l = v > 0.64 ? Math.min(1, (v - 0.64) / 0.2) : 0; // dark pits and light granules
     for (let c = 0; c < 3; c++) colour[i * 3 + c] = (base[c] * (0.8 + big * 0.4)) * (1 - d * 0.85) + dark[c] * d * 0.85 + (light[c] - base[c]) * l * 0.85;
-    rough[i] = 0.95;
+    rough[i] = WOOD.corkRoughness - l * 0.1;
     height[i] = (v - 0.5) * WOOD.corkRelief * 1.4 - d * 2 + l * 0.6;
   }
   return bake(THREE, s, s, colour, rough, height, true);

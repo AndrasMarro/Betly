@@ -4,7 +4,7 @@ Spielgeld-Casino im Browser: Svelte 5 (Runes) + Vite + TypeScript, three.js r170
 
 ## Struktur
 - `src/games/*.ts`: reine Spiellogik, kein DOM. `src/pages/*.svelte`: Seiten. `src/components/`, `src/lib/` (Panzer-3D: `lib/tanks3d/`, Look in `theme.ts`).
-- `tests/engine.test.ts`: Tests. `scripts/blender/`: Blender-Skripte (`pip install bpy`). Musik: `public/audio/bgm/`.
+- `tests/engine.test.ts`: Tests. Musik: `public/audio/bgm/`.
 - Checks: `npx svelte-check --threshold warning`, `npm test`, `npm run build`.
 
 ## Regeln

@@ -1,129 +1,176 @@
-// The stage of the tank diorama: games table, base, rim, play mat, light and shadows. Built once per view.
-// Everything visible here comes from theme.ts; the play mat is exactly COLS × ROWS tiles at y = 0, so the game
-// world (and aiming, which picks on that plane) lines up with it. Obstacles, tanks and effects live elsewhere.
+// The stage of the tank diorama: walnut studio table, wooden tray, frame of building blocks, play field, light and shadows.
+// Built once per view. Everything visible here comes from theme.ts; the play field is exactly COLS × ROWS tiles at y = 0,
+// so the game world (and aiming, which picks on that plane) lines up with it. Obstacles, tanks and effects live elsewhere.
 import type * as THREE_NS from 'three';
+import type { RoomEnvironment as RoomEnvClass } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { COLS, ROWS } from '../../games/tanks';
-import { ARENA, WOOD } from './theme';
-import { floorBoards, maskByHoles } from './materials';
+import { ARENA, FRAME, WOOD } from './theme';
+import { floorBoards, maskByHoles, woodMaps } from './materials';
 
 type THREE = typeof THREE_NS;
 type RoundedBox = typeof import('three/examples/jsm/geometries/RoundedBoxGeometry.js').RoundedBoxGeometry;
 
 export type Arena = {
-  /** Half width/depth of everything that should fit on screen (base included), and its lowest point. */
+  /** Half width/depth of everything that should fit on screen (tray included), and its lowest point. */
   halfW: number; halfD: number; bottom: number; top: number;
-  /** A mid tone of the play mat (tread marks fade into it). */
+  /** A mid tone of the play field. */
   floorMid: THREE_NS.Color;
   /** Called by the camera fit: the table fades into the background beyond the diorama. */
   setDistance(d: number): void;
   dispose(): void;
 };
 
-/** A flat ring with rounded outer corners and a rectangular hole, extruded with bevels: rim and skirting line. */
-function ring(THREE: THREE, outW: number, outD: number, inW: number, inD: number, r: number, depth: number, bevel: number) {
+/** A block with a diagonally cut outer corner (towards +x, +z), bevelled all round, standing on y = 0. */
+function cornerBlock(THREE: THREE, w: number, h: number, cut: number, b: number) {
+  const a = w / 2 - b, c = cut - b * 0.4;
+  // shape y runs towards -z (the rotation below turns it); the cut corner is at +x, +z
+  const pts: [number, number][] = [[-a, a], [a, a], [a, -(a - c)], [a - c, -a], [-a, -a]];
   const s = new THREE.Shape();
-  const x0 = -outW / 2, z0 = -outD / 2, x1 = outW / 2, z1 = outD / 2;
-  s.moveTo(x0 + r, z0); s.lineTo(x1 - r, z0); s.quadraticCurveTo(x1, z0, x1, z0 + r); s.lineTo(x1, z1 - r); s.quadraticCurveTo(x1, z1, x1 - r, z1);
-  s.lineTo(x0 + r, z1); s.quadraticCurveTo(x0, z1, x0, z1 - r); s.lineTo(x0, z0 + r); s.quadraticCurveTo(x0, z0, x0 + r, z0);
-  const h = new THREE.Path();
-  h.moveTo(-inW / 2, -inD / 2); h.lineTo(-inW / 2, inD / 2); h.lineTo(inW / 2, inD / 2); h.lineTo(inW / 2, -inD / 2); h.lineTo(-inW / 2, -inD / 2);
-  s.holes.push(h);
-  const g = new THREE.ExtrudeGeometry(s, { depth, bevelEnabled: bevel > 0, bevelSize: bevel, bevelThickness: bevel, bevelSegments: 3, curveSegments: 10 });
+  pts.forEach(([x, y], i) => (i ? s.lineTo(x, y) : s.moveTo(x, y)));
+  const g = new THREE.ExtrudeGeometry(s, { depth: h - 2 * b, bevelEnabled: true, bevelSize: b, bevelThickness: b, bevelSegments: 3 });
   g.rotateX(-Math.PI / 2); // shape plane → floor plane, extrusion → up
+  g.translate(0, b, 0);
   return g;
 }
 
-export function buildArena(THREE: THREE, RoundedBoxGeometry: RoundedBox, scene: THREE_NS.Scene, renderer: THREE_NS.WebGLRenderer): Arena {
+export function buildArena(THREE: THREE, RoundedBoxGeometry: RoundedBox, RoomEnvironment: typeof RoomEnvClass, scene: THREE_NS.Scene, renderer: THREE_NS.WebGLRenderer): Arena {
   const owned: { dispose(): void }[] = [];
   const keep = <X extends { dispose(): void }>(x: X) => (owned.push(x), x);
-  const sz = ARENA.size, L = ARENA.light;
+  const sz = ARENA.size, L = ARENA.light, F = FRAME;
   const std = (color: string, roughness: number, metalness = 0) => keep(new THREE.MeshStandardMaterial({ color, roughness, metalness }));
   const add = (geo: THREE_NS.BufferGeometry, mat: THREE_NS.Material, cast = true, receive = true) => {
     const m = new THREE.Mesh(keep(geo), mat); m.castShadow = cast; m.receiveShadow = receive; scene.add(m); return m;
   };
+  const woodMat = (maps: ReturnType<typeof woodMaps>, normal: number) => {
+    keep(maps.map); keep(maps.normal); keep(maps.rough);
+    return keep(new THREE.MeshStandardMaterial({ color: 0xffffff, map: maps.map, normalMap: maps.normal, roughnessMap: maps.rough, normalScale: new THREE.Vector2(normal, normal), roughness: 1 }));
+  };
 
-  // ---------- renderer and surroundings ----------
+  // ---------- renderer, environment and surroundings ----------
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-  renderer.toneMapping = THREE.NeutralToneMapping; // keeps toy colours saturated (ACES washes them out)
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = L.exposure;
   scene.background = new THREE.Color(ARENA.background);
   const fog = new THREE.Fog(ARENA.background, 30, 80);
   scene.fog = fog;
-
-  // ---------- the base the arena stands on ----------
-  const outerW = COLS + 2 * sz.rimWidth, outerD = ROWS + 2 * sz.rimWidth;
-  const baseW = outerW + 2 * sz.plinthOverhang, baseD = outerD + 2 * sz.plinthOverhang;
-  const baseTop = -0.04, baseBottom = baseTop - sz.plinthHeight;
-  // plinth, mat and slab below are masked by the hole cutters (see maskByHoles) so the shafts can be seen through them
-  const plinth = add(new RoundedBoxGeometry(baseW, sz.plinthHeight, baseD, 4, 0.16), maskByHoles(THREE, std(ARENA.plinth, 0.6)));
-  plinth.position.y = baseTop - sz.plinthHeight / 2;
-  // an accent band low on the base
-  const band = add(new RoundedBoxGeometry(baseW + 0.1, 0.16, baseD + 0.1, 3, 0.07), std(ARENA.accent, ARENA.accentRoughness, ARENA.accentMetal));
-  band.position.y = baseBottom + 0.3;
-  // a foot a little wider than the base, so it stands on the table instead of floating on it
-  const foot = add(new RoundedBoxGeometry(baseW + 0.3, 0.14, baseD + 0.3, 3, 0.06), std(ARENA.plinth, 0.7));
-  foot.position.y = baseBottom + 0.07;
-
-  // ---------- the games table with a soft pool of light under the diorama ----------
-  const pool = document.createElement('canvas');
-  pool.width = pool.height = 512;
-  {
-    const c = pool.getContext('2d')!, g = c.createRadialGradient(256, 256, 0, 256, 256, 256);
-    g.addColorStop(0, ARENA.tablePool); g.addColorStop(0.35, ARENA.table); g.addColorStop(1, ARENA.background);
-    c.fillStyle = g; c.fillRect(0, 0, 512, 512);
+  { // a dim studio as image based light: soft reflections on lacquer and metal, gentle fill everywhere
+    const pmrem = new THREE.PMREMGenerator(renderer), room = new RoomEnvironment();
+    const envRT = keep(pmrem.fromScene(room, 0.04));
+    scene.environment = envRT.texture;
+    scene.environmentIntensity = L.envIntensity;
+    room.dispose(); pmrem.dispose();
   }
-  const poolTex = keep(new THREE.CanvasTexture(pool));
-  poolTex.colorSpace = THREE.SRGBColorSpace;
-  // soft dark contact shadow (ambient occlusion) on the table all around the base
+
+  // ---------- sizes ----------
+  const W = F.width, S = F.stepWidth;
+  const frameW = COLS + 2 * (W + S), frameD = ROWS + 2 * (W + S);
+  const trayW = frameW + 2 * sz.trayOverhang, trayD = frameD + 2 * sz.trayOverhang;
+  const trayTop = -0.04, trayBottom = trayTop - sz.trayHeight;
+
+  // ---------- the tray the arena stands on ----------
+  // tray, field and slab below are masked by the hole cutters (see maskByHoles) so the shafts can be seen through them
+  const trayMat = maskByHoles(THREE, woodMat(woodMaps(THREE, WOOD.tray, { size: 256, seed: 41, rings: 0.3, edge: 0.5 }), 0.8));
+  const tray = add(new RoundedBoxGeometry(trayW, sz.trayHeight, trayD, 4, sz.trayBevel), trayMat);
+  tray.position.y = trayTop - sz.trayHeight / 2;
+
+  // ---------- the studio table: walnut grain, dark vignette, soft contact shadow under the tray ----------
+  const T = ARENA.table, reach = T.vignetteTo;
+  const tw = trayW + 2 * reach, td = trayD + 2 * reach;
+  const tableMat = keep(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, normalScale: new THREE.Vector2(0.7, 0.7) }));
   {
-    const sp = ARENA.contact.spread, pw = baseW + 2 * sp, pd = baseD + 2 * sp, N = 256, cs = document.createElement('canvas');
+    const maps = woodMaps(THREE, { ...T, roughness: T.roughness }, { size: T.texels, seed: 3, rings: 0.45, tile: false });
+    tableMat.map = keep(maps.map); tableMat.normalMap = keep(maps.normal); tableMat.roughnessMap = keep(maps.rough);
+    tableMat.map.wrapS = tableMat.map.wrapT = THREE.ClampToEdgeWrapping;
+  }
+  const table = add(new THREE.PlaneGeometry(tw, td), tableMat, false, true);
+  table.rotation.x = -Math.PI / 2;
+  table.position.y = trayBottom - 0.005;
+  { // vignette: background colour, transparent next to the tray and opaque `reach` tiles away (distance to the tray's outline)
+    const N = 256, cv = document.createElement('canvas');
+    cv.width = cv.height = N;
+    const c = cv.getContext('2d')!, img = c.createImageData(N, N), bg = new THREE.Color(ARENA.background).convertLinearToSRGB();
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      const dx = Math.max(0, Math.abs(((x + 0.5) / N - 0.5) * tw) - trayW / 2), dz = Math.max(0, Math.abs(((y + 0.5) / N - 0.5) * td) - trayD / 2);
+      const t = Math.min(1, Math.max(0, (Math.hypot(dx, dz) - T.vignetteFrom) / (reach - T.vignetteFrom))), a = t * t * (3 - 2 * t);
+      const j = (y * N + x) * 4;
+      img.data[j] = bg.r * 255; img.data[j + 1] = bg.g * 255; img.data[j + 2] = bg.b * 255; img.data[j + 3] = a * 255;
+    }
+    c.putImageData(img, 0, 0);
+    const tex = keep(new THREE.CanvasTexture(cv));
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const vig = new THREE.Mesh(keep(new THREE.PlaneGeometry(tw, td)), keep(new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, fog: false, toneMapped: false })));
+    vig.rotation.x = -Math.PI / 2; vig.position.y = table.position.y + 0.004; vig.renderOrder = 2;
+    scene.add(vig);
+  }
+  { // soft dark contact shadow (ambient occlusion) on the table all around the tray
+    const sp = ARENA.contact.spread, pw = trayW + 2 * sp, pd = trayD + 2 * sp, N = 256, cs = document.createElement('canvas');
     cs.width = cs.height = N;
-    const c = cs.getContext('2d')!, iw = (baseW / pw) * N, id = (baseD / pd) * N;
-    c.shadowColor = `rgba(8,3,0,${ARENA.contact.strength})`; c.shadowBlur = N * 0.07; c.shadowOffsetX = N * 2;
+    const c = cs.getContext('2d')!, iw = (trayW / pw) * N, id = (trayD / pd) * N;
+    c.shadowColor = `rgba(4,2,0,${ARENA.contact.strength})`; c.shadowBlur = N * 0.07; c.shadowOffsetX = N * 2;
     c.fillRect((N - iw) / 2 - N * 2, (N - id) / 2, iw, id); // drawn off canvas: only its blurred shadow lands inside
     const aoTex = keep(new THREE.CanvasTexture(cs));
     aoTex.colorSpace = THREE.SRGBColorSpace;
     const ao = new THREE.Mesh(keep(new THREE.PlaneGeometry(pw, pd)), keep(new THREE.MeshBasicMaterial({ map: aoTex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 })));
-    ao.rotation.x = -Math.PI / 2; ao.position.y = baseBottom + 0.004; ao.renderOrder = 1;
+    ao.rotation.x = -Math.PI / 2; ao.position.y = trayBottom + 0.004; ao.renderOrder = 1;
     scene.add(ao);
   }
-  const table = add(new THREE.PlaneGeometry(130, 130), keep(new THREE.MeshStandardMaterial({ map: poolTex, roughness: 0.95 })), false, true);
-  table.rotation.x = -Math.PI / 2;
-  table.position.y = baseBottom - 0.005;
 
-  // ---------- play mat ----------
+  // ---------- play field: pale birch, barely visible joints ----------
   const { map, normal, rough } = floorBoards(THREE, COLS, ROWS);
   keep(map); keep(normal); keep(rough);
   const mat = keep(maskByHoles(THREE, new THREE.MeshStandardMaterial({ map, normalMap: normal, roughnessMap: rough, normalScale: new THREE.Vector2(WOOD.floorNormal, WOOD.floorNormal), roughness: 1 })));
   const floor = add(new THREE.PlaneGeometry(COLS, ROWS), mat, false, true);
   floor.rotation.x = -Math.PI / 2;
-  // a thin slab under the mat so its edge never shows a gap against the rim
+  // a thin slab under the field so its edge never shows a gap against the frame
   const under = add(new THREE.BoxGeometry(COLS + 0.2, 0.06, ROWS + 0.2), maskByHoles(THREE, std(WOOD.floorDark, 0.9)), false, true);
   under.position.y = -0.031;
 
-  // ---------- rim: one bevelled frame, flush with the mat on the inside ----------
-  // ExtrudeGeometry grows the outline by the bevel and shrinks the hole by it, so both are pre-compensated
-  const ch = sz.chamfer;
-  const rim = add(ring(THREE, outerW - 2 * ch, outerD - 2 * ch, COLS + 2 * ch, ROWS + 2 * ch, 0.32, sz.rimHeight - 2 * ch, ch), keep(new THREE.MeshStandardMaterial({ color: ARENA.rim, roughness: ARENA.rimRoughness })));
-  rim.position.y = ch - 0.06; // its bottom sits just inside the base
-  // cream skirting line where the mat meets the rim
-  const lip = add(ring(THREE, COLS + 0.06, ROWS + 0.06, COLS - 0.14, ROWS - 0.14, 0.02, 0.05, 0.02), std(ARENA.lip, 0.5), false, true);
-  lip.position.y = 0.02;
-  // corner posts: a column, a chamfered cap and a ring, as separate pieces so every edge stays crisp
-  const r = sz.cornerRadius, ph = sz.rimHeight + 0.1;
-  const column = keep(new THREE.CylinderGeometry(r, r, ph, 40));
-  const cap = keep(new THREE.CylinderGeometry(r * 0.62, r, 0.12, 40));
-  const knob = keep(new THREE.SphereGeometry(r * 0.38, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2));
-  const collar = keep(new THREE.TorusGeometry(r * 1.02, 0.035, 10, 40));
-  collar.rotateX(Math.PI / 2);
-  const postMat = std(ARENA.accent, ARENA.accentRoughness, ARENA.accentMetal), collarMat = std(ARENA.lip, 0.5);
-  for (const sx of [-1, 1]) for (const sz2 of [-1, 1]) {
-    const g = new THREE.Group();
-    g.position.set(sx * (COLS / 2 + sz.rimWidth / 2), -0.06, sz2 * (ROWS / 2 + sz.rimWidth / 2));
-    const parts: [THREE_NS.BufferGeometry, THREE_NS.Material, number][] = [[column, postMat, ph / 2], [cap, postMat, ph + 0.06], [knob, postMat, ph + 0.12], [collar, collarMat, ph - 0.015]];
-    for (const [geo, m, y] of parts) { const mesh = new THREE.Mesh(geo, m); mesh.position.y = y; mesh.castShadow = mesh.receiveShadow = true; g.add(mesh); }
-    scene.add(g);
+  // ---------- frame: chunky natural-wood blocks, 1-2 tiles long, in two rows (tall inner, low outer step) ----------
+  {
+    let seed = F.seed;
+    const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+    const base = new THREE.Color(WOOD.frame.light).lerp(new THREE.Color(WOOD.frame.dark), 0.4);
+    const tones = F.tones.map((c) => new THREE.Color(c));
+    const frameMat = woodMat(woodMaps(THREE, WOOD.frame, { size: 256, seed: 17, rings: 0.32, edge: WOOD.blockEdge }), 0.8);
+    type Piece = { x: number; z: number; ry: number; sx: number; sy: number };
+    const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), V = new THREE.Vector3(), Sc = new THREE.Vector3(), C = new THREE.Color(), UP = new THREE.Vector3(0, 1, 0);
+    const place = (geo: THREE_NS.BufferGeometry, pieces: Piece[]) => {
+      if (!pieces.length) return;
+      const im = keep(new THREE.InstancedMesh(keep(geo), frameMat, pieces.length));
+      im.castShadow = im.receiveShadow = true;
+      pieces.forEach((p, i) => {
+        im.setMatrixAt(i, M.compose(V.set(p.x, trayTop, p.z), Q.setFromAxisAngle(UP, p.ry), Sc.set(p.sx, p.sy, 1)));
+        const t = tones[Math.floor(rnd() * tones.length)]; // a tone per block, nudged a little so no two are alike
+        im.setColorAt(i, C.setRGB(t.r / base.r, t.g / base.g, t.b / base.b).multiplyScalar(0.94 + rnd() * 0.12));
+      });
+      scene.add(im);
+    };
+    /** A side of the frame: pieces 1 or 2 tiles long (whole numbers summing up, stretched to fit `total`). Along x for north/south, z for east/west. */
+    const side = (total: number, centre: number, alongX: boolean, sign: number, row: { len1: Piece[]; len2: Piece[] }) => {
+      const n = Math.round(total), k = total / n;
+      let pos = -total / 2;
+      for (let left = n; left > 0;) {
+        const len = left >= 2 && rnd() < 0.5 ? 2 : 1;
+        left -= len;
+        const c = pos + (len * k) / 2; pos += len * k;
+        const p: Piece = alongX ? { x: c, z: sign * centre, ry: 0, sx: k, sy: 1 - rnd() * F.heightVar } : { x: sign * centre, z: c, ry: Math.PI / 2, sx: k, sy: 1 - rnd() * F.heightVar };
+        (len === 1 ? row.len1 : row.len2).push(p);
+      }
+    };
+    const makeRow = (width: number, height: number, innerW: number, innerD: number, centreX: number, centreZ: number, corners: Piece[]) => {
+      const row = { len1: [] as Piece[], len2: [] as Piece[] };
+      side(innerW, centreZ, true, -1, row); side(innerW, centreZ, true, 1, row);
+      side(innerD, centreX, false, -1, row); side(innerD, centreX, false, 1, row);
+      const box = (len: number) => new RoundedBoxGeometry(len - F.gap, height, width, 3, F.bevel).translate(0, height / 2, 0);
+      place(box(1), row.len1); place(box(2), row.len2);
+      place(cornerBlock(THREE, width, height, width * F.cornerCut, F.bevel), corners);
+    };
+    const corner = (x: number, z: number): Piece => ({ x, z, ry: x > 0 ? (z > 0 ? 0 : Math.PI / 2) : z > 0 ? -Math.PI / 2 : Math.PI, sx: 1, sy: 1 - rnd() * F.heightVar });
+    const cr = (cx: number, cz: number) => [corner(cx, cz), corner(-cx, cz), corner(cx, -cz), corner(-cx, -cz)];
+    // inner row hugs the field, the step surrounds it
+    makeRow(W, F.height, COLS, ROWS, COLS / 2 + W / 2, ROWS / 2 + W / 2, cr(COLS / 2 + W / 2, ROWS / 2 + W / 2));
+    makeRow(S, F.stepHeight, COLS + 2 * W, ROWS + 2 * W, COLS / 2 + W + S / 2, ROWS / 2 + W + S / 2, cr(COLS / 2 + W + S / 2, ROWS / 2 + W + S / 2));
   }
 
   // ---------- light ----------
@@ -131,12 +178,12 @@ export function buildArena(THREE: THREE, RoundedBoxGeometry: RoundedBox, scene: 
   const key = new THREE.DirectionalLight(L.key, L.keyIntensity);
   key.position.set(...L.keyPosition);
   key.castShadow = true;
-  const S = ARENA.shadow, reach = Math.max(baseW, baseD) / 2 + 1.5;
-  key.shadow.mapSize.set(S.mapSize, S.mapSize);
-  Object.assign(key.shadow.camera, { left: -reach, right: reach, top: reach, bottom: -reach, near: 4, far: key.position.length() + reach * 2 });
+  const Sh = ARENA.shadow, sreach = Math.max(trayW, trayD) / 2 + 1.5;
+  key.shadow.mapSize.set(Sh.mapSize, Sh.mapSize);
+  Object.assign(key.shadow.camera, { left: -sreach, right: sreach, top: sreach, bottom: -sreach, near: 4, far: key.position.length() + sreach * 2 });
   key.shadow.camera.updateProjectionMatrix();
-  key.shadow.bias = S.bias;
-  key.shadow.normalBias = S.normalBias;
+  key.shadow.bias = Sh.bias;
+  key.shadow.normalBias = Sh.normalBias;
   scene.add(key, key.target);
   const fill = new THREE.DirectionalLight(L.fill, L.fillIntensity);
   fill.position.set(...L.fillPosition);
@@ -146,7 +193,7 @@ export function buildArena(THREE: THREE, RoundedBoxGeometry: RoundedBox, scene: 
 
   const floorMid = new THREE.Color(WOOD.floorLight).lerp(new THREE.Color(WOOD.floorDark), 0.35);
   return {
-    halfW: baseW / 2 + 0.15, halfD: baseD / 2 + 0.15, bottom: baseBottom, top: sz.rimHeight + 0.25, floorMid,
+    halfW: trayW / 2 + 0.15, halfD: trayD / 2 + 0.15, bottom: trayBottom, top: 1.15, floorMid,
     setDistance(d: number) { fog.near = d * 1.25; fog.far = d * 2.8; },
     dispose() { owned.forEach((o) => o.dispose()); key.shadow.map?.dispose(); },
   };

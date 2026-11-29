@@ -12,6 +12,7 @@
 import type * as THREE_NS from 'three';
 import { SPEC, type Kind } from '../../games/tanks';
 import { TANK, TANK_PAINT, type TankPaint } from './theme';
+import { maskByHoles } from './materials';
 
 type THREE = typeof THREE_NS;
 type RoundedBox = typeof import('three/examples/jsm/geometries/RoundedBoxGeometry.js').RoundedBoxGeometry;
@@ -89,6 +90,13 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox) {
     crownTip: keep(new THREE.ConeGeometry(0.018, 0.045, 6)),
     spike: keep(axisX(new THREE.ConeGeometry(0.03, 0.08, 8))),
   };
+  // soft contact shadow under a tank: a blurred rounded rectangle that follows it (a decal on the floor)
+  const shadowTex = keep(tex(THREE, 64, 64, (c) => {
+    c.fillStyle = '#000'; c.fillRect(0, 0, 64, 64);
+    c.fillStyle = 'rgba(255,255,255,.13)'; // nested rectangles add up to a soft edge
+    for (let i = 0; i < 14; i++) c.fillRect(8 + i * 1.7, 9 + i * 1.7, 48 - i * 3.4, 46 - i * 3.4);
+  }, false));
+  const shadowGeo = keep(new THREE.PlaneGeometry(K.shadow.length, K.shadow.width).rotateX(-Math.PI / 2));
   // rubber with lugs for the belts (each tank rolls its own copy)
   const treadTex = keep(tex(THREE, 64, 16, (c) => {
     c.fillStyle = '#26282f'; c.fillRect(0, 0, 64, 16);
@@ -109,6 +117,7 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox) {
     const plastic = (color: string, flat = false) => mat(new THREE.MeshPhysicalMaterial({ color, roughness: P.roughness, metalness: P.metalness, clearcoat: P.clearcoat, clearcoatRoughness: P.clearcoatRoughness, flatShading: flat }));
     const body = plastic(paint.body), bodyFacets = plastic(paint.body, true), shade = plastic(paint.shade), shadeFacets = plastic(paint.shade, true), trim = plastic(paint.trim);
     const rubber = mat(new THREE.MeshStandardMaterial({ color: K.rubber.color, roughness: K.rubber.roughness }));
+    const barrelMat = mat(new THREE.MeshStandardMaterial({ color: K.barrel.color, roughness: K.barrel.roughness, metalness: K.barrel.metalness }));
     const steel = mat(new THREE.MeshStandardMaterial({ color: K.steel.color, roughness: K.steel.roughness, metalness: K.steel.metalness, flatShading: true }));
     const gun = mat(new THREE.MeshStandardMaterial({ color: K.gunMetal.color, roughness: K.gunMetal.roughness, metalness: K.gunMetal.metalness }));
     const dark = mat(new THREE.MeshBasicMaterial({ color: '#0b0c10' }));
@@ -121,6 +130,11 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox) {
 
     const root = new THREE.Group();
     root.scale.setScalar(K.scale);
+    // contact shadow: multiplies the floor dark where the tank stands (alpha map = the blurred shape)
+    const shadowMat = maskByHoles(THREE, new THREE.MeshBasicMaterial({ color: '#000', alphaMap: shadowTex, transparent: true, opacity: K.shadow.strength, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }));
+    const decal = new THREE.Mesh(shadowGeo, shadowMat);
+    decal.position.y = 0.006; decal.renderOrder = 2;
+    root.add(decal);
     const meshes: THREE_NS.Mesh[] = [];
     const add = (geo: THREE_NS.BufferGeometry, m: THREE_NS.Material, x: number, y: number, z: number, parent: THREE_NS.Object3D = root) => {
       const mesh = new THREE.Mesh(geo, m); mesh.position.set(x, y, z); mesh.castShadow = true; mesh.receiveShadow = true; parent.add(mesh); meshes.push(mesh); return mesh;
@@ -131,7 +145,7 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox) {
     const th = K.trackHeight, tw = K.trackWidth;
     for (const side of [-1, 1]) {
       const z = side * gz, out = side * (gz + tw / 2 + 0.004);
-      add(G.belt, belt, 0, th / 2 + 0.01, z);
+      add(G.belt, belt, 0, th / 2 + 0.004, z);
       for (let i = 0; i < K.wheels; i++) {
         const x = -K.trackLength * 0.32 + (i * K.trackLength * 0.64) / Math.max(1, K.wheels - 1);
         const wheel = new THREE.Group(); wheel.position.set(x, K.wheelRadius + 0.03, out); root.add(wheel); spinners.push(wheel);
@@ -185,8 +199,8 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox) {
     const barrel = kind === 'sniper' ? G.longBarrel : rocket ? G.fatBarrel : G.barrel;
     const bl = kind === 'sniper' ? K.barrelLength * 1.18 : rocket ? K.barrelLength * 0.85 : K.barrelLength;
     add(G.sleeve, gun, R * 0.92 + 0.1, 0, 0, gunGroup);
-    add(barrel, gun, start + bl / 2, 0, 0, gunGroup);
-    add(G.muzzle, shade, start + bl, 0, 0, gunGroup);
+    add(barrel, barrelMat, start + bl / 2, 0, 0, gunGroup);
+    add(G.muzzle, gun, start + bl, 0, 0, gunGroup);
     add(G.bore, dark, start + bl + 0.031, 0, 0, gunGroup).castShadow = false;
 
     // ---------- decoration per kind ----------
@@ -236,8 +250,9 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox) {
           m.opacity = a; m.depthWrite = see;
         }
         for (const m of meshes) m.castShadow = a > 0.5;
+        shadowMat.opacity = K.shadow.strength * a;
       },
-      dispose() { mats.forEach((m) => m.dispose()); tread.dispose(); },
+      dispose() { mats.forEach((m) => m.dispose()); shadowMat.dispose(); tread.dispose(); },
     };
   }
   return { make, dispose: () => owned.forEach((o) => o.dispose()) };
@@ -270,12 +285,12 @@ function starGeometry(THREE: THREE) {
   g.rotateY(-Math.PI / 2);
   return g;
 }
-function tex(THREE: THREE, w: number, h: number, paint: (c: CanvasRenderingContext2D) => void) {
+function tex(THREE: THREE, w: number, h: number, paint: (c: CanvasRenderingContext2D) => void, srgb = true) {
   const cv = document.createElement('canvas');
   cv.width = w; cv.height = h;
   paint(cv.getContext('2d')!);
   const t = new THREE.CanvasTexture(cv);
-  t.colorSpace = THREE.SRGBColorSpace;
+  if (srgb) t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 4;
   return t;
 }

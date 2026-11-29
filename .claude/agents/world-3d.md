@@ -9,8 +9,8 @@ Du arbeitest am 3D-Renderer von „Cardboard Tanks“ im Betly-Projekt (three.js
 
 Aufbau:
 - `src/lib/tanks3d.ts`: Szene, Blöcke/Löcher (InstancedMesh), Kettenabdrücke, Partikel (`particles()`, `burst`, `sparks`, `muzzle`), Kamera.
-- `src/lib/tanks3d/arena.ts` (Rand, Matte, Licht, Schatten), `materials.ts` (prozedurale Holz/Kork-Maps), `tank.ts` (Panzermodell), `props.ts` (lädt `src/assets/tanks/playroom.glb`), `theme.ts` (alle Farben/Grössen/Stärken).
-- Blender: `scripts/blender/playroom.py` (`python3 scripts/blender/playroom.py`, bpy ist installiert) erzeugt das GLB.
+- `src/lib/tanks3d/arena.ts` (Holzklotz-Rahmen, Tablett, Boden, Nussbaumtisch, Licht, Env-Map), `materials.ts` (prozedurale Holz/Kork-Maps), `tank.ts` (Panzermodell), `theme.ts` (alle Farben/Grössen/Stärken, POST für Postprocessing).
+- Blender bei Bedarf headless: `pip install bpy`, Skripte unter `scripts/blender/`, Export als GLB nach `src/assets/tanks/`, Laden per GLTFLoader.
 - Spielwelt `src/games/tanks.ts` NUR lesen: Renderer lesen den Zustand, ändern ihn nie. 1 Kachel = 1 Einheit, `SX/SZ` mappen Arena-Pixel.
 
 Regeln:
