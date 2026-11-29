@@ -5,7 +5,8 @@
 import type * as THREE_NS from 'three';
 import { T, COLS, ROWS, AW, AH, SPEC, KIND_OF, newWorld, type World, type Kind } from '../games/tanks';
 import { buildArena } from './tanks3d/arena';
-import { ARENA, BLOCKS, TANK_PAINT } from './tanks3d/theme';
+import { loadPlayroom } from './tanks3d/props';
+import { ARENA, BLOCKS, TANK_PAINT, IDLE_BREATH } from './tanks3d/theme';
 import { tankKit, gunGeometry, type TankModel } from './tanks3d/tank';
 
 type THREE = typeof THREE_NS;
@@ -61,6 +62,7 @@ export async function createView(host: HTMLElement): Promise<View3D> {
 
   // ---------- the stage: table, base, rim, play mat, light and shadows (tanks3d/arena.ts) ----------
   const arena = buildArena(THREE, RoundedBoxGeometry, scene, renderer);
+  const room = loadPlayroom(THREE, scene, arena.bottom);
 
   // ---------- walls, foam blocks and holes: instanced, rebuilt when the grid changes ----------
   const wallGeo = keep(new RoundedBoxGeometry(0.98, 0.9, 0.98, 4, 0.13));
@@ -313,16 +315,19 @@ export async function createView(host: HTMLElement): Promise<View3D> {
   }
 
   // ---------- one frame ----------
-  let last = performance.now(), clock = 0;
+  let last = performance.now(), clock = 0, lastWorldT = -1;
   function render(w: World, o: RenderOpts = {}) {
     const now = performance.now(), dt = Math.min(0.05, (now - last) / 1000);
     last = now; clock += dt;
     size();
     fit(o.focus ?? null);
-    // camera shake and a slow drift in the lobby
+    // camera: still in the lobby (only a barely visible breath), shaking only while the world actually runs
+    // (during the countdown, a pause or between missions the world stands still and so does its last shake)
     camera.position.copy(target).addScaledVector(dir, baseDist);
-    if (o.idle) camera.position.x += Math.sin(clock * 0.25) * 0.8;
-    if (w.shake > 0) { const k = w.shake * 0.35; camera.position.x += spread(k); camera.position.y += spread(k); camera.position.z += spread(k); }
+    if (o.idle) camera.position.x += Math.sin(clock * IDLE_BREATH.speed) * IDLE_BREATH.amount;
+    const running = w.t !== lastWorldT;
+    lastWorldT = w.t;
+    if (w.shake > 0 && running) { const k = w.shake * 0.35; camera.position.x += spread(k); camera.position.y += spread(k); camera.position.z += spread(k); }
     camera.lookAt(target);
 
     buildGrid(w);
@@ -447,6 +452,7 @@ export async function createView(host: HTMLElement): Promise<View3D> {
     for (const m of mines) m.lamp.dispose();
     disposables.forEach((d) => d.dispose());
     arena.dispose();
+    room.dispose();
     walls.dispose(); foams.dispose(); holes.dispose(); holeRims.dispose(); tracks.dispose(); scorch.dispose(); scraps.dispose();
     renderer.dispose();
     renderer.forceContextLoss();

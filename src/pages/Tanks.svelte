@@ -17,6 +17,7 @@
   import { createView, tankPictures, type View3D } from '../lib/tanks3d';
   import { wallet, settle, stake as takeStake, fmt, settings } from '../lib/state.svelte';
   import { sfx, treads } from '../lib/sfx';
+  import { bgm, startBgm, stopBgm, setBgmLevel, duckBgm } from '../lib/tanks3d/bgm.svelte';
 
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
   const saved = (() => { try { return JSON.parse(localStorage.getItem('betly:tanks') || '{}'); } catch { return {}; } })();
@@ -167,6 +168,10 @@
   let joy = $state({ on: false, x: 0, y: 0 });
   let touchUi = $state(false);
   let paused = $state(false);
+  // soundtrack: runs for as long as this page is open (missions, pauses and full screen never restart it)
+  $effect(() => { if (settings.music && settings.sound) { startBgm(); return stopBgm; } });
+  $effect(() => setBgmLevel(bgm.muted, bgm.volume));
+  $effect(() => duckBgm(paused));
   function myInput(): Input {
     let mx = 0, my = 0;
     if (keys.has('a') || keys.has('arrowleft')) mx--;
@@ -352,7 +357,7 @@
   function lobbyWorld() {
     preview ??= newWorld(2, ['me']);
     preview.t += 0.016;
-    for (const t of preview.tanks) t.turret = t.body + Math.sin(preview.t * 0.8 + t.id) * 0.6;
+    for (const t of preview.tanks) t.turret = t.body + Math.sin(preview.t * 0.3 + t.id) * 0.35; // slow, calm look-around
     return preview;
   }
   function render() {
@@ -486,6 +491,14 @@
             {#if myStake}<div class="pill"><small>{L('Wert', 'Worth')}</small><b class="mono gold">{fmt(value(myStake))}</b></div>{/if}
           {/if}
           <span class="sp"></span>
+          {#if settings.music && settings.sound}
+            <div class="bgmctl" title={L('Musik', 'Music')}>
+              <input type="range" min="0" max="1" step="0.05" bind:value={bgm.volume} aria-label={L('Musik-Lautstärke', 'Music volume')} oninput={() => (bgm.muted = false)} />
+              <button onclick={() => (bgm.muted = !bgm.muted)} aria-label={bgm.muted ? L('Musik an', 'Music on') : L('Musik aus', 'Music off')} aria-pressed={!bgm.muted}>
+                <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M9 18V6l10-2v12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /><circle cx="6.5" cy="18" r="2.5" fill="currentColor" /><circle cx="16.5" cy="16" r="2.5" fill="currentColor" />{#if bgm.muted}<path d="M3 3l18 18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" />{/if}</svg>
+              </button>
+            </div>
+          {/if}
           <FullscreenButton target={stage} />
         </div>
 
@@ -594,6 +607,15 @@
   .hud { position: absolute; left: 10px; right: 10px; top: 10px; display: flex; gap: 8px; align-items: center; pointer-events: none; z-index: 2; }
   .hud > :global(*) { pointer-events: auto; }
   .hud .sp { flex: 1; }
+  .bgmctl { display: flex; align-items: center; gap: 6px; }
+  .bgmctl button { width: 38px; height: 38px; display: grid; place-items: center; padding: 0; border-radius: 12px; border: 1px solid var(--line-2); background: color-mix(in srgb, var(--surface) 85%, transparent); color: var(--text); backdrop-filter: blur(6px); transition: transform 0.25s var(--spring-snappy), border-color 0.25s var(--ease-snap); }
+  .bgmctl button:hover { border-color: var(--text); transform: scale(1.06); }
+  .bgmctl button:active { transform: scale(0.92); }
+  .bgmctl button[aria-pressed='false'] { opacity: 0.6; }
+  /* the level slider only shows while the pointer or focus is on the music button */
+  .bgmctl input { width: 0; opacity: 0; accent-color: #f2b544; transition: width 0.25s var(--ease-snap), opacity 0.2s; }
+  .bgmctl:hover input, .bgmctl:focus-within input { width: 84px; opacity: 1; }
+  @media (hover: none) { .bgmctl input { display: none; } }
   .pill { display: flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 12px; background: rgba(16,22,40,.66); color: #f3e6cf; backdrop-filter: blur(4px); box-shadow: inset 0 0 0 1px rgba(255,255,255,.14); font-size: 0.85rem; }
   .pill small { font-size: 0.62rem; letter-spacing: 0.08em; text-transform: uppercase; color: #c9b08a; }
   .pill .gold { color: #f3d488; }

@@ -93,8 +93,11 @@ export const missionMap = (n: number, rnd = Math.random) => (n < MISSIONS.length
 export const enemyCount = (rows: string[]) => rows.join('').split('').filter((c) => KIND_OF[c]).length;
 /** Lives: 3 to start, one more for every 5 missions cleared. */
 export const bonusLife = (cleared: number) => cleared > 0 && cleared % 5 === 0;
-/** What a mission run is worth: grows with every cleared mission. */
-export const multFor = (cleared: number) => Math.round((1 + 0.22 * cleared + 0.018 * cleared * cleared) * 100) / 100;
+/** What a mission run is worth: grows with every cleared mission, slowly while the enemies are harmless and
+ *  steeply once they shoot back for real (hunters from mission 7, commanders from 10). Before 2.29.0 it was
+ *  1 + 0.22c + 0.018c², which paid ×1.24 for the single slow rust bucket of mission 1.
+ *  Now: 1 → ×1.05, 3 → ×1.27, 5 → ×1.65, 10 → ×3.30, 15 → ×5.95, 20 → ×9.60. */
+export const multFor = (cleared: number) => Math.round((1 + 0.03 * cleared + 0.02 * cleared * cleared) * 100) / 100;
 
 // ---------- the world ----------
 /** A fresh world for mission n. `players`: ids of the human tanks (1 or 2). `gone`: enemy slots already destroyed (kept on a retry). */

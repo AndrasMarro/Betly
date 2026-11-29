@@ -887,6 +887,8 @@ import * as TK from '../src/games/tanks.ts';
     if (TK.wiped(sim)) losses++;
   }
   assert(losses >= 5, `enemies are dangerous (${losses} of 22 missions lost by standing still)`);
-  assert(TK.multFor(0) === 1 && TK.multFor(5) > 2 && TK.multFor(10) > TK.multFor(9), 'the run grows with every mission');
+  assert(TK.multFor(0) === 1 && TK.multFor(10) > TK.multFor(9), 'the run grows with every mission');
+  assert(TK.multFor(1) <= 1.06 && TK.multFor(3) < 1.3, 'the easy first missions pay little');
+  for (let c = 2; c < 30; c++) assert(TK.multFor(c + 1) - TK.multFor(c) >= TK.multFor(c) - TK.multFor(c - 1), 'every mission adds at least as much as the one before');
   console.log('tanks checks passed', losses);
 }

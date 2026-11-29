@@ -361,6 +361,12 @@ function startMusic() {
   };
 }
 
+/** The shared audio context and the music volume stage (settings dialog), for game soundtracks (tanks3d/bgm). */
+export function musicOut() {
+  const c = ac();
+  return { ctx: c, out: outs(c).music };
+}
+
 /** Turn menu music on or off. Browsers only allow audio after a user gesture, so we wait for one if needed. */
 let waiting: (() => void) | null = null;
 export function menuMusic(on: boolean) {

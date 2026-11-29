@@ -6,6 +6,8 @@
 // playing field is unmistakable), with a cream skirting line and mustard-gold accents. Light is a warm key
 // light with soft shadows, a cool fill from the other side and a warm back light that rims the edges.
 
+import playroomUrl from '../../assets/tanks/playroom.glb?url';
+
 export const ARENA = {
   // ---------- around the diorama ----------
   /** Page/background colour behind everything (also the fog colour in the distance). */
@@ -75,6 +77,9 @@ export const ARENA = {
   cameraFov: 30,
 };
 
+/** The camera in the lobby/selection: a very slow sideways breath (tiles, radians per second). 0 = completely still. */
+export const IDLE_BREATH = { amount: 0.12, speed: 0.12 };
+
 /** The obstacles keep their colours for now (later steps): slate-blue blocks, coral foam blocks, hole rims. */
 export const BLOCKS = { wall: '#8ea2c6', foam: '#f08a6e', holeRim: '#e9d3a7' };
 
@@ -123,4 +128,21 @@ export const TANK_PAINT: Record<string, TankPaint> = {
   commander: { body: '#9b4dff', shade: '#6a26d1', trim: '#ffd34d', deco: 'crown' },
   phantom: { body: '#f4f6ff', shade: '#c7cdf0', trim: '#a98bff', deco: 'ghost' },
   shadow: { body: '#2a2a33', shade: '#16161c', trim: '#ff3355', deco: 'spikes' },
+};
+
+// ======================================================================================================
+// PLAY ROOM: the wooden table with toys around the diorama, modelled in Blender. Rebuild it with
+//   python3 scripts/blender/playroom.py   (needs `pip install bpy`, or: blender --background --python ...)
+// That writes src/assets/tanks/playroom.glb (loaded here) and scripts/blender/playroom.blend (open it in Blender).
+// ======================================================================================================
+export const PLAYROOM = {
+  /** false = only the plain table from ARENA. */
+  enabled: true,
+  url: playroomUrl,
+  /** Size, turn (radians) and shift [x, up, z] of the whole room; 1 = modelled in tiles like the game. */
+  scale: 1,
+  turn: 0,
+  offset: [0, 0, 0] as const,
+  /** Darkness of the soft shadows under the toys (0..1). */
+  contactShadow: 0.42,
 };
