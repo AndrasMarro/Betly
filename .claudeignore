@@ -1,0 +1,22 @@
+# Nicht lesen: Abhängigkeiten, Builds, Caches (wirksam sind die Regeln in .claude/settings.json)
+node_modules/
+dist/
+.git/
+.playwright-mcp/
+*.log
+package-lock.json
+
+# Binär- und Medien-Assets (per Skript erzeugt oder nur eingebunden)
+*.glb
+*.gltf
+*.blend
+*.blend1
+*.mp3
+*.ogg
+*.wav
+*.png
+*.jpg
+*.webp
+*.woff
+*.woff2
+src/assets/durak/*.svg

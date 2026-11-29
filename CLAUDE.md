@@ -1,0 +1,24 @@
+# Betly
+
+Spielgeld-Casino im Browser: Svelte 5 (Runes) + Vite + TypeScript, three.js r170, Supabase (Multiplayer). Deploy: GitHub Pages über `.github/workflows/deploy.yml` bei Push auf `main`.
+
+## Struktur
+- `src/games/*.ts`: reine Spiellogik, kein DOM. `src/pages/*.svelte`: Seiten. `src/components/`, `src/lib/` (Panzer-3D: `lib/tanks3d/`, Look in `theme.ts`).
+- `tests/engine.test.ts`: Tests. `scripts/blender/`: Blender-Skripte (`pip install bpy`). Musik: `public/audio/bgm/`.
+- Checks: `npx svelte-check --threshold warning`, `npm test`, `npm run build`.
+
+## Regeln
+- Antworten auf Deutsch.
+- Commits: `git -c user.name="Andras Marro" -c user.email="andras@marro.ch" commit`, keine Co-Authored-By- oder Session-Trailer, keine Modellnamen; Push auf `main`.
+- Jeder Commit beginnt mit der Version (`vX.Y.Z: …`, SemVer). Bei jedem Release `src/lib/version.ts`, `package.json` und `CHANGELOG.md` gemeinsam anheben.
+- Keine Secrets (Supabase service key, DB-Passwort, OAuth-Secret) und keine private E-Mail in Code, Commits oder Chat.
+- Keine echten Promi-Namen; keine Nachbauten bestehender Spiele (Namen, Figuren, Look), nur eigene Designs.
+- Spielmechanik nur ändern, wenn ausdrücklich verlangt.
+
+## Delegation
+- Opus (Hauptsitzung): Architektur, Plan, schwierige Entscheidungen, Review der Ergebnisse, Commit.
+- `scanner` (Haiku): Suchen, Fundstellen, Log- und Fehleranalyse. Zuerst ihn fragen, statt selbst viele Dateien zu lesen.
+- `implementer` (Sonnet): konkrete Code-/Config-Änderungen mit klarem Auftrag (Dateien, Ziel, Grenzen).
+- `verifier` (Haiku): Checks, Build, Browser-Screenshots.
+- Nie zwei Agenten gleichzeitig an derselben Datei. Parallel nur bei getrennten Dateien.
+- Aufträge an Agenten kurz und vollständig: Ziel, Dateien, was nicht angefasst wird, wie geprüft wird.
