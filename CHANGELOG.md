@@ -9,7 +9,8 @@ Betly folgt [Semantic Versioning](https://semver.org/lang/de/): `MAJOR.MINOR.PAT
 
 Jede Version gehört zu einem Commit (Kurz-Hash in der Liste); `bash scripts/tag-versions.sh` setzt dafür die Git-Tags `vX.Y.Z` und pusht sie. Die Version steht auch in `package.json` und klein im Footer der Seite. Die drei Commits mit dem vorläufigen Präfix `v2.1.10a` sind nachträglich als 2.20.0, 2.20.1 und 2.21.0 eingeordnet.
 
-- **2.27.0** (2026-11-29) Panzerspiel in 3D (three.js) als Spielzeug-Diorama mit weichen Schatten und Partikeleffekten; randloses Vollbild und Cursor-Fix mit Pointer Lock
+- **2.27.1** (2026-11-29) Panzer-Diorama Schritt 1: neue Arena mit Sockel, gefastem Petrol-Rand, Messing-Eckpfosten, warmer Spielmatte mit Relief, abgestimmtem Licht und weichen Schatten
+- **2.27.0** `fe53464` (2026-11-29) Panzerspiel in 3D (three.js) als Spielzeug-Diorama mit weichen Schatten und Partikeleffekten; randloses Vollbild und Cursor-Fix mit Pointer Lock
 - **2.26.0** `bc4023a` (2026-11-28) Panzerspiel wird Pappkameraden: Pappkarton-Look, Vollbild, Countdown, Training, Video-Anleitung; Vollbild für Crossy Run, Snake, Tetris und Stadt Land Fluss; dunkler Bogen für Stadt Land Fluss
 - **2.25.0** `d7c4602` (2026-11-27) Neues Arcade-Spiel Blechbüchsen: aufziehbare Blechpanzer, 20 Missionen und Zufallskarten, neun Gegnertypen, Minen, Abpraller, Einsatz mit Auszahlen, Online-Koop
 - **2.24.0** `aab6996` (2026-11-27) Neues Party-Spiel Kritzelpost: Stille Post mit Bildern, Modi Normal, Gedächtnis und Monster, Herzen und Topf

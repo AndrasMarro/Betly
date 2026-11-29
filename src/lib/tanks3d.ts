@@ -5,6 +5,8 @@
 import type * as THREE_NS from 'three';
 import { T, COLS, ROWS, AW, AH, SPEC, KIND_OF, newWorld, type World, type Kind } from '../games/tanks';
 import { PAINT } from './tankDraw';
+import { buildArena } from './tanks3d/arena';
+import { ARENA, BLOCKS } from './tanks3d/theme';
 
 type THREE = typeof THREE_NS;
 export type RenderOpts = {
@@ -28,7 +30,7 @@ export type View3D = {
 
 const SX = (x: number) => x / T - COLS / 2;
 const SZ = (y: number) => y / T - ROWS / 2;
-const FLOOR = '#e6d5b3', WALL = '#8ea2c6', RIM = '#f6f1e7', FOAM = '#f08a6e', TABLE = '#1e2740';
+const WALL = BLOCKS.wall, FOAM = BLOCKS.foam;
 
 let lib: Promise<{ THREE: THREE; RoundedBoxGeometry: typeof import('three/examples/jsm/geometries/RoundedBoxGeometry.js').RoundedBoxGeometry }> | null = null;
 const load = () => (lib ??= Promise.all([import('three'), import('three/examples/jsm/geometries/RoundedBoxGeometry.js')]).then(([THREE, rb]) => ({ THREE, RoundedBoxGeometry: rb.RoundedBoxGeometry })));
@@ -43,69 +45,22 @@ function canvasTex(THREE: THREE, w: number, h: number, paint: (c: CanvasRenderin
   t.anisotropy = 4;
   return t;
 }
-function matTexture(THREE: THREE) {
-  const k = 48; // pixels per tile
-  return canvasTex(THREE, COLS * k, ROWS * k, (c) => {
-    c.fillStyle = FLOOR; c.fillRect(0, 0, COLS * k, ROWS * k);
-    // fine woven grain of a play mat
-    const img = c.getImageData(0, 0, COLS * k, ROWS * k), d = img.data;
-    for (let i = 0; i < d.length; i += 4) { const n = (Math.random() - 0.5) * 10 + (((i >> 2) % 3) - 1) * 2; d[i] += n; d[i + 1] += n; d[i + 2] += n * 0.8; }
-    c.putImageData(img, 0, 0);
-    // printed tile grid, every 4th line a little stronger
-    for (let x = 0; x <= COLS; x++) { c.fillStyle = x % 4 ? 'rgba(120,95,60,.13)' : 'rgba(120,95,60,.24)'; c.fillRect(x * k - 1, 0, 2, ROWS * k); }
-    for (let y = 0; y <= ROWS; y++) { c.fillStyle = y % 4 ? 'rgba(120,95,60,.13)' : 'rgba(120,95,60,.24)'; c.fillRect(0, y * k - 1, COLS * k, 2); }
-    for (let x = 0; x <= COLS; x += 4) for (let y = 0; y <= ROWS; y += 4) { c.fillStyle = 'rgba(120,95,60,.3)'; c.beginPath(); c.arc(x * k, y * k, 4, 0, 7); c.fill(); }
-  });
-}
-
 export async function createView(host: HTMLElement): Promise<View3D> {
   const { THREE, RoundedBoxGeometry } = await load();
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(2, devicePixelRatio || 1));
-  renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.05;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   const cv = renderer.domElement;
   cv.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none';
   host.appendChild(cv);
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(TABLE);
-  const camera = new THREE.PerspectiveCamera(30, 1, 0.5, 200);
+  const camera = new THREE.PerspectiveCamera(ARENA.cameraFov, 1, 0.5, 260);
   const disposables: { dispose(): void }[] = [];
   const keep = <X extends { dispose(): void }>(x: X) => (disposables.push(x), x);
 
-  // ---------- light: soft sky fill plus one warm sun with soft shadows ----------
-  scene.add(new THREE.HemisphereLight(0xfff8ee, 0x5c5244, 0.85));
-  const sun = new THREE.DirectionalLight(0xfff1dc, 3.1);
-  sun.position.set(-7, 16, 9);
-  sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
-  Object.assign(sun.shadow.camera, { left: -13, right: 13, top: 10, bottom: -10, near: 1, far: 40 });
-  sun.shadow.bias = -0.0004;
-  sun.shadow.normalBias = 0.025;
-  scene.add(sun);
-  const fill = new THREE.DirectionalLight(0xbcd2ff, 0.45);
-  fill.position.set(8, 6, -6);
-  scene.add(fill);
-
-  // ---------- the table, the tray rim and the play mat ----------
-  const tableMat = keep(new THREE.MeshStandardMaterial({ color: TABLE, roughness: 0.9 }));
-  const table = new THREE.Mesh(keep(new THREE.PlaneGeometry(120, 120)), tableMat);
-  table.rotation.x = -Math.PI / 2; table.position.y = -0.36; table.receiveShadow = true;
-  scene.add(table);
-  const matTex = keep(matTexture(THREE));
-  const floor = new THREE.Mesh(keep(new THREE.PlaneGeometry(COLS, ROWS)), keep(new THREE.MeshStandardMaterial({ map: matTex, roughness: 0.85 })));
-  floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true;
-  scene.add(floor);
-  const rimMat = keep(new THREE.MeshStandardMaterial({ color: RIM, roughness: 0.45 }));
-  for (const [w, d, x, z] of [[COLS + 1.2, 0.6, 0, -ROWS / 2 - 0.3], [COLS + 1.2, 0.6, 0, ROWS / 2 + 0.3], [0.6, ROWS, -COLS / 2 - 0.3, 0], [0.6, ROWS, COLS / 2 + 0.3, 0]] as const) {
-    const m = new THREE.Mesh(keep(new RoundedBoxGeometry(w, 0.75, d, 3, 0.14)), rimMat);
-    m.position.set(x, 0.0, z); m.castShadow = true; m.receiveShadow = true;
-    scene.add(m);
-  }
+  // ---------- the stage: table, base, rim, play mat, light and shadows (tanks3d/arena.ts) ----------
+  const arena = buildArena(THREE, RoundedBoxGeometry, scene, renderer);
 
   // ---------- walls, foam blocks and holes: instanced, rebuilt when the grid changes ----------
   const wallGeo = keep(new RoundedBoxGeometry(0.98, 0.9, 0.98, 4, 0.13));
@@ -122,7 +77,7 @@ export async function createView(host: HTMLElement): Promise<View3D> {
   const holeGeo = keep(new THREE.CircleGeometry(0.4, 32)), rimGeo = keep(new THREE.TorusGeometry(0.42, 0.06, 10, 36));
   const holeTex = keep(canvasTex(THREE, 64, 64, (c) => { const g = c.createRadialGradient(32, 32, 4, 32, 32, 32); g.addColorStop(0, '#050608'); g.addColorStop(0.75, '#1a1d24'); g.addColorStop(1, '#3a3a40'); c.fillStyle = g; c.fillRect(0, 0, 64, 64); }));
   const holes = new THREE.InstancedMesh(holeGeo, keep(new THREE.MeshBasicMaterial({ map: holeTex })), COLS * ROWS);
-  const holeRims = new THREE.InstancedMesh(rimGeo, keep(new THREE.MeshStandardMaterial({ color: '#cbb894', roughness: 0.5 })), COLS * ROWS);
+  const holeRims = new THREE.InstancedMesh(rimGeo, keep(new THREE.MeshStandardMaterial({ color: BLOCKS.holeRim, roughness: 0.5 })), COLS * ROWS);
   holeRims.castShadow = true;
   scene.add(walls, foams, holes, holeRims);
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), V = new THREE.Vector3(), S1 = new THREE.Vector3(1, 1, 1), C = new THREE.Color(), UP = new THREE.Vector3(0, 1, 0);
@@ -155,7 +110,7 @@ export async function createView(host: HTMLElement): Promise<View3D> {
   const trackGeoMark = keep(new THREE.PlaneGeometry(0.15, 0.09));
   const tracks = new THREE.InstancedMesh(trackGeoMark, keep(new THREE.MeshBasicMaterial({ color: 0xffffff })), 1800);
   tracks.count = 0;
-  const floorC = new THREE.Color(FLOOR), markC = new THREE.Color('#9a8256');
+  const floorC = arena.floorMid, markC = new THREE.Color('#a8763f');
   const scorchTex = keep(canvasTex(THREE, 64, 64, (c) => { const g = c.createRadialGradient(32, 32, 0, 32, 32, 32); g.addColorStop(0, 'rgba(30,22,14,.75)'); g.addColorStop(0.6, 'rgba(30,22,14,.35)'); g.addColorStop(1, 'rgba(30,22,14,0)'); c.fillStyle = g; c.fillRect(0, 0, 64, 64); }));
   const scorch = new THREE.InstancedMesh(keep(new THREE.PlaneGeometry(1, 1)), keep(new THREE.MeshBasicMaterial({ map: scorchTex, transparent: true, depthWrite: false })), 80);
   scorch.count = 0; scorch.renderOrder = 1;
@@ -336,12 +291,13 @@ export async function createView(host: HTMLElement): Promise<View3D> {
 
   // ---------- camera: frame the arena (or a band of it) for any screen shape ----------
   let W = 1, H = 1, fitKey = '', baseDist = 30;
-  const target = new THREE.Vector3(), el = (58 * Math.PI) / 180, dir = new THREE.Vector3(0, Math.sin(el), Math.cos(el));
+  const target = new THREE.Vector3(), el = (ARENA.cameraTilt * Math.PI) / 180, dir = new THREE.Vector3(0, Math.sin(el), Math.cos(el));
   const corners = (f: RenderOpts['focus']) => {
-    const hw = f ? f.w / T / 2 : COLS / 2 + 0.7, hd = f ? (f.w / T) * (H / W) / 2 : ROWS / 2 + 0.7;
+    // the whole diorama: base included, so its front face gives the scene depth
+    const hw = f ? f.w / T / 2 : arena.halfW, hd = f ? (f.w / T) * (H / W) / 2 : arena.halfD;
     const cx = f ? SX(f.x) : 0, cz = f ? SZ(f.y) : 0;
     const out: THREE_NS.Vector3[] = [];
-    for (const x of [cx - hw, cx + hw]) for (const z of [cz - hd, cz + hd]) for (const y of [0, f ? 0 : 0.8]) out.push(new THREE.Vector3(x, y, z));
+    for (const x of [cx - hw, cx + hw]) for (const z of [cz - hd, cz + hd]) for (const y of f ? [0] : [arena.bottom, arena.top]) out.push(new THREE.Vector3(x, y, z));
     return { out, cx, cz };
   };
   function fit(f: RenderOpts['focus']) {
@@ -351,17 +307,18 @@ export async function createView(host: HTMLElement): Promise<View3D> {
     camera.aspect = W / H;
     camera.updateProjectionMatrix();
     const { out, cx, cz } = corners(f);
-    target.set(cx, 0, cz + (f ? 0 : 0.35));
+    target.set(cx, f ? 0 : arena.bottom * 0.35, cz + (f ? 0 : 0.25));
     // find the smallest distance at which every corner is on screen (with a little margin)
     let lo = 4, hi = 120;
     for (let i = 0; i < 28; i++) {
       const d = (lo + hi) / 2;
       camera.position.copy(target).addScaledVector(dir, d);
       camera.lookAt(target); camera.updateMatrixWorld();
-      const ok = out.every((p) => { const v = p.clone().project(camera); return Math.abs(v.x) < 0.965 && Math.abs(v.y) < 0.95; });
+      const ok = out.every((p) => { const v = p.clone().project(camera); return Math.abs(v.x) < 0.975 && Math.abs(v.y) < 0.96; });
       if (ok) hi = d; else lo = d;
     }
     baseDist = hi;
+    arena.setDistance(baseDist);
     camera.position.copy(target).addScaledVector(dir, baseDist);
     camera.lookAt(target);
     scaleU.value = (H * renderer.getPixelRatio()) / (2 * Math.tan((camera.fov * Math.PI) / 360));
@@ -531,6 +488,7 @@ export async function createView(host: HTMLElement): Promise<View3D> {
     for (const id of [...tanks.keys()]) dropTank(id);
     for (const m of mines) m.lamp.dispose();
     disposables.forEach((d) => d.dispose());
+    arena.dispose();
     walls.dispose(); foams.dispose(); holes.dispose(); holeRims.dispose(); tracks.dispose(); scorch.dispose(); scraps.dispose();
     renderer.dispose();
     renderer.forceContextLoss();
