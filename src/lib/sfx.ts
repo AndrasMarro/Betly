@@ -267,6 +267,18 @@ const recipes = {
     burst(c, o, t, 0.02, 2800, 2, 0.26, 'bandpass');
     bell(c, o, vary(1700, 0.04), t, 0.18, 0.06, 4.1); bell(c, o, vary(2300, 0.04), t + 0.03, 0.12, 0.04, 3.7);
   },
+  // shell glances off a dozer's shield: sharp high ping with a short scrape, brighter and ringing longer than dent and shellhit
+  clang: (c: AudioContext, o: AudioNode, t: number) => {
+    burst(c, o, t, 0.012, 4500, 2.5, 0.22, 'highpass', 2500);
+    bell(c, o, vary(2650, 0.03), t, 0.34, 0.1, 5.2); bell(c, o, vary(3980, 0.03), t, 0.22, 0.06, 4.4); bell(c, o, vary(5300, 0.03), t + 0.01, 0.12, 0.03, 3.2);
+    tone(c, o, 700, t, 0.04, 'triangle', 0.07, 1500);
+  },
+  // a mine is defused: ratchet clicks, then a short hiss of escaping air
+  defuse: (c: AudioContext, o: AudioNode, t: number) => {
+    for (let i = 0; i < 3; i++) { tone(c, o, 1700 + i * 140, t + i * 0.07, 0.025, 'square', 0.05); burst(c, o, t + i * 0.07, 0.015, 3200, 2, 0.1, 'bandpass'); }
+    burst(c, o, t + 0.24, 0.4, 6500, 0.8, 0.09, 'highpass', 2500);
+    tone(c, o, 520, t + 0.26, 0.12, 'sine', 0.04, 260);
+  },
   // a plate grows back: soft latch
   armorup: (c: AudioContext, o: AudioNode, t: number) => { tone(c, o, 330, t, 0.05, 'triangle', 0.08, 260); burst(c, o, t + 0.05, 0.02, 2200, 3, 0.07); tone(c, o, 520, t + 0.07, 0.07, 'sine', 0.06); },
   // boss salvo warning: a short double click

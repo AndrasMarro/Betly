@@ -3,6 +3,7 @@
 # carton_long (2x1, Längsband + Versandetikett), carton_big (2x2, H-Band, Etikett, Stempel, eingedrückte Kante),
 # dazu Schadensvarianten: carton_dented (Deckelecke eingedrückt, Knautschfalte, Band löst sich), carton_stained (Wasser-/Ölfleck,
 # Ausbleichung, schräges geflicktes Band), carton_torn (Ecke aufgerissen, dunkle Innenseite, Russ), carton_stack (zwei Kartons gestapelt).
+# Dazu Mischstapel-Bausteine carton_small / carton_tall / carton_flat / carton_pair (Fussabdruck <= 0.94, Kollision bleibt die Zelle).
 # Masse in Kacheln (Blender Z-up, Ursprung = Mitte der Grundfläche auf Z = 0, lange Seite = +X), Fase 0.03.
 # Wellpappe wird prozedural gebacken (Poly Haven hat keine Karton-Texturen): Kraftpapier-Fasern, Flecken, senkrechte Wellen,
 # Klappen-Knick, Deckelfuge, gedruckter Stempel und Etikett. Alle Kartons teilen EINEN 1024er-Atlas (Albedo + Tangenten-Normal).
@@ -17,7 +18,7 @@ import numpy as np
 from mathutils import Vector
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
-OUT = os.path.join(ROOT, 'src/assets/tanks/carton.glb')
+OUT = os.environ.get('CARTON_OUT') or os.path.join(ROOT, 'src/assets/tanks/carton.glb')
 BEVEL, LIFT = 0.03, 0.002
 TEX = 1024  # ponytail: wächst auf 2048, wenn die Texeldichte für 8 Varianten nicht reicht
 HW = 0.113  # halbe Bandbreite (0.24 * 0.94 / 2)
@@ -45,7 +46,7 @@ VARIANTS = [
                  dict(along='x', hw=0.14, c0=0.0, slope=0.0, tails=None, span=(-0.37, 0.37))],
          decals=[('label', ('y', -1), -0.5, 0.55, 0.36, 0.27), ('stamp', ('y', -1), 0.5, 0.55, 0.3, 0.3),
                  ('stamp', ('x', 1), -0.2, 0.55, 0.3, 0.3)]),
-    # Schadensvarianten. cdent = (Ecke x, Ecke y, Tiefe), fold = Knautschfalte vorn, torn = Ecke (+X,-Y) aufgerissen,
+    # Schadensvarianten (der Renderer wählt dented/torn nach dem Explosionsschaden der Zelle). cdent = (Ecke x, Ecke y, Tiefe), fold = Knautschfalte vorn, torn = Ecke (+X,-Y) aufgerissen,
     # peel = Band löst sich am 'lo'/'hi'-Ende, cut_lo/cut_hi = Band endet flach (zweites Stück beginnt)
     dict(name='carton_dented', sx=0.94, sy=0.94, h=1.15, seam='x', flap=-0.007, off=(5.3, 2.2, 0.7), cdent=(1, -1, 0.17), fold=True,
          strips=[dict(along='y', hw=0.105, c0=-0.02, slope=0.05, tails=(0.2, 0.2), peel='lo')], decals=[]),
@@ -61,6 +62,20 @@ VARIANTS = [
                      strips=[dict(along='y', hw=0.1, c0=0.0, slope=0.04, tails=(0.17, 0.17))]),
                 dict(sx=0.78, sy=0.74, h=0.52, seam='y', flap=-0.006, z0=0.62, rot=m.radians(8), dx=0.02, dy=0.03,
                      strips=[dict(along='x', hw=0.09, c0=0.03, slope=-0.04, tails=(0.15, 0.15))])]),
+    # Mischstapel-Bausteine (alle in einer Zelle, Fussabdruck <= 0.94): kleiner Aufsatz, hoher 1er, flacher Breiter, zwei Halbkartons
+    dict(name='carton_small', sx=0.55, sy=0.55, h=0.4, seam='x', flap=-0.004, off=(2.7, 5.2, 0.3),
+         strips=[dict(along='y', hw=0.06, c0=0.0, slope=0.03, tails=(0.1, 0.1))], decals=[]),
+    dict(name='carton_tall', sx=0.86, sy=0.86, h=1.4, seam='y', flap=-0.008, off=(7.7, 0.6, 5.1),
+         strips=[dict(along='x', hw=0.1, c0=0.0, slope=0.03, tails=(0.2, 0.2))],
+         decals=[('stamp', ('y', -1), 0.0, 0.55, 0.3, 0.3)]),
+    dict(name='carton_flat', sx=0.94, sy=0.94, h=0.3, seam='x', flap=-0.004, off=(4.4, 8.8, 2.9),
+         strips=[dict(along='y', hw=0.1, c0=0.0, slope=0.04, tails=(0.08, 0.08))],
+         decals=[('label', ('y', -1), -0.2, 0.5, 0.24, 0.18)]),
+    dict(name='carton_pair', sx=0.94, sy=0.8, h=0.75, off=(9.1, 6.4, 1.1), decals=[], splitx=0.0,
+         parts=[dict(sx=0.44, sy=0.8, h=0.75, seam='x', flap=-0.005, z0=0.0, rot=m.radians(3), dx=-0.25, dy=0.05,
+                     strips=[dict(along='y', hw=0.07, c0=0.0, slope=0.04, tails=(0.15, 0.15))]),
+                dict(sx=0.42, sy=0.7, h=0.6, seam='y', flap=-0.005, z0=0.0, rot=m.radians(-4), dx=0.25, dy=-0.08,
+                     strips=[dict(along='x', hw=0.07, c0=0.0, slope=-0.03, tails=(0.12, 0.12))])]),
 ]
 
 # ---------- eigene Szene, die Szene des Nutzers bleibt unberührt ----------
@@ -390,8 +405,8 @@ def bake_material(v, decal_imgs):
     pl = parts_of(v)
     lines = part_lines(pl[0])
     if len(pl) > 1:  # Stapel: unten gilt unterhalb der Trennhöhe, oben darüber
-        zs = pl[1]['z0']
-        lines = math('MAXIMUM', math('MULTIPLY', lines, math('LESS_THAN', Z, zs)), math('MULTIPLY', part_lines(pl[1]), math('GREATER_THAN', Z, zs)))
+        ax_, zs = (X, v['splitx']) if 'splitx' in v else (Z, pl[1]['z0'])  # nebeneinander: Trennung in X
+        lines = math('MAXIMUM', math('MULTIPLY', lines, math('LESS_THAN', ax_, zs)), math('MULTIPLY', part_lines(pl[1]), math('GREATER_THAN', ax_, zs)))
 
     ramp = N.new('ShaderNodeValToRGB')
     ramp.color_ramp.elements[0].color = KRAFT_DARK
@@ -573,6 +588,7 @@ for v, o in zip(VARIANTS, final):
 print('carton', OUT, os.path.getsize(OUT), 'bytes')
 
 # nur Vorschau: Varianten nebeneinander (der Export ist schon geschrieben)
-for o, (x, y) in zip(final, ((0, 0), (1.8, 0), (4.0, 0), (7.0, 0), (-1.0, -3.5), (1.0, -3.5), (3.0, -3.5), (5.0, -3.5))):
+for o, (x, y) in zip(final, ((0, 0), (1.8, 0), (4.0, 0), (7.0, 0), (-1.0, -3.5), (1.0, -3.5), (3.0, -3.5), (5.0, -3.5),
+                              (7.0, -3.5), (9.0, -3.5), (11.0, -3.5), (13.0, -3.5), (15.0, -3.5))):
     o.location.x = x - 2.0 + (0.97 if o.name in ('carton_long', 'carton_big') else 0)
     o.location.y = y

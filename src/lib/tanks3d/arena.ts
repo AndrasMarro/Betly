@@ -3,7 +3,7 @@
 // so the game world (and aiming, which picks on that plane) lines up with it. Obstacles, tanks and effects live elsewhere.
 import type * as THREE_NS from 'three';
 import { COLS, ROWS } from '../../games/tanks';
-import { ARENA, FRAME, WOOD } from './theme';
+import { ARENA, FRAME, WOOD, PROPS } from './theme';
 import { maskByHoles, woodMaps } from './materials';
 import type { Assets, WoodSet } from './assets';
 
@@ -19,13 +19,18 @@ export type Arena = {
   floorMid: THREE_NS.Color;
   /** Called by the camera fit: the table fades into the background beyond the diorama. */
   setDistance(d: number): void;
+  /** Shadow quality (see QUALITY.levels): map size, soft filter, blur in texels, and whether the table props cast shadows (the shadow camera then reaches out to them, see ARENA.shadow.propMargin).
+   *  Bias and normal bias follow the map size. Switching the filter recompiles the materials once. */
+  setShadow(size: number, soft: boolean, radius: number, propShadows?: boolean): void;
   dispose(): void;
 };
 
 /** The frame pieces of blocks.glb are 0.72 deep and 1.05 high; the rows are scaled from that to FRAME.width/height and FRAME.stepWidth/stepHeight. */
 const GLB_FRAME = { depth: 0.72, height: 1.05 };
 
-export function buildArena(THREE: THREE, RoundedBoxGeometry: RoundedBox, assets: Assets, scene: THREE_NS.Scene, renderer: THREE_NS.WebGLRenderer, lite = false): Arena {
+type Merge = typeof import('three/examples/jsm/utils/BufferGeometryUtils.js').mergeGeometries;
+
+export function buildArena(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGeometries: Merge, assets: Assets, scene: THREE_NS.Scene, renderer: THREE_NS.WebGLRenderer, lite = false): Arena {
   const owned: { dispose(): void }[] = [];
   const keep = <X extends { dispose(): void }>(x: X) => (owned.push(x), x);
   const sz = ARENA.size, L = ARENA.light, F = FRAME;
@@ -136,7 +141,7 @@ export function buildArena(THREE: THREE, RoundedBoxGeometry: RoundedBox, assets:
   }
   // a thin slab under the field so its edge never shows a gap against the frame
   const under = add(new THREE.BoxGeometry(COLS + 0.2, 0.06, ROWS + 0.2), maskByHoles(THREE, std(WOOD.floorDark, 0.9)), false, true);
-  under.position.y = -0.031;
+  under.position.y = -0.042; // its top 0.012 below the field: closer and the two fight over the depth at the far side of the field (seen at the min level)
 
   // ---------- frame: chunky natural-wood blocks, 1-2 tiles long, in two rows (tall inner, low outer step) ----------
   {
@@ -186,17 +191,64 @@ export function buildArena(THREE: THREE, RoundedBoxGeometry: RoundedBox, assets:
     makeRow(S, F.stepHeight, COLS + 2 * W, ROWS + 2 * W, COLS / 2 + W + S / 2, ROWS / 2 + W + S / 2, cr(COLS / 2 + W + S / 2, ROWS / 2 + W + S / 2));
   }
 
+  // ---------- table props (theme.ts: PROPS): columns, pencils, a mug ... on the table around the tray, baked into one merged mesh per material class (4 draw calls); none in the light previews ----------
+  const propMeshes: THREE_NS.Mesh[] = [];
+  if (PROPS.enabled && !lite) {
+    const P = PROPS, tableY = table.position.y, classes: Record<string, THREE_NS.BufferGeometry[]> = { wood: [], steel: [], lacquer: [], matt: [] };
+    const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), V = new THREE.Vector3(), Sc = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0), box = new THREE.Box3();
+    const hash = (i: number, k: number) => (Math.imul(i + 1, 2654435761) ^ Math.imul(k + 1, 40503)) >>> 0, rnd = (i: number, k: number) => (hash(i, k) % 10000) / 10000; // fixed: item number and a salt
+    P.items.forEach((it, i) => {
+      const parts = assets.props[it.name];
+      if (!parts) return;
+      const edge = it.side === 'n' || it.side === 's' ? trayD / 2 : trayW / 2, sign = it.side === 'n' || it.side === 'w' ? -1 : 1, alongX = it.side === 'n' || it.side === 's';
+      const yaw = (it.yaw * Math.PI) / 180, shade = 1 + (rnd(i, 1) - 0.5) * 2 * P.shade, off = rnd(i, 2) * 8;
+      const place = (d: number) => M.compose(alongX ? V.set(it.at, tableY, sign * (edge + d)) : V.set(sign * (edge + d), tableY, it.at), Q.setFromAxisAngle(UP, yaw), Sc.setScalar(it.s));
+      const baked = parts.map((pt) => {
+        const g = pt.geo.clone(), cls = pt.mat.name === 'wood_column' ? 'wood' : pt.mat.metalness > P.classes.metal ? 'steel' : pt.mat.roughness < P.classes.gloss ? 'lacquer' : 'matt';
+        const pos = g.getAttribute('position'), col = g.getAttribute('color');
+        if (cls === 'wood') { // no UVs in the file: a flat projection along Z, grain running up the shaft (the sides get long streaks, which is what grain looks like); every column starts elsewhere in the texture
+          const uv = new Float32Array(pos.count * 2);
+          for (let v = 0; v < pos.count; v++) { uv[v * 2] = (pos.getY(v) + off) / P.column.tile; uv[v * 2 + 1] = (pos.getX(v) + off * 0.37) / P.column.tile; }
+          g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+        }
+        for (let v = 0; v < col.count; v++) col.setXYZ(v, col.getX(v) * shade, col.getY(v) * shade, col.getZ(v) * shade);
+        return { g, cls };
+      });
+      // keep clear of the tray: if the baked parts reach closer than `clearance` to its edge (a long pencil turned towards it), the item moves out
+      place(it.gap); box.makeEmpty();
+      for (const b of baked) { b.g.computeBoundingBox(); box.union(b.g.boundingBox!.clone().applyMatrix4(M)); }
+      const near = alongX ? (sign < 0 ? -box.max.z : box.min.z) : sign < 0 ? -box.max.x : box.min.x; // distance of the nearest point from the middle of the field, along the side's axis
+      place(Math.max(it.gap, it.gap + edge + P.clearance - near));
+      for (const b of baked) classes[b.cls].push(b.g.applyMatrix4(M));
+    });
+    const mats: Record<string, THREE_NS.MeshStandardMaterial> = {
+      wood: keep(Object.assign(woodMat(assets.wood[P.column.wood], P.column.normal, P.column.tint), { vertexColors: true, shadowSide: THREE.FrontSide })),
+      steel: std('#ffffff', P.classes.steel.rough, P.classes.steel.metalness), lacquer: std('#ffffff', P.classes.lacquer.rough, P.classes.lacquer.metalness), matt: std('#ffffff', P.classes.matt.rough, P.classes.matt.metalness),
+    };
+    for (const k in classes) {
+      if (!classes[k].length) continue;
+      const merged = mergeGeometries(classes[k], false);
+      classes[k].forEach((g) => g.dispose());
+      if (!merged) continue;
+      mats[k].vertexColors = true;
+      const m = new THREE.Mesh(keep(merged), mats[k]);
+      m.castShadow = m.receiveShadow = true; propMeshes.push(m); scene.add(m);
+    }
+  }
+
   // ---------- light ----------
   scene.add(new THREE.HemisphereLight(L.sky, L.ground, L.hemisphere));
   const key = new THREE.DirectionalLight(L.key, L.keyIntensity);
   key.position.set(...L.keyPosition);
   key.castShadow = true;
   const Sh = ARENA.shadow;
-  const ms = lite ? Sh.liteMapSize : matchMedia('(pointer: coarse)').matches ? Sh.touchMapSize : Sh.mapSize;
+  const ms = lite ? Sh.liteMapSize : Sh.mapSize;
   key.shadow.mapSize.set(ms, ms);
   key.shadow.radius = Sh.radius;
-  { // fit the shadow camera to the arena: the box (tray + margin, from the table up to the highest caster) projected into the light's view, nothing wasted
-    const cam = key.shadow.camera, hx = trayW / 2 + Sh.margin, hz = trayD / 2 + Sh.margin, P = new THREE.Vector3();
+  const setBias = (size: number) => { const k = Sh.mapSize / size; key.shadow.bias = Sh.bias * k; key.shadow.normalBias = Sh.normalBias * k; }; // a texel of a smaller map covers more: the offsets grow with it
+  /** Fit the shadow camera to the arena: the box (tray + `margin` of table, from the table up to the highest caster) projected into the light's view, nothing wasted. */
+  const fitShadow = (margin: number) => {
+    const cam = key.shadow.camera, hx = trayW / 2 + margin, hz = trayD / 2 + margin, P = new THREE.Vector3();
     cam.position.copy(key.position); cam.lookAt(0, 0, 0); cam.updateMatrixWorld();
     cam.matrixWorldInverse.copy(cam.matrixWorld).invert();
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, z0 = Infinity, z1 = -Infinity;
@@ -206,9 +258,10 @@ export function buildArena(THREE: THREE, RoundedBoxGeometry: RoundedBox, assets:
     }
     Object.assign(cam, { left: x0, right: x1, bottom: y0, top: y1, near: Math.max(0.1, -z1 - 0.5), far: -z0 + 0.5 });
     cam.updateProjectionMatrix();
-  }
-  key.shadow.bias = Sh.bias;
-  key.shadow.normalBias = Sh.normalBias;
+  };
+  let propCast = propMeshes.length > 0; // (the quality level decides, see setShadow)
+  fitShadow(propCast ? Sh.propMargin : Sh.margin);
+  setBias(ms);
   scene.add(key, key.target);
   const fill = new THREE.DirectionalLight(L.fill, L.fillIntensity);
   fill.position.set(...L.fillPosition);
@@ -220,6 +273,17 @@ export function buildArena(THREE: THREE, RoundedBoxGeometry: RoundedBox, assets:
   return {
     halfW: trayW / 2 - 0.02, halfD: trayD / 2 - 0.02, bottom: trayBottom, low: -0.7, top: F.height + 0.2, floorMid,
     setDistance(d: number) { fog.near = d * 1.25; fog.far = d * 2.8; },
+    setShadow(size, soft, radius, propShadows = true) {
+      const sh = key.shadow;
+      if (propMeshes.length && propShadows !== propCast) { propCast = propShadows; for (const m of propMeshes) m.castShadow = propCast; fitShadow(propCast ? Sh.propMargin : Sh.margin); }
+      if (sh.mapSize.x !== size) { sh.mapSize.set(size, size); sh.map?.dispose(); sh.map = null; } // (three builds the new map on the next frame)
+      sh.radius = radius; setBias(size);
+      const type = soft ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+      if (renderer.shadowMap.type !== type) { // the filter is compiled into every shader that receives shadows
+        renderer.shadowMap.type = type;
+        scene.traverse((o) => { const m = (o as THREE_NS.Mesh).material as THREE_NS.Material | THREE_NS.Material[] | undefined; if (m) for (const x of Array.isArray(m) ? m : [m]) x.needsUpdate = true; });
+      }
+    },
     dispose() { owned.forEach((o) => o.dispose()); key.shadow.map?.dispose(); },
   };
 }

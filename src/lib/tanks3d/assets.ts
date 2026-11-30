@@ -3,6 +3,7 @@
 import type * as THREE_NS from 'three';
 import cartonUrl from '../../assets/tanks/carton.glb?url';
 import blocksUrl from '../../assets/tanks/blocks.glb?url';
+import propsUrl from '../../assets/tanks/props.glb?url';
 import hdrUrl from '../../assets/tanks/studio.hdr?url';
 import floorDiff from '../../assets/tanks/tex/floor_diff.jpg?url';
 import floorNor from '../../assets/tanks/tex/floor_nor.jpg?url';
@@ -15,19 +16,23 @@ import oakNor from '../../assets/tanks/tex/oak_nor.jpg?url';
 import oakRough from '../../assets/tanks/tex/oak_rough.jpg?url';
 
 type THREE = typeof THREE_NS;
-export type CartonVariant = 'a' | 'b' | 'long' | 'big' | 'dented' | 'stained' | 'torn' | 'stack';
-const CARTON_VARIANTS: CartonVariant[] = ['a', 'b', 'long', 'big', 'dented', 'stained', 'torn', 'stack'];
+/** Nodes `carton_<name>` every carton.glb must have, and extra ones that are used when the file has them (their weight in the mix is in theme.ts: CARTON.singles / CARTON.pairs). */
+export const CARTON_VARIANTS = ['a', 'b', 'long', 'big', 'dented', 'stained', 'torn', 'stack'];
+export const CARTON_OPTIONAL = ['small', 'tall', 'flat', 'pair'];
 /** Order of `blocks.block`: plain a b c, then round (post), arch and tri (ridge along Z), low (plate), step (high side at +X), cross (pillar). */
 export const BLOCK_PIECES = ['block_a', 'block_b', 'block_c', 'block_round', 'block_arch', 'block_tri', 'block_low', 'block_step', 'block_cross'] as const;
 export type WoodSet = { map: THREE_NS.Texture; normal: THREE_NS.Texture; rough: THREE_NS.Texture };
 export type Assets = {
   /** The cardboard box variants (origin = middle of the base on y = 0, long side along +X): `a`, `b`, `stained`, `stack` (two boxes), `dented`, `torn` = 1×1 tile
-   *  (dented and torn are what a box becomes when a blast near it does not destroy it), `long` = 2×1 (along X), `big` = 2×2.
+   *  (dented and torn are what a box becomes when a blast near it does not destroy it), `long` = 2×1 (along X), `big` = 2×2. Optional extras (CARTON_OPTIONAL): `small`, `tall`, `flat` = 1×1 variants, `pair` = 2×1.
    *  Each geometry has two groups (0 = kraft carton, 1 = tape); all share `materials` in that order. Clone the materials before changing them. */
-  carton: { variants: Record<CartonVariant, THREE_NS.BufferGeometry>; materials: THREE_NS.MeshStandardMaterial[] };
+  carton: { variants: Record<string, THREE_NS.BufferGeometry>; materials: THREE_NS.MeshStandardMaterial[] };
   /** The wooden blocks (GLB blocks.glb, origin = middle of the base, colour attribute = baked wear/occlusion, multiply it): the solid-block shapes in the order of `BLOCK_PIECES` (1×1 tile; a b c = plain 1.3 high, round, arch, tri, low, step, cross) and
    *  the frame pieces (1 and 2 tiles long along X, 0.72 deep, 1.05 high; the corner has its diagonal cut towards +X, +Z). Their materials are ours to make (no textures in the file). */
   blocks: { block: THREE_NS.BufferGeometry[]; frame: { one: THREE_NS.BufferGeometry; two: THREE_NS.BufferGeometry; corner: THREE_NS.BufferGeometry } };
+  /** The table props (props.glb, theme.ts: PROPS): per node `prop_<name>` its parts, each one mesh baked into the node's space (origin = on the table; position, normal, colour = the paint, no UVs) with the GLB's material (read its name,
+   *  roughness and metalness; ours to replace). Empty when the file is missing or broken: the table is then simply bare. */
+  props: Record<string, { geo: THREE_NS.BufferGeometry; mat: THREE_NS.MeshStandardMaterial }[]>;
   /** Studio environment, equirectangular (give it to PMREMGenerator.fromEquirectangular). */
   hdr: THREE_NS.DataTexture;
   wood: { floor: WoodSet; maple: WoodSet; oak: WoodSet };
@@ -48,18 +53,17 @@ async function load(THREE: THREE): Promise<Assets> {
     for (const t of [map, normal, r]) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; }
     return { map, normal, rough: r };
   };
-  const [gltf, blocksGltf, hdr, floor, maple, oak] = await Promise.all([
-    new GLTFLoader().loadAsync(cartonUrl), new GLTFLoader().loadAsync(blocksUrl),
+  const [gltf, blocksGltf, propsGltf, hdr, floor, maple, oak] = await Promise.all([
+    new GLTFLoader().loadAsync(cartonUrl), new GLTFLoader().loadAsync(blocksUrl), new GLTFLoader().loadAsync(propsUrl).catch((e) => { console.warn(e); return null; }),
     new RGBELoader().loadAsync(hdrUrl),
     wood(floorDiff, floorNor, floorRough), wood(mapleDiff, mapleNor, mapleRough), wood(oakDiff, oakNor, oakRough),
   ]);
   hdr.mapping = THREE.EquirectangularReflectionMapping;
 
   gltf.scene.updateMatrixWorld(true);
-  // every variant is a root node with two meshes (material `carton`, material `tape`); one merged geometry with two groups per variant
-  const variants = {} as Record<CartonVariant, THREE_NS.BufferGeometry>;
+  const variants: Record<string, THREE_NS.BufferGeometry> = {};
   let materials: THREE_NS.MeshStandardMaterial[] = [];
-  for (const v of CARTON_VARIANTS) {
+  const variant = (v: string) => {
     const root = gltf.scene.getObjectByName(`carton_${v}`);
     if (!root) throw new Error(`carton.glb: node "carton_${v}" missing`);
     const parts: { geo: THREE_NS.BufferGeometry; mat: THREE_NS.MeshStandardMaterial }[] = [];
@@ -76,7 +80,10 @@ async function load(THREE: THREE): Promise<Assets> {
     body.geo.dispose(); tape.geo.dispose();
     variants[v] = geometry;
     if (!materials.length) materials = [body.mat, tape.mat]; // the same two materials in every variant
-  }
+  };
+  // every variant is a root node with two meshes (material `carton`, material `tape`); one merged geometry with two groups per variant
+  for (const v of CARTON_VARIANTS) variant(v);
+  for (const v of CARTON_OPTIONAL) if (gltf.scene.getObjectByName(`carton_${v}`)) try { variant(v); } catch (e) { console.warn(e); } // a broken extra only costs that variant
   // blocks.glb: one mesh per node (position, normal, uv, colour), baked into the node's own space
   blocksGltf.scene.updateMatrixWorld(true);
   const piece = (name: string) => {
@@ -89,5 +96,15 @@ async function load(THREE: THREE): Promise<Assets> {
   const extra = (name: string) => { try { return piece(name); } catch { return null; } };
   const plain = ['block_a', 'block_b', 'block_c'].map(piece);
   const blocks = { block: [...plain, ...BLOCK_PIECES.slice(3).map((n) => extra(n) ?? plain[0])], frame: { one: piece('frame_1'), two: piece('frame_2'), corner: piece('frame_corner') } };
-  return { carton: { variants, materials }, blocks, hdr, wood: { floor, maple, oak } };
+  // props.glb: every `prop_*` node, its meshes baked with the node's world matrix (colour attribute kept, it is the paint)
+  const props: Assets['props'] = {};
+  propsGltf?.scene.updateMatrixWorld(true);
+  propsGltf?.scene.traverse((o) => {
+    const m = o as THREE_NS.Mesh;
+    if (!m.isMesh || !m.geometry.getAttribute('color')) return;
+    let root: THREE_NS.Object3D = m;
+    while (root.parent && root.parent !== propsGltf!.scene) root = root.parent;
+    (props[root.name] ??= []).push({ geo: m.geometry.clone().applyMatrix4(m.matrixWorld), mat: m.material as THREE_NS.MeshStandardMaterial });
+  });
+  return { carton: { variants, materials }, blocks, props, hdr, wood: { floor, maple, oak } };
 }

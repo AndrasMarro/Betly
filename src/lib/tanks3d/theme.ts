@@ -43,14 +43,14 @@ export const ARENA = {
 
   // ---------- shadows ----------
   shadow: {
-    mapSize: 2048, // sharper = higher; 2048 is plenty once the shadow camera is fitted tightly to the arena
+    mapSize: 2048, // the sharpest level and the reference for bias / normalBias below; the other levels come from QUALITY.levels (adaptive)
     liteMapSize: 1024, // the light preview mode (createView lite: true)
-    touchMapSize: 1024, // phones and tablets (coarse pointer): a quarter of the texels, still clean thanks to the soft filter
-    bias: -0.0004, // against shadow acne on flat surfaces (floor, block tops)
-    normalBias: 0.02, // against acne on rounded surfaces and edges (about one texel); more would lift the shadow off its caster (peter panning)
-    radius: 2.2, // blur of the shadow edge in texels: hides the texel steps of the map on close-ups; small = crisper
-    soft: true, // PCFSoftShadowMap (smooth, bilinear filtered edges) instead of plain PCF
+    bias: -0.0004, // against shadow acne on flat surfaces (floor, block tops), valid at mapSize; smaller maps scale it up (a texel covers more depth)
+    normalBias: 0.02, // against acne on rounded surfaces and edges (about one texel at mapSize); scaled like bias; more would lift the shadow off its caster (peter panning)
+    radius: 2.2, // blur of the shadow edge in texels at mapSize: hides the texel steps of the map on close-ups (the lower levels set their own, see QUALITY.levels)
+    soft: true, // PCFSoftShadowMap (smooth, bilinear filtered edges) instead of plain PCF (QUALITY.levels can turn it off)
     margin: 1.4, // tiles of table beyond the tray that still get the tray's shadow; the shadow camera is fitted to tray + this, no more
+    propMargin: 3.2, // the same while the props cast shadows (QualityLevel.propShadows): wide enough for PROPS' farthest items (gap + their radius); a bit less density on the field, so it is only used then
     reach: 1.8, // how high above the field things that cast shadows can reach (blocks 1.3, boss shells 1.0, tanks, flag): the camera's top
   },
   /** Inner shadow of the frame on the field's rim, so the field looks sunk into the box: width (tiles) and darkness (0..1). */
@@ -147,21 +147,89 @@ export const BLOCK_SHAPES = {
   low: 0.3, // the inside of a filled area (all 8 neighbours solid): share drawn as low plate
 };
 
+/** Props on the table around the tray (props.glb: columns, pencil, eraser, tape roll, ruler, mug, dice, spool, clamp): pure decoration OUTSIDE the tray, so nothing here touches the field or its rim.
+ *  They are baked into a few merged meshes (one per material class), so they cost 4 draw calls however many there are. Items stand on the table, list order has no meaning, the placement is fixed (no random).
+ *  `side` = which side of the tray: n (back), s (front, the camera's side: keep it low), w (left, the key light's side), e (right); `at` = tiles along that side from its middle (n/s: x, w/e: z),
+ *  `gap` = tiles of table between the tray's edge and the prop's middle (stay below PROPS.maxGap or the shadow camera does not reach it), `yaw` = degrees, `s` = scale (1 = the GLB: column 1.2 / 1.8 / 2.4 high, tiles).
+ *  The key light comes from the front left, so shadows fall to the back right: tall columns stand on the e and n sides (their shadow leaves the tray), the w and s sides only get low things.
+ *  Seen from the camera the tray hides most of what stands right behind it: only the tops of the back columns peek over the frame, and wide or tall windows show more of the sides. */
+export type PropItem = { name: string; side: 'n' | 's' | 'w' | 'e'; at: number; gap: number; yaw: number; s: number };
+export const PROPS = {
+  enabled: true,
+  maxGap: 2.7,
+  /** Least table between the tray's edge and any part of a prop (tiles); an item that reaches closer (a long pencil turned towards the tray) is moved out. */
+  clearance: 0.35,
+  /** Material classes, chosen from the GLB's own materials: metalness above `metal` = steel, roughness below `gloss` = lacquer / ceramic, the rest = matt. `rough` / `metalness` replace the GLB's values per class. */
+  classes: { metal: 0.5, gloss: 0.4, steel: { rough: 0.32, metalness: 0.9 }, lacquer: { rough: 0.28, metalness: 0 }, matt: { rough: 0.62, metalness: 0 } },
+  /** The column's wood (`wood_column` has no texture in the file): a texture of assets.wood, its tint, relief strength, and the texture's edge length in tiles (grain runs along the shaft). */
+  column: { wood: 'maple' as 'maple' | 'oak', tint: '#d4b184', normal: 0.7, tile: 1.8 },
+  /** Lightness spread per item (+/-): so equal props are not twins. */
+  shade: 0.06,
+  items: [
+    // east (right): the tall ones, their shadows fall away from the tray
+    { name: 'prop_column_l', side: 'e', at: -5.8, gap: 2.0, yaw: 0, s: 1 },
+    { name: 'prop_column_m', side: 'e', at: 0.6, gap: 2.5, yaw: 30, s: 1 },
+    { name: 'prop_column_s', side: 'e', at: 5.4, gap: 1.8, yaw: 70, s: 1 },
+    { name: 'prop_tape_roll', side: 'e', at: -2.3, gap: 1.5, yaw: 15, s: 1.3 },
+    { name: 'prop_pencil', side: 'e', at: 3.1, gap: 1.5, yaw: 80, s: 1.2 },
+    { name: 'prop_dice', side: 'e', at: 7.4, gap: 1.2, yaw: 25, s: 1.2 },
+    // north (back): columns peek over the frame
+    { name: 'prop_column_m', side: 'n', at: -8.5, gap: 1.8, yaw: 10, s: 1 },
+    { name: 'prop_column_l', side: 'n', at: -3, gap: 2.4, yaw: 55, s: 1 },
+    { name: 'prop_column_s', side: 'n', at: 2.6, gap: 1.6, yaw: 20, s: 1 },
+    { name: 'prop_column_m', side: 'n', at: 7, gap: 2.2, yaw: 90, s: 1 },
+    { name: 'prop_ruler', side: 'n', at: 11.5, gap: 1.2, yaw: 8, s: 1.1 },
+    { name: 'prop_mug', side: 'n', at: 4.8, gap: 1.3, yaw: 200, s: 1.2 },
+    { name: 'prop_spool', side: 'n', at: -6, gap: 1.2, yaw: 40, s: 1.2 },
+    { name: 'prop_clamp', side: 'n', at: -0.2, gap: 1.2, yaw: 160, s: 1.1 },
+    // west (left): low things, the light comes from here
+    { name: 'prop_column_s', side: 'w', at: -4.5, gap: 2.5, yaw: 130, s: 1 },
+    { name: 'prop_eraser', side: 'w', at: 0.4, gap: 1.4, yaw: 100, s: 1.3 },
+    { name: 'prop_mug', side: 'w', at: 5, gap: 1.8, yaw: 120, s: 1.2 },
+    { name: 'prop_dice', side: 'w', at: -7.2, gap: 1.2, yaw: 62, s: 1.2 },
+    { name: 'prop_pencil', side: 'w', at: 7.3, gap: 1.3, yaw: 95, s: 1.2 },
+    // south (front): only low and flat
+    { name: 'prop_ruler', side: 's', at: -5, gap: 1.6, yaw: 172, s: 1.1 },
+    { name: 'prop_eraser', side: 's', at: 2.6, gap: 1.8, yaw: 20, s: 1.3 },
+    { name: 'prop_tape_roll', side: 's', at: 9, gap: 1.6, yaw: 0, s: 1.3 },
+    { name: 'prop_spool', side: 's', at: -10.5, gap: 1.5, yaw: 75, s: 1.2 },
+  ] as PropItem[],
+};
+
 /** The destructible blocks ('c' in the game): cardboard boxes from a baked GLB (kraft paper, packing tape over the lid seam), see
  *  scripts/blender and tanks3d/assets.ts. The GLB has four variants (single a/b 0.94 × 0.94, long 2 × 1, big 2 × 2 tiles); the variation per box is set here. */
 export const CARTON = {
   width: 0.94, height: 1.2, // footprint (tiles, at most 1) and height: clearly taller than a tank (as modelled in the GLB)
   /** Strength of the paper's normal map. */
   normal: 0.9,
-  /** Variation per box: random turn (radians), lightness spread, height spread (share). */
-  yaw: 0.05, tint: 0.07, heightVar: 0.04,
-  /** Merging: share of the possible 2×2 blocks and neighbouring pairs of crates drawn as one big / long box (the rest stay single boxes), the turn of
-   *  such a big box as a share of `yaw`, and its largest shift inside its tiles (tiles). Purely visual: the game still treats every cell on its own. */
-  group: 0.57, groupYaw: 0.4, groupShift: 0.02,
+  /** Variation per box: random turn (radians) of a single box, lightness spread, height spread (share). */
+  yaw: 0.1, tint: 0.07, heightVar: 0.07,
+  /** How far a piece may sit off the middle of its cell(s) and how far it is turned when it covers more than one cell (tiles / share of `yaw`). A box is 0.94 wide in a cell of 1, so single boxes can only move a hair. */
+  shift: 0.025, groupShift: 0.02, groupYaw: 0.5,
   /** Pieces and scraps of a burst box. */
-  /** Share of the single boxes drawn as stained and as a stack of two (the rest are plain a / b boxes). */
-  stained: 0.15, stack: 0.15,
   chunks: ['#c8945a', '#b98348', '#d6a56b', '#a87440', '#dcb07a'],
+
+  // ---------- the mix: purely visual (the game still treats every cell on its own); a hash of the mission and the cell decides, so every view and every round of a mission looks the same ----------
+  // To add a box from carton.glb: give its node `carton_<name>` (and list it in CARTON_VARIANTS / CARTON_OPTIONAL in assets.ts), then give it a weight here. Names missing from the GLB are skipped.
+  /** A free cell on its own (or what is left of a group): weights of the 1×1 variants (0 = not used). `stained` = a stained box, `stack` = two boxes stacked, `tall` = a high one (1.4), `pair` = two small boxes in one cell (0.75 high).
+   *  `small` (0.4 high) and `flat` (0.3) stay at 0 here: they only ever sit ON another box (`topper`); on their own, shells flying at about 0.65 would pass over a box nobody could see them clear. */
+  singles: { a: 3.4, b: 3.4, stained: 1.2, stack: 1, tall: 2, pair: 2.4, small: 0, flat: 0 } as Record<string, number>,
+  /** A small box on top of a box (looks like a stack: a 1-box with a small one on it): per base box the chance that it carries one (names not listed never do; dented and torn count as the box they were,
+   *  so a blast does not hand out new tops), `pieces` = weights of what sits on it (from the GLB: small = a 0.55 box, flat = a low 0.94 one; names it lacks are skipped). The top is turned by up to `yaw` radians
+   *  and slid around on the lid as far as it stays within `overhang` tiles of the box's edge (a flat one hardly moves: it is as big as the lid). All of it is only drawn: cells, hits and shells see the box alone. */
+  topper: { chance: { a: 0.42, b: 0.42, stained: 0.3, long: 0.3 } as Record<string, number>, pieces: { small: 3, flat: 1.5 } as Record<string, number>, yaw: 0.7, overhang: 0.03 },
+  /** Two free neighbouring cells drawn as one piece: weights of the 2×1 variants (the long side lies along the pair). */
+  pairs: { long: 1 } as Record<string, number>,
+  /** Share of free neighbouring pairs that become one piece (otherwise two singles), and share of free 2×2 areas that get one of the `blocks` layouts (otherwise they fall back to pairs and singles). */
+  pair: 0.42, block: 0.7,
+  /** Layouts of a free 2×2 area, picked by weight and turned by a quarter turn chosen by the hash. A piece = what it is (`big` = the 2×2 box, `pair` / `single` = drawn from the tables above, any other name = that variant) and the cells it covers (x, y in 0..1). */
+  blocks: [
+    { w: 2, pieces: [{ m: 'big', cells: [[0, 0], [1, 0], [0, 1], [1, 1]] }] }, // one big box
+    { w: 3, pieces: [{ m: 'pair', cells: [[0, 0], [1, 0]] }, { m: 'pair', cells: [[0, 1], [1, 1]] }] }, // two long boxes side by side
+    { w: 3, pieces: [{ m: 'pair', cells: [[0, 0], [1, 0]] }, { m: 'single', cells: [[0, 1]] }, { m: 'single', cells: [[1, 1]] }] }, // one long box, two singles
+    { w: 3, pieces: [{ m: 'single', cells: [[0, 0]] }, { m: 'single', cells: [[1, 0]] }, { m: 'pair', cells: [[0, 1], [1, 1]] }] }, // the same, long box on the other side
+    { w: 2, pieces: [{ m: 'single', cells: [[0, 0]] }, { m: 'single', cells: [[1, 0]] }, { m: 'single', cells: [[0, 1]] }, { m: 'single', cells: [[1, 1]] }] }, // four singles
+  ] as { w: number; pieces: { m: string; cells: number[][] }[] }[],
 };
 
 /** Boxes that survive a blast get dented, then torn (drawn only): a big blast hurts the crates within `blast` tiles, a bursting box those within `neighbour` tiles;
@@ -341,7 +409,7 @@ export const WOUND = {
 /** The enemy list pictures (tankPictures): `span` = tiles of floor in view across the picture (smaller = the tank fills more; ~0.75 of the width),
  *  body angle of the pose and the turret's extra turn (game angles: a bit towards the viewer shows the front and a flank), `background` = the plain light backdrop the tank stands on,
  *  `lift` = how far (tiles) the view moves up the floor so the tank, which rises above its feet, sits in the middle. The boss is framed `span` times its size ratio. */
-export const PICTURE = { span: 1.75, body: 0.62, turret: 0.2, background: '#d8d3ca', lift: 0.3 };
+export const PICTURE = { span: 1.75, body: 0.62, turret: 0.2, background: '#d8d3ca', lift: 0.3, wide: { dozer: 1.3 } as Record<string, number> }; // wide: extra framing for kinds that reach far out (the dozer's blade)
 
 /** Tread prints on the floor: seconds until gone, darkness (0..1) and its tint per colour channel (more blue
  *  taken away than red = a warm brown print). Gentle: a slightly darkened trace that fades slowly.
@@ -386,8 +454,6 @@ export const DECALS = {
  *  list never use it either. */
 export const POST = {
   enabled: true, ao: false, bloom: false,
-  /** Highest pixel ratio of the canvas (1.5 saves a lot of fill rate on 2x screens). */
-  pixelRatio: 1.5,
   /** Ambient occlusion: render size (1 = full, 0.5 = half), reach in tiles, how much it darkens (1 = as computed), samples. */
   aoScale: 0.5, aoRadius: 0.55, aoIntensity: 0.9, aoSamples: 12,
   /** Phones and tablets skip the occlusion pass (costly on mobile GPUs); the soft decals under tanks stay. */
@@ -396,6 +462,62 @@ export const POST = {
   bloomStrength: 0.25, bloomRadius: 0.4, bloomThreshold: 1.05,
   /** Additive particles (fire, sparks) are multiplied by this so they climb above the threshold; only applied while bloom runs. */
   glowGain: 1.25,
+};
+
+/** Adaptive quality: the renderer measures its own frame rate over a sliding window and steps through `levels` (0 = best). It never asks the browser what the machine is
+ *  (hardwareConcurrency / deviceMemory are faked by privacy browsers such as Brave) and never reads pixels back; only the frame times count.
+ *  Level fields: `pixelRatio` = highest canvas pixel ratio (fill rate is the main cost: 1.5 → 1 is 2.2× fewer pixels), `shadowMap` = shadow map size, `shadowSoft` = PCFSoft (else plain PCF),
+ *  `shadowRadius` = blur of the shadow edge in texels, `shadowEvery` = the shadow map is redrawn every n-th frame (2 = tanks' shadows trail a frame behind), `post` = post processing (only
+ *  matters when POST.ao / POST.bloom is on), `particles` = share of the particles of every effect, `tracks` = share of the tread prints, `lumps` = fireballs per big blast (at most
+ *  FX.fireball.lumps), `blastLights` = the two warm point lights of explosions (every lit material pays for them), `propShadows` = the table props cast shadows (off: they are still drawn, and the shadow map covers only the tray, denser). Pictures and light previews (lite) always run at their fixed settings. */
+// (shadowRadius with shadowSoft off: the plain filter takes 3×3 taps `radius` texels apart, so 1 = a smooth edge, more = a dither pattern, and the low maps show it)
+export type QualityLevel = { name: string; pixelRatio: number; shadowMap: number; shadowSoft: boolean; shadowRadius: number; shadowEvery: number; post: boolean; particles: number; tracks: number; lumps: number; blastLights: boolean; propShadows: boolean };
+export const QUALITY = {
+  levels: [
+    { name: 'high', pixelRatio: 1.5, shadowMap: 2048, shadowSoft: true, shadowRadius: 2.2, shadowEvery: 1, post: true, particles: 1, tracks: 1, lumps: 4, blastLights: true, propShadows: true },
+    { name: 'mid', pixelRatio: 1.25, shadowMap: 1024, shadowSoft: true, shadowRadius: 2, shadowEvery: 1, post: true, particles: 0.75, tracks: 0.75, lumps: 3, blastLights: true, propShadows: true },
+    { name: 'low', pixelRatio: 1, shadowMap: 1024, shadowSoft: false, shadowRadius: 1, shadowEvery: 1, post: false, particles: 0.5, tracks: 0.5, lumps: 2, blastLights: true, propShadows: true },
+    { name: 'min', pixelRatio: 0.75, shadowMap: 512, shadowSoft: false, shadowRadius: 1, shadowEvery: 2, post: false, particles: 0.3, tracks: 0.3, lumps: 1, blastLights: false, propShadows: false },
+  ] as QualityLevel[],
+  /** Frame rate watch: the average over the last `window` frames (frames longer than `ignore` s, a hidden tab or a pause, are skipped; it counts once it covers `span` s) is judged every `check` s.
+   *  Below `down` fps for `downFor` s: one level down. At or above `up` fps for `upFor` s: one level up, but not within `lock` s of the last step; a step up that has to be taken back
+   *  within `lock` s doubles that lock (up to `lockMax`), so the level does not flicker between two steps. After a step `settle` s of frames are not counted (new shaders compile, buffers resize). */
+  fps: { window: 90, span: 1.5, ignore: 1, check: 0.5, down: 48, up: 57, downFor: 3, upFor: 15, settle: 1.5, lock: 20, lockMax: 240 },
+  /** First level: a coarse pointer (phone, tablet) starts at level index `coarse`, any screen whose canvas would have more than `bigPixels` device pixels starts one level lower. */
+  start: { coarse: 1, bigPixels: 3.2e6 },
+  /** The level the machine settled at is remembered in localStorage under this key and used as the next start; `?q=high|mid|low|min` in the address fixes the level (no adaptation). */
+  store: 'betly.tanks.quality', param: 'q',
+};
+
+/** The dozer (kind 'dozer', the plough tank): a heavy, wide hull on broad belts under heavy side skirts, a big curved blade (moldboard with ribs, push arms, rams and a warning-striped face) in front,
+ *  a squat turret with a thick short gun and two exhaust stacks. `scale` = size on top of the game's hit circle (radiusOf / TANK_R). Hull `length`, `width`, `top` (height of the deck), the belts `gap` (distance
+ *  between the centres) and `belt` (width) are model units like TANK's. Blade: `width`, `height`, how far its cutting edge reaches ahead of the hull (`reach`), `bend` = how far the wings curve forwards
+ *  (x += bend * z²), `curl` = how far the top leans back (model units), `thick`, `stripes` = how many yellow/black stripes across it, `ribs` = vertical ribs on its face.
+ *  Effects, all derived from the game's state: a shell swallowed by the shield (a small boom in front of a dozer) = `clang` sparks (`cone` = half angle, rad, of what counts as in front; `sparks`, spark colour from TANK paint,
+ *  `flash` size, `chips` = dark metal chips); a mine that disappears next to a dozer without a blast = `defuse` puff (`dust` puffs, `sparks`, `reach` = px around the dozer); while it sprints (Tank.sprint)
+ *  its stacks puff dark smoke every `gap` s and its belts kick up `dust` floor dust. */
+export const DOZER = {
+  scale: 1,
+  hull: { length: 0.9, width: 0.74, top: 0.46 }, gap: 0.68, belt: 0.25,
+  blade: { width: 1.06, height: 0.48, reach: 0.58, bend: 0.22, curl: 0.12, thick: 0.045, stripes: 5, ribs: 4 },
+  clang: { cone: 1.25, sparks: 9, flash: 1.2, chips: 3, y: 0.45, glow: ['#ffffff', '#ffd27a'] as const, chip: '#2a2622' },
+  defuse: { dust: 6, sparks: 8, reach: 44, flash: 0.9, dustColors: ['#8a7860', '#d8cdbd'] as const },
+  sprint: { gap: 0.07, smokeSize: [0.1, 0.45] as const, dust: 2, smoke: ['#1e1c1b', '#7e776e'] as const, floor: ['#a99b86', '#e2d9c8'] as const, belt: [-0.5, 0.34] as const },
+  /** Add-on parts of the model, all in model units (x ahead, y up, z sideways; `side` = mirrored left/right). `clang.y` = height of the ringing flash (x kindSize); `sprint.belt` = where the belt dust starts (x, |z|).
+   *  skirt: `count` armour plates (`plate` w, h, d) from `x0` every `step`, at height `y` (from the belt's top) and `out` from the belt, two rivets at `rivets` (x) standing `rivetOut` proud. fender: `thick`, `wider` than the belt.
+   *  tub: lower hull `height`, `wider` than the gap. arm (push arm `size`, `at` x, y, `inset` from the hull's half width), bracket (`size`, `at` x, y, |z|), ram (hydraulic: `at` x, y, |z|, `rod` x, y, `tilt` rad, `r`/`len` of
+   *  cylinder and rod), stack (`at` x, |z|, `rise` above the deck, `capRise`, `r` = [top, bottom], `len`, `cap` = [r top, r bottom, h]), guard (visor over the engine: `size`, `at` x, rise above the deck), deck (plate on the engine deck: x, rise, |z|). */
+  parts: {
+    skirt: { count: 5, x0: -0.4, step: 0.2, y: -0.045, out: 0.024, plate: [0.19, 0.17, 0.034] as const, rivets: [-0.065, 0.065] as const, rivetOut: 0.017 },
+    fender: { thick: 0.03, wider: 0.05 },
+    tub: { height: 0.14, wider: 0.02 },
+    arm: { size: [0.4, 0.075, 0.085] as const, at: [0.36, 0.21] as const, inset: 0.02 },
+    bracket: { size: [0.07, 0.08, 0.07] as const, at: [0.5, 0.44, 0.18] as const },
+    ram: { at: [0.32, 0.385, 0.18] as const, rod: [0.43, 0.42] as const, tilt: 0.3, r: 0.03, len: 0.15, rodR: 0.016, rodLen: 0.16 },
+    stack: { at: [-0.36, 0.2] as const, rise: 0.14, capRise: 0.3, r: [0.03, 0.036] as const, len: 0.3, cap: [0.044, 0.034, 0.03] as const },
+    guard: { size: [0.16, 0.05, 0.36] as const, at: -0.33, rise: 0.03 },
+    deck: { x: -0.2, rise: 0.014, z: 0.27 },
+  },
 };
 
 // ======================================================================================================
@@ -439,7 +561,7 @@ export const PLAYER_PAINTS = ['player', 'player2', 'player3', 'player4', 'player
 
 export type TankPaint = {
   /** main body, darker second tone (lower hull, mantlet), bright trim (stripes, hatch, antenna tip), and decoration */
-  body: string; shade: string; trim: string; deco: 'star' | 'target' | 'patch' | 'beacon' | 'pods' | 'hazard' | 'stripes' | 'scope' | 'crown' | 'ghost' | 'spikes' | 'boss' | 'dart';
+  body: string; shade: string; trim: string; deco: 'star' | 'target' | 'patch' | 'beacon' | 'pods' | 'hazard' | 'stripes' | 'scope' | 'crown' | 'ghost' | 'spikes' | 'boss' | 'dart' | 'plough';
 };
 /** Saturated lacquer colours: friend and foe apart at a glance, and every one stands out against the pale birch floor. */
 export const TANK_PAINT: Record<string, TankPaint> = {
@@ -460,6 +582,8 @@ export const TANK_PAINT: Record<string, TankPaint> = {
   phantom: { body: '#cfc6ff', shade: '#9a8fe0', trim: '#7a55ff', deco: 'ghost' },
   /** The scout: acid lime (between sapper yellow and sniper green, but this bright and this small nobody mixes them up) with dark racing trim, wedge nose and whip antennas. */
   scout: { body: '#b4e61c', shade: '#6f9a0c', trim: '#1b2107', deco: 'dart' },
+  /** The dozer: deep construction orange (apart from the player's bright orange by its darker, redder tone and from the sapper's yellow), dark hazard-yellow trim; its blade wears yellow/black warning stripes. */
+  dozer: { body: '#f06a0c', shade: '#9a3a05', trim: '#ffcc1a', deco: 'plough' },
   shadow: { body: '#2a2a33', shade: '#16161c', trim: '#ff3355', deco: 'spikes' },
   /** Dark gunmetal-olive with yellow/black warning trim: heavy armour, thick gun. */
   boss: { body: '#4f5848', shade: '#2b3028', trim: '#ffc81a', deco: 'boss' },

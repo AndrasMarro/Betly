@@ -1012,6 +1012,118 @@ import * as TK from '../src/games/tanks.ts';
     assert.equal(w.mines.filter((m) => m.owner !== w.tanks.find((t) => t.pid === 'me')!.id).length, 0, 'scout lays no mines');
     assert(TK.MISSIONS.some((m) => m.join('').includes('f')) && TK.SCOUT_AT >= 1);
   }
+  { // dozer: front shield, ramming, defusing mines, never lays mines
+    const rows = (m: Record<number, string>) => Array.from({ length: TK.ROWS }, (_, y) => m[y] ?? '....................');
+    const mkw = (m: Record<number, string>) => TK.newWorld(0, ['me'], [], () => 0.5, rows(m));
+    const quiet = (t: TK.Tank) => { t.cool = 1e9; t.mineCool = 1e9; };
+    const pull = (w: TK.World, x: number, y: number, vx: number, vy: number) => w.shells.push({ id: w.seq++, x, y, vx, vy, b: 0, owner: -99, team: 'p', rocket: false, age: 1 });
+    const run = (w: TK.World, n: number) => { for (let i = 0; i < n; i++) TK.step(w, 1 / 60, {}, () => 0.5); };
+    const hold = (w: TK.World, z: TK.Tank, n: number) => { for (let i = 0; i < n; i++) { z.x = 400; z.y = 200; z.body = 0; z.vx = z.vy = 0; TK.step(w, 1 / 60, {}, () => 0.5); } }; // dozer pinned, facing +x
+    assert.equal(TK.KIND_OF.z, 'dozer'); assert.equal(TK.DOZER_HP, 3); assert(TK.NAMES.dozer[0] && TK.SPEC.dozer.speed < TK.SPEC.player.speed && !TK.SPEC.dozer.mines);
+    const first = TK.MISSIONS.findIndex((m) => m.join('').includes('z'));
+    assert.equal(first + 1, TK.DOZER_AT, 'DOZER_AT is the first mission with a dozer'); assert(TK.MISSIONS.filter((m) => m.join('').includes('z')).length >= 2);
+    { // shield: front clangs without damage, side hits dent, third kills
+      const w = mkw({ 6: '..P.......z.........', 12: '..................P.' }); // note: P is moved away below
+      const z = w.tanks.find((t) => t.kind === 'dozer')!; quiet(z); z.body = 0; z.x = 400; z.y = 200;
+      assert.equal(z.hp, 3); assert.equal(z.hpMax, 3);
+      pull(w, z.x + 30, z.y, -200, 0); hold(w, z, 20); // from the front (body points to +x)
+      assert(z.alive && z.hp === 3 && w.events.includes('clang') && !w.events.includes('dent') && w.shells.length === 0, 'front hit: clang, no damage');
+      w.events = []; pull(w, z.x, z.y + 30, 0, -200); hold(w, z, 20);
+      assert(z.hp === 2 && w.events.includes('dent') && !w.events.includes('clang'), 'side hit: dent');
+      pull(w, z.x - 30, z.y, 200, 0); hold(w, z, 20); assert(z.hp === 1, 'rear hit counts');
+      pull(w, z.x, z.y - 30, 0, 200); hold(w, z, 20); assert(!z.alive, 'third side hit destroys it');
+      // just outside the cone counts as a side hit
+      const w2 = mkw({ 6: '..P.......z.........' }); const z2 = w2.tanks.find((t) => t.kind === 'dozer')!; quiet(z2); z2.body = 0; z2.x = 400; z2.y = 200;
+      const a = TK.DOZER_SHIELD + 0.4; pull(w2, z2.x + Math.cos(a) * 30, z2.y + Math.sin(a) * 30, -Math.cos(a) * 200, -Math.sin(a) * 200); hold(w2, z2, 20);
+      assert(z2.hp === 2 && w2.events.includes('dent'), 'outside the shield cone: damage');
+      const w3 = mkw({ 6: '..P.......z.........' }); const z3 = w3.tanks.find((t) => t.kind === 'dozer')!; quiet(z3); z3.x = 400; z3.y = 200;
+      const b = TK.DOZER_SHIELD - 0.4; pull(w3, z3.x + Math.cos(b) * 30, z3.y + Math.sin(b) * 30, -Math.cos(b) * 200, -Math.sin(b) * 200); hold(w3, z3, 20);
+      assert(z3.hp === 3 && w3.events.includes('clang'), 'inside the shield cone: clang');
+    }
+    { // ram: victim dies, dozer unhurt, cooldown
+      const w = mkw({ 6: '..P.z...............' }); const me = w.tanks.find((t) => t.pid === 'me')!, z = w.tanks.find((t) => t.kind === 'dozer')!; quiet(z); me.hp = 9;
+      const rams = () => w.events.filter((e) => e === 'ram').length, touch = (n: number) => { for (let i = 0; i < n; i++) { me.x = z.x - 30; me.y = z.y; TK.step(w, 1 / 60, {}, () => 0.5); } };
+      touch(3); assert(rams() === 1 && me.hp === 8 && z.hp === 3, 'one ram: victim hit, dozer unhurt');
+      touch(30); assert.equal(rams(), 1, 'cooldown'); touch(40); assert.equal(rams(), 2, 'again after the cooldown');
+      const w2 = mkw({ 6: '..P.z...............' }); const m2 = w2.tanks.find((t) => t.pid === 'me')!, z2 = w2.tanks.find((t) => t.kind === 'dozer')!; quiet(z2);
+      m2.x = z2.x - 30; m2.y = z2.y; run(w2, 2); assert(!m2.alive && z2.alive && z2.hp === 3, 'a normal tank dies from the ram');
+    }
+    { // defuse: no explosion, dozer alive; a hostile mine does not blow it
+      const w = mkw({ 6: '..P.......z.........', 12: '..................P.' }); const z = w.tanks.find((t) => t.kind === 'dozer')!; quiet(z);
+      w.tanks.find((t) => t.pid === 'me')!.y = 12 * TK.T;
+      w.mines.push({ id: w.seq++, x: z.x + 5, y: z.y, owner: w.tanks.find((t) => t.pid === 'me')!.id, team: 'p', t: 2 });
+      w.mines.push({ id: w.seq++, x: z.x - 5, y: z.y, owner: z.id, team: 'e', t: 0.1 });
+      run(w, 3);
+      assert(w.mines.length === 0 && w.events.filter((e) => e === 'defuse').length === 2 && !w.events.includes('boom') && w.booms.every((b) => !b.big) && z.alive && z.hp === 3, 'both mines defused without a bang');
+      // control: a normal enemy on the same spot sets it off
+      const c = mkw({ 6: '..P.......g.........', 12: '..................P.' }); const g = c.tanks.find((t) => t.kind === 'patrol')!; quiet(g);
+      c.tanks.find((t) => t.pid === 'me')!.y = 12 * TK.T;
+      c.mines.push({ id: c.seq++, x: g.x + 5, y: g.y, owner: -1, team: 'p', t: 2 }); run(c, 3);
+      assert(c.events.includes('boom'), 'control: a patrol sets the mine off');
+    }
+    { // AI steers to a near player mine; a far one is ignored (it then goes for the foe)
+      const setup = (mx: number, my: number) => {
+        const w = mkw({ 1: '..P.................', 12: '..................z.' }); const z = w.tanks.find((t) => t.kind === 'dozer')!; quiet(z);
+        const me = w.tanks.find((t) => t.pid === 'me')!; me.x = 40; me.y = 40; z.x = 300; z.y = 460; z.lungeCd = 99;
+        w.mines.push({ id: w.seq++, x: mx, y: my, owner: me.id, team: 'p', t: 2 });
+        return { w, z, me, m: w.mines[0] };
+      };
+      const near = setup(400, 460); // 100 px east, the foe lies the other way (north west)
+      const d0 = 100; let defused = false;
+      for (let i = 0; i < 180 && !defused; i++) { near.me.x = 40; near.me.y = 40; TK.step(near.w, 1 / 60, {}, () => 0.5); defused = near.w.mines.length === 0; }
+      assert(defused && near.w.events.includes('defuse') && !near.w.events.includes('boom') && near.z.alive, 'dozer drove to the near mine and defused it (d0 ' + d0 + ')');
+      const far = setup(600, 460); // 300 px east: out of seek range, the mine stays
+      for (let i = 0; i < 60 * 1.5; i++) { far.me.x = 40; far.me.y = 40; TK.step(far.w, 1 / 60, {}, () => 0.5); }
+      assert(far.w.mines.length === 1 && far.z.x < 300, 'far mine is not sought out (dozer x ' + far.z.x + ')');
+    }
+    { // own-team mine is not sought out (hostile filter); control: the same mine as a player mine is
+      const go = (team: 'p' | 'e') => {
+        const w = mkw({ 1: '..P.................', 12: '..................z.' }); const z = w.tanks.find((t) => t.kind === 'dozer')!; quiet(z);
+        const me = w.tanks.find((t) => t.pid === 'me')!; me.x = 40; me.y = 40; z.x = 300; z.y = 460; z.lungeCd = 99;
+        w.mines.push({ id: w.seq++, x: 400, y: 460, owner: team === 'p' ? me.id : z.id, team, t: 2 });
+        for (let i = 0; i < 180; i++) { me.x = 40; me.y = 40; TK.step(w, 1 / 60, {}, () => 0.5); }
+        return { w, z };
+      };
+      const own = go('e'), foe = go('p');
+      assert(own.w.mines.length === 1 && !own.w.events.includes('defuse') && own.z.x < 300, 'own mine ignored by the search (dozer x ' + own.z.x + ')');
+      assert(foe.w.mines.length === 0 && foe.w.events.includes('defuse'), 'control: the player mine is sought and defused');
+    }
+    { // sprint speed: during the run-up the dozer is as fast as DOZER_SPRINT; without a run-up at SPEC speed
+      const speeds = (cd: number) => {
+        const w = mkw({ 6: '..P..........z......' }); const z = w.tanks.find((t) => t.kind === 'dozer')!, me = w.tanks.find((t) => t.pid === 'me')!; quiet(z);
+        me.x = 250; me.y = z.y = 260; z.x = 400; z.lungeCd = cd; let sp = 0, n = 0;
+        for (let i = 0; i < 40; i++) { me.x = 250; me.y = 260; TK.step(w, 1 / 60, {}, () => 0.5); if (z.sprint && (z.lunge ?? 0) > 0) { sp = Math.max(sp, Math.hypot(z.vx, z.vy)); n++; } }
+        return { sp, n, v: Math.hypot(z.vx, z.vy) };
+      };
+      const run1 = speeds(0), calm = speeds(99);
+      assert(run1.n > 10 && Math.abs(run1.sp - TK.DOZER_SPRINT) < 1 && run1.sp > TK.SPEC.dozer.speed + 20, 'sprint speed ' + run1.sp);
+      assert(calm.n === 0 && Math.abs(calm.v - TK.SPEC.dozer.speed) < 1, 'control: without a run-up it drives at SPEC speed (' + calm.v + ')');
+    }
+    { // a dozer never reverses: with the foe behind it turns round, a normal tank backs up instead
+      const trial = (ch: string) => {
+        const w = mkw({ 6: '..P..........' + ch + '......' }); const t = w.tanks.find((x) => x.kind !== 'player')!, me = w.tanks.find((x) => x.pid === 'me')!; quiet(t);
+        t.lungeCd = 99; me.x = 100; me.y = t.y = 260; t.x = 400; t.body = 0;
+        for (let i = 0; i < 60; i++) { me.x = 100; me.y = 260; TK.step(w, 1 / 60, {}, () => 0.5); }
+        return t;
+      };
+      const z = trial('z'), g = trial('r');
+      assert(z.vx < 0 && Math.cos(z.body) < -0.9, 'dozer faces the way it drives (body ' + z.body + ', vx ' + z.vx + ')');
+      assert(g.vx < 0 && Math.cos(g.body) > 0.9, 'control: a normal tank drives backwards (body ' + g.body + ', vx ' + g.vx + ')');
+    }
+    { // AI rams a near foe: distance falls and the foe is hit
+      const w = mkw({ 6: '..P..........z......' }); const z = w.tanks.find((t) => t.kind === 'dozer')!, me = w.tanks.find((t) => t.pid === 'me')!; quiet(z);
+      me.hp = 9; me.x = 100; me.y = z.y = 260; z.x = 400; const d0 = z.x - me.x; let d1 = d0;
+      for (let i = 0; i < 90; i++) { me.x = 100; me.y = 260; TK.step(w, 1 / 60, {}, () => 0.5); d1 = Math.hypot(z.x - me.x, z.y - me.y); }
+      assert(d1 < d0 - 100, 'distance sinks (' + d0 + ' -> ' + d1 + ')');
+      for (let i = 0; i < 200 && w.events.indexOf('ram') < 0; i++) { me.x = 100; me.y = 260; TK.step(w, 1 / 60, {}, () => 0.5); }
+      assert(w.events.includes('ram') && me.hp === 8, 'the AI dozer rams');
+    }
+    { // never lays a mine
+      const w = mkw({ 6: '..P.......z.........' }); const z = w.tanks.find((t) => t.kind === 'dozer')!; z.mineCool = 0;
+      for (let i = 0; i < 600; i++) { for (const t of w.tanks) if (t.pid) t.vx = t.vy = 0; TK.step(w, 1 / 60, {}, () => 0.01); }
+      assert.equal(w.mines.filter((m) => m.owner === z.id).length, 0, 'dozer lays no mines');
+    }
+  }
   { // lobby playground: targets come back, the player does not die from own bounce
     const w = TK.newLobbyWorld(['me', 'you']);
     assert(w.lobby && w.tanks.filter((t) => t.team === 'p').length === 2 && w.tanks.filter((t) => t.kind === 'dummy').length >= 2);

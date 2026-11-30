@@ -14,7 +14,7 @@
   import FullscreenButton, { fs, toggleFullscreen, canFullscreen } from '../components/FullscreenButton.svelte';
   import { Room } from '../lib/net.svelte';
   import type { ComponentProps } from 'svelte';
-  import { newWorld, step, cleared as isCleared, wiped, goneSlots, enemyCount, missionMap, multFor, bonusLife, lessonWorld, lessonDone, LESSONS, NAMES, SPEC, AW, AH, isBossMission, bossNo, rushHp, newRushWorld, rushBosses, BOSS_PLAYER, bossHp, missionOfNormal, freezeWorld, HOLD_S, newVersus, newVersusWorld, newLobbyWorld, SCOUT_AT, HEAVY_HP, FLARE_CD, roundWinner, matchWinner, VS_MAPS, type World, type Input, type Kind, type Versus, type VsMode } from '../games/tanks';
+  import { newWorld, step, cleared as isCleared, wiped, goneSlots, enemyCount, missionMap, multFor, bonusLife, lessonWorld, lessonDone, LESSONS, NAMES, SPEC, AW, AH, isBossMission, bossNo, rushHp, newRushWorld, rushBosses, BOSS_PLAYER, bossHp, missionOfNormal, freezeWorld, HOLD_S, newVersus, newVersusWorld, newLobbyWorld, SCOUT_AT, DOZER_AT, DOZER_HP, HEAVY_HP, FLARE_CD, roundWinner, matchWinner, VS_MAPS, type World, type Input, type Kind, type Versus, type VsMode } from '../games/tanks';
   import { PLAYER_PAINTS, TANK_PAINT } from '../lib/tanks3d/theme';
   import { drawStatic, drawWorld, drawAim, drawTank } from '../lib/tankDraw';
   import { createView, tankPictures, type View3D } from '../lib/tanks3d';
@@ -24,6 +24,16 @@
 
   /** Stakes, credits and pay-out multipliers: off = the campaign is free play (stake 0, no pay-out, no cash-out). The code stays for later. */
   const STAKES = false;
+  /** Multiplayer sync (host -> guest). The host sends a snapshot about every SNAP_MS; the guest eases between the last two over the interval it actually measured. */
+  const SNAP_MS = 50;
+  /** A 60 Hz frame is 16.7 ms: a strict "> 50" sent every 4th frame (67 ms). Sending when the next frame would overshoot keeps the real interval at ~50 ms. */
+  const SNAP_SLACK = 8;
+  /** Guest easing window is clamped to this range (ms) so a stall or a burst never freezes or whips the tanks. */
+  const SNAP_DT: [number, number] = [30, 140];
+  /** Grid, scorch marks and scrap hardly change: they go out on change and in any case every GRID_EVERY snapshots (a lost packet heals). */
+  const GRID_EVERY = 40;
+  /** Status bar: up to this many enemy tank icons (more: one icon and the number), fewer on narrow screens. */
+  const ICONS_MAX = 8, ICONS_MAX_NARROW = 4;
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
   const saved = (() => { try { return JSON.parse(localStorage.getItem('betly:tanks') || '{}'); } catch { return {}; } })();
   let best = $state<number>(saved.best ?? 0);
@@ -37,7 +47,7 @@
   type Phase = 'lobby' | 'warn' | 'count' | 'play' | 'boom' | 'clear' | 'between' | 'over';
   /** Versus match: the rules state of the games module plus, per side, the colours of its tanks and who took the last round (-1 draw). */
   type Vs = Versus & { keys: string[][]; last: number };
-  const share = $state({ phase: 'lobby' as Phase, vs: null as Vs | null, pHost: (saved.paint as string | undefined) ?? 'player', pGuest: '', roster: [] as [string, string, number, string][], rush: 0, lobbyPick: '', lobbyBoss: 'ai', run: 0, mission: 0, lives: 3, cleared: 0, coop: false, tut: false, lesson: 0, hostPid: '', enemies: 0, left: 0, stakes: {} as Record<string, number>, cashed: false });
+  const share = $state({ phase: 'lobby' as Phase, vs: null as Vs | null, pHost: (saved.paint as string | undefined) ?? 'player', pGuest: '', roster: [] as [string, string, number, string, number][], rush: 0, lobbyPick: '', lobbyBoss: 'ai', run: 0, mission: 0, lives: 3, cleared: 0, coop: false, tut: false, lesson: 0, hostPid: '', enemies: 0, left: 0, stakes: {} as Record<string, number>, cashed: false });
   let world: World | null = null;
   let gone: number[] = [];
   let phaseAt = $state(0);
@@ -54,11 +64,21 @@
   const isHost = $derived(room.role !== 'guest');
   let guestIn: Input & { f: number; m: number; a: number } = { mx: 0, my: 0, aim: 0, fire: false, mine: false, f: 0, m: 0, a: 0 };
   let seenF = 0, seenM = 0, seenA = 0;
-  let snap: any = null, prevSnap: any = null, snapAt = 0;
+  let snap: any = null, prevSnap: any = null, snapAt = 0, snapDt = SNAP_MS;
+  let gDebris: any[] = [], gScorch: any[] = [];
   function onMsg(m: any, from: string) {
     if (room.role === 'guest') {
       if (m.t === 'state') { const run = share.run, ph = share.phase, ms = share.mission; Object.assign(share, m.s); if (share.run !== run) paid = false; if (share.run !== run || share.mission !== ms) { gTracks.length = 0; lastMark.clear(); } if (ph !== share.phase) { phaseAt = performance.now(); onPhase(); } afterState(); }
-      else if (m.t === 'snap') { prevSnap = snap; snap = m.w; snapAt = performance.now(); if (m.w.grid) gridCopy = m.w.grid; for (const e of m.w.ev ?? []) sound(e); }
+      else if (m.t === 'snap') {
+        const now = performance.now(), w = m.w;
+        prevSnap = snap; snapDt = prevSnap ? Math.max(SNAP_DT[0], Math.min(SNAP_DT[1], now - snapAt)) : SNAP_MS; snapAt = now;
+        w.u = w.tanks.map(unpack); w.byId = new Map(w.u.map((t: any) => [t.id, t])); // unpacked once here, not in every frame
+        snap = w;
+        if (w.grid) gridCopy = w.grid;
+        if (w.debris) gDebris = w.debris.map((d: any[]) => ({ x: d[0], y: d[1], a: d[2], s: d[3], k: d[4] }));
+        if (w.scorch) gScorch = w.scorch.map((s: any[]) => ({ x: s[0], y: s[1], r: s[2] }));
+        for (const e of w.ev ?? []) sound(e);
+      }
       return;
     }
     if (m.t === 'hello') { guest = { id: from, name: String(m.name || 'Guest').slice(0, 20), stake: Math.max(0, Math.min(100000, Number(m.stake) || 0)) }; guestWant = String(m.paint || ''); syncPaints(); }
@@ -128,7 +148,8 @@
       share.enemies = share.tut ? world.tanks.filter((t) => t.team === 'e').length : enemyCount(missionMap(share.mission));
       share.left = world.tanks.filter((t) => t.team === 'e').length;
     }
-    share.roster = world.tanks.map((t) => [t.kind, t.team, t.side ?? -1, t.paint ?? '']);
+    share.roster = world.tanks.map((t) => [t.kind, t.team, t.side ?? -1, t.paint ?? '', t.id]);
+    sentDeb = sentSc = null; sentDebN = sentScN = -1;
     sentGrid = -1;
     // a boss mission starts with a 2 s warning (once per try of the mission series, not again after every lost life)
     const warnKey = share.run + ':' + share.mission + ':' + share.rush, warn = !share.tut && !v && (share.rush > 0 || isBossMission(share.mission)) && warned !== warnKey;
@@ -223,7 +244,7 @@
   /** Guest: leave the room and drop everything of the match that is still on the screen. */
   function leaveMatch() {
     room.leave();
-    snap = prevSnap = gridCopy = guestW = null; gTracks.length = 0; lastMark.clear();
+    snap = prevSnap = gridCopy = guestW = null; gDebris = []; gScorch = []; gTracks.length = 0; lastMark.clear();
     Object.assign(share, { phase: 'lobby', vs: null, tut: false, coop: false, rush: 0, roster: [], pHost: myPaint ?? 'player', pGuest: '' });
     paused = menuOpen = false; release(); stopHum(); setBgmPlay(false); dropLobby();
     toggleFullscreen(null, false);
@@ -295,7 +316,7 @@
     const aim = me ? Math.atan2(aimPt.y - me.y, aimPt.x - me.x) : 0;
     return { mx, my, aim, fire: fireQueued, mine: mineQueued, alt: flareQueued };
   }
-  const snapMe = () => snap?.tanks?.map(unpack).find((t: any) => t.pid === room.myId);
+  const snapMe = () => snap?.u?.find((t: any) => t.pid === room.myId);
   /** reactive twin of practising() for the template (the lobby playground runs) */
   const lobbyOn = $derived(share.phase === 'lobby' && !rosterOpen);
   const playing = () => share.phase !== 'lobby' && share.phase !== 'over';
@@ -406,7 +427,7 @@
   });
   let armFlash = $state(false), armFlashT: ReturnType<typeof setTimeout> | undefined;
   function sound(e: string) {
-    const map: Record<string, string> = { fire: 'pop', rocket: 'pump', bounce: 'bounce', pop: 'tick', boom: 'boom', kill: 'boom', mine: 'chip', hurt: 'bounce', armor: 'armor', shellhit: 'shellhit', armorbreak: 'armorbreak', armorup: 'armorup', salvo: 'salvo', ram: 'ram', flare: 'flare', dent: 'dent' };
+    const map: Record<string, string> = { fire: 'pop', rocket: 'pump', bounce: 'bounce', pop: 'tick', boom: 'boom', kill: 'boom', mine: 'chip', hurt: 'bounce', armor: 'armor', shellhit: 'shellhit', clang: 'clang', defuse: 'defuse', armorbreak: 'armorbreak', armorup: 'armorup', salvo: 'salvo', ram: 'ram', flare: 'flare', dent: 'dent' };
     if (map[e]) sfx(map[e] as any);
     if (e === 'armorbreak') { armFlash = true; clearTimeout(armFlashT); armFlashT = setTimeout(() => (armFlash = false), 1800); dipBgm(); }
     if (e === 'fire' || e === 'rocket' || e === 'boom' || e === 'kill' || e === 'mine') dipBgm();
@@ -416,14 +437,15 @@
     raf = requestAnimationFrame(loop);
     const dt = Math.min(0.05, (ts - (last || ts)) / 1000);
     last = ts;
-    if (!paused) clock = performance.now(); // the countdown stands still, too
+    // the clock only feeds the countdown and the "Go!" flash: it stops ticking (and stops waking the screen every frame) once they are over
+    if (!paused && (share.phase === 'count' || performance.now() - goAt < 800)) clock = performance.now(); // the countdown stands still, too
     if (isHost && world && !paused) {
       acc += dt;
       while (acc >= 1 / 60) { tick(1 / 60); acc -= 1 / 60; }
       const ev = world?.events.splice(0) ?? [];
       const heard = new Set<string>();
       for (const e of ev) if (!heard.has(e)) { heard.add(e); sound(e); }
-      if (room.role === 'host' && (share.coop || share.vs) && world && ts - lastSend > 50) { lastSend = ts; room.broadcast({ t: 'snap', w: pack(world, [...heard]) }); }
+      if (room.role === 'host' && (share.coop || share.vs) && world && ts - lastSend >= SNAP_MS - SNAP_SLACK) { lastSend = ts; room.broadcast({ t: 'snap', w: pack(world, [...heard]) }); }
     }
     lobbyTick(dt);
     if (room.role === 'guest' && ts - lastSend > 33 && playing()) {
@@ -459,31 +481,41 @@
     const heard = new Set<string>();
     for (const e of lobbyW.events.splice(0)) if (!heard.has(e)) { heard.add(e); sound(e); }
   }
+  let sentDeb: unknown = null, sentDebN = -1, sentSc: unknown = null, sentScN = -1;
   function pack(w: World, ev: string[]) {
     frames++;
-    const r = (v: number) => Math.round(v * 10) / 10;
+    const r = (v: number) => Math.round(v * 10) / 10, i0 = Math.round;
+    const DEF = [-1, -1, -1, -1, 0, 0]; // defaults of the optional tank fields (hp, armor, armorMax, hpMax, flare, flareCd): trailing ones are left out
     const out: any = {
-      t: r(w.t), sh: r(w.shake), tanks: w.tanks.filter((t) => t.alive).map((t) => [t.id, t.kind, t.team, r(t.x), r(t.y), r(t.body * 100) / 100, r(t.turret * 100) / 100, r(t.key), Math.round(t.seen * 10) / 10, t.pid ?? '', t.paint ?? '', t.side ?? -1, t.hp ?? -1, t.armor ?? -1, t.armorMax ?? -1, t.hpMax ?? -1, r(t.flare ?? 0), r(t.flareCd ?? 0)]),
-      shells: w.shells.map((s) => [r(s.x), r(s.y), r(s.vx), r(s.vy), s.rocket ? 1 : 0, s.team, s.heavy ? 1 : 0, s.hp ?? (s.heavy ? HEAVY_HP : 1)]), mines: w.mines.map((m) => [r(m.x), r(m.y), r(m.t)]),
-      booms: w.booms.map((b) => [r(b.x), r(b.y), r(b.t), b.big ? 1 : 0]), scorch: w.scorch.slice(-30).map((s) => [r(s.x), r(s.y), s.r]),
-      debris: w.debris.slice(-160).map((d) => [r(d.x), r(d.y), r(d.a), r(d.s), d.k]), ev,
+      t: r(w.t), sh: r(w.shake), tanks: w.tanks.filter((t) => t.alive).map((t) => {
+        // pid: 'h' = the host, 'g' = the guest (the only two humans; the ids themselves are long)
+        const a: unknown[] = [t.id, t.kind, t.team, r(t.x), r(t.y), r(t.body * 100) / 100, r(t.turret * 100) / 100, r(t.key), Math.round(t.seen * 10) / 10, t.pid ? (t.pid === room.myId ? 'h' : 'g') : '', t.paint ?? '', t.side ?? -1, t.hp ?? -1, t.armor ?? -1, t.armorMax ?? -1, t.hpMax ?? -1, r(t.flare ?? 0), r(t.flareCd ?? 0)];
+        while (a.length > 12 && a[a.length - 1] === DEF[a.length - 13]) a.pop();
+        return a;
+      }),
+      shells: w.shells.map((s) => [r(s.x), r(s.y), i0(s.vx), i0(s.vy), s.rocket ? 1 : 0, s.team, s.heavy ? 1 : 0, s.hp ?? (s.heavy ? HEAVY_HP : 1)]), mines: w.mines.map((m) => [i0(m.x), i0(m.y), r(m.t)]),
+      booms: w.booms.map((b) => [i0(b.x), i0(b.y), r(b.t), b.big ? 1 : 0]), ev,
     };
-    const gid = w.mission * 1000 + w.grid.flat().filter((c) => c === 'c').length;
-    if (gid !== sentGrid || frames % 40 === 0) { out.grid = w.grid.map((row) => row.join('')); sentGrid = gid; }
+    const gid = w.mission * 1000 + w.grid.flat().filter((c) => c === 'c').length, full = gid !== sentGrid || frames % GRID_EVERY === 0;
+    if (full) { out.grid = w.grid.map((row) => row.join('')); sentGrid = gid; }
+    // scorch marks and scrap never move once they lie: only their set changes (a new mark, a new scrap, one dropped)
+    const lastDeb = w.debris[w.debris.length - 1];
+    if (full || lastDeb !== sentDeb || w.debris.length !== sentDebN) { out.debris = w.debris.slice(-160).map((d) => [i0(d.x), i0(d.y), r(d.a), r(d.s), d.k]); sentDeb = lastDeb; sentDebN = w.debris.length; }
+    const lastSc = w.scorch[w.scorch.length - 1]; // the list is capped, so its length alone stops changing
+    if (full || lastSc !== sentSc || w.scorch.length !== sentScN) { out.scorch = w.scorch.slice(-30).map((s) => [i0(s.x), i0(s.y), i0(s.r)]); sentSc = lastSc; sentScN = w.scorch.length; }
     return out;
   }
-  const unpack = (a: any[]) => ({ id: a[0], kind: a[1], team: a[2], x: a[3], y: a[4], body: a[5], turret: a[6], key: a[7], seen: a[8], pid: a[9], paint: a[10] || undefined, side: a[11] >= 0 ? a[11] : undefined, hp: a[12] >= 0 ? a[12] : undefined, armor: a[13] >= 0 ? a[13] : undefined, armorMax: a[14] >= 0 ? a[14] : undefined, hpMax: a[15] >= 0 ? a[15] : undefined, flare: a[16] || 0, flareCd: a[17] || 0, alive: true, odo: 0, vx: 0, vy: 0 });
+  const unpack = (a: any[]) => ({ id: a[0], kind: a[1], team: a[2], x: a[3], y: a[4], body: a[5], turret: a[6], key: a[7], seen: a[8], pid: a[9] === 'h' ? share.hostPid : a[9] === 'g' ? room.myId : '', paint: a[10] || undefined, side: a[11] >= 0 ? a[11] : undefined, hp: a[12] >= 0 ? a[12] : undefined, armor: a[13] >= 0 ? a[13] : undefined, armorMax: a[14] >= 0 ? a[14] : undefined, hpMax: a[15] >= 0 ? a[15] : undefined, flare: a[16] || 0, flareCd: a[17] || 0, alive: true, odo: 0, vx: 0, vy: 0 });
   const gTracks: { x: number; y: number; a: number; t: number }[] = [];
   const lastMark = new Map<number, { x: number; y: number }>();
   let guestW: World | null = null;
   function guestWorld(): World | null {
-    if (share.phase === 'lobby') { snap = prevSnap = gridCopy = null; return null; } // the host is back in the lobby: show the lobby, not the last snapshot
+    if (share.phase === 'lobby') { snap = prevSnap = gridCopy = null; gDebris = []; gScorch = []; return null; } // the host is back in the lobby: show the lobby, not the last snapshot
     if (!snap || !gridCopy) return null;
-    const k = prevSnap ? Math.min(1, (performance.now() - snapAt) / 50) : 1;
-    const before = new Map<number, any>((prevSnap?.tanks ?? []).map((a: any[]) => [a[0], unpack(a)]));
+    const k = prevSnap ? Math.min(1, (performance.now() - snapAt) / snapDt) : 1, before: Map<number, any> | undefined = prevSnap?.byId;
     const lerp = (a: number, b: number) => a + (b - a) * k;
     const lerpA = (a: number, b: number) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * k;
-    const tanks = snap.tanks.map((a: any[]) => { const t = unpack(a), p = before.get(t.id); return p ? { ...t, x: lerp(p.x, t.x), y: lerp(p.y, t.y), body: lerpA(p.body, t.body), turret: t.pid === room.myId ? t.turret : lerpA(p.turret, t.turret), vx: t.x - p.x, vy: t.y - p.y } : t; });
+    const tanks = snap.u.map((t: any) => { const p = before?.get(t.id); return p ? { ...t, x: lerp(p.x, t.x), y: lerp(p.y, t.y), body: lerpA(p.body, t.body), turret: t.pid === room.myId ? t.turret : lerpA(p.turret, t.turret), vx: t.x - p.x, vy: t.y - p.y } : t; });
     for (const t of tanks) {
       const m = lastMark.get(t.id);
       if (!m || Math.hypot(m.x - t.x, m.y - t.y) > 9) { lastMark.set(t.id, { x: t.x, y: t.y }); if (m) gTracks.push({ x: t.x, y: t.y, a: t.body, t: snap.t }); }
@@ -492,10 +524,10 @@
     if (gTracks.length > 900) gTracks.splice(0, gTracks.length - 900);
     return (guestW = {
       mission: share.mission, grid: gridCopy.map((r) => r.split('')), tanks, events: [], dirty: false, seq: 0, t: snap.t, tracks: gTracks, shake: snap.sh ?? 0, flag: null,
-      shells: snap.shells.map((s: any[], i: number) => ({ id: i, x: s[0] + s[2] * (k * 0.05), y: s[1] + s[3] * (k * 0.05), vx: s[2], vy: s[3], rocket: !!s[4], team: s[5], heavy: !!s[6], hp: s[7] ?? (s[6] ? HEAVY_HP : 1), b: 0, owner: 0, age: 1 })),
+      shells: snap.shells.map((s: any[], i: number) => ({ id: i, x: s[0] + s[2] * (k * snapDt / 1000), y: s[1] + s[3] * (k * snapDt / 1000), vx: s[2], vy: s[3], rocket: !!s[4], team: s[5], heavy: !!s[6], hp: s[7] ?? (s[6] ? HEAVY_HP : 1), b: 0, owner: 0, age: 1 })),
       mines: snap.mines.map((m: any[], i: number) => ({ id: i, x: m[0], y: m[1], t: m[2], owner: 0, team: 'e' })),
-      booms: snap.booms.map((b: any[]) => ({ x: b[0], y: b[1], t: b[2], big: !!b[3] })), scorch: snap.scorch.map((s: any[]) => ({ x: s[0], y: s[1], r: s[2] })),
-      debris: (snap.debris ?? []).map((d: any[]) => ({ x: d[0], y: d[1], a: d[2], s: d[3], k: d[4] })),
+      booms: snap.booms.map((b: any[]) => ({ x: b[0], y: b[1], t: b[2], big: !!b[3] })), scorch: gScorch,
+      debris: gDebris,
     } as World);
   }
 
@@ -537,16 +569,27 @@
   const bossMax = $derived(share.vs ? BOSS_PLAYER.hp : share.rush ? rushHp(share.rush) * rushBosses(share.rush) : bossHp(bossNo(share.mission)));
   /** my own boss (human boss in 2vs1): flare readiness 0..1 (1 = ready) */
   let flareRdy = $state(-1);
+  /** Tanks alive (their ids, "3,4,9,"): the status bar greys out the others. Written only when it changes. */
+  let aliveKey = $state('');
+  const alive = $derived(new Set(aliveKey.split(',')));
   function render() {
     const w = isHost ? world : guestWorld();
     const lw = !w && practising() ? lobbyW : null;
     const shown = w ?? lw ?? lobbyWorld();
-    const bh = w ? w.tanks.filter((t) => t.kind === 'boss' && t.alive).reduce((a, t) => a + Math.max(1, t.hp ?? 1), 0) : 0; // rush: all bosses together
+    // one pass over the tanks for everything the HUD shows (values are only written when they changed)
+    let bh = 0, an = 0, am = 0, ak = ',';
+    let mb: World['tanks'][number] | undefined;
+    if (w) for (const t of w.tanks) {
+      if (!t.alive) continue;
+      ak += t.id + ',';
+      if (t.kind !== 'boss') continue;
+      bh += Math.max(1, t.hp ?? 1); an += t.armor ?? 0; am += t.armorMax ?? 0; // rush: all bosses together
+      if (t.pid === room.myId) mb = t;
+    }
+    if (w && ak !== aliveKey) aliveKey = ak;
     if (bh !== bossNow) bossNow = bh;
-    const mb = w?.tanks.find((t) => t.kind === 'boss' && t.alive && t.pid === room.myId), fr = mb ? Math.round((1 - (mb.flareCd ?? 0) / FLARE_CD) * 20) / 20 : -1;
+    const fr = mb ? Math.round((1 - (mb.flareCd ?? 0) / FLARE_CD) * 20) / 20 : -1;
     if (fr !== flareRdy) flareRdy = fr;
-    const bosses = w ? w.tanks.filter((t) => t.kind === 'boss' && t.alive) : [];
-    const an = bosses.reduce((a, t) => a + (t.armor ?? 0), 0), am = bosses.reduce((a, t) => a + (t.armorMax ?? 0), 0);
     if (an !== armNow) armNow = an;
     if (am !== armMax) armMax = am;
     if (an > 0 && !armHinted && share.phase === 'play') { armHinted = true; armHint = true; setTimeout(() => (armHint = false), 4200); }
@@ -600,6 +643,7 @@
     { k: 'commander', at: 10, de: ['Schneller und klüger als der Jäger und legt Minen.', 'Lock ihn über deine eigenen Minen, statt ihn zu umkreisen.'], en: ['Faster and smarter than the hunter, and lays mines.', 'Lure it over your own mines instead of circling it.'] },
     { k: 'phantom', at: 11, de: ['Wird unsichtbar und zeigt sich nur kurz, wenn er schiesst.', 'Achte auf seine Kettenspuren am Boden: sie verraten, wo er fährt.'], en: ['Turns invisible and shows itself only when it fires.', 'Watch the tread marks on the floor: they show where it drives.'] },
     { k: 'shadow', at: 13, de: ['Der Schnellste: Raketen, Minen und Ausweichen.', 'Nicht weglaufen. Schiess mehrere Geschosse gleichzeitig, dann hat er kaum Platz zum Ausweichen.'], en: ['The fastest: rockets, mines and dodging.', 'Do not run. Fire several shells at once and it has little room to dodge.'] },
+    { k: 'dozer', at: DOZER_AT, de: ['Pflugpanzer mit Rammschild vorn: frontal ist er kugelfest. Er rammt dich, räumt Minen einfach weg und hält 3 Treffer aus.', 'Schiess von der Seite oder von hinten, vorn prallt alles ab. Lege keine Minen: er rollt drüber und entschärft sie. Warte, bis er an dir vorbeigezogen ist.'], en: ['A plough tank with a ram shield in front: head-on it is bulletproof. It rams you, simply clears mines and takes 3 hits.', 'Shoot it from the side or from behind, everything bounces off the front. Do not lay mines: it rolls over and defuses them. Wait until it has passed you.'] },
   ];
   const BOSS_ENTRY = { k: 'boss' as Kind, at: 5, de: ['Gross, langsam und gepanzert. Hält mehrere Treffer aus, rammt dich, feuert Salven, legt Minen und wehrt mit einem Schutzimpuls Geschosse ab. Kommt jede 5. Mission mit Eskorte.', 'Halt Abstand zum Rammen. Schalte zuerst die Eskorte aus, dann beschiess den Boss, wenn sein Schutzimpuls ruht. Eine Mine zählt doppelt.'] as [string, string], en: ['Big, slow and armoured. Takes several hits, rams you, fires bursts, lays mines and swats shells away with a flare. Comes every 5th mission with an escort.', 'Take out the escort first, keep your distance so it cannot ram you, then shoot the boss while its flare recharges. A mine counts double.'] as [string, string] };
   /** Entries with their numbers: the mission it first shows up in, how far you got (locked until reached), the stat bars and chips */
@@ -607,8 +651,8 @@
     const sp = SPEC[e.k], rate = 2 / (sp.cd[0] + sp.cd[1]);
     return {
       ...e, boss: e.k === 'boss', open: best + 1 >= e.from,
-      speed: sp.speed / 130, fire: Math.min(1, rate / 1.6), hits: e.k === 'boss' ? `${bossHp(0)}-${bossHp(99)}` : '1',
-      chips: [['bounce', L('Abpraller', 'Bounces'), sp.bounce ? '×' + sp.bounce : '0'], ['hit', L('Treffer', 'Hits'), e.k === 'boss' ? `${bossHp(0)}-${bossHp(99)}` : '1'], sp.mines ? ['mine', L('Minen', 'Mines'), '×' + sp.mines] : null, sp.rocket ? ['rocket', L('Rakete', 'Rocket'), '✓'] : null, sp.stealth ? ['stealth', L('Tarnung', 'Stealth'), '✓'] : null].filter(Boolean) as string[][],
+      speed: sp.speed / 130, fire: Math.min(1, rate / 1.6), hits: e.k === 'boss' ? `${bossHp(0)}-${bossHp(99)}` : e.k === 'dozer' ? String(DOZER_HP) : '1',
+      chips: [['bounce', L('Abpraller', 'Bounces'), sp.bounce ? '×' + sp.bounce : '0'], ['hit', L('Treffer', 'Hits'), e.k === 'boss' ? `${bossHp(0)}-${bossHp(99)}` : e.k === 'dozer' ? String(DOZER_HP) : '1'], sp.mines ? ['mine', L('Minen', 'Mines'), '×' + sp.mines] : null, sp.rocket ? ['rocket', L('Rakete', 'Rocket'), '✓'] : null, sp.stealth ? ['stealth', L('Tarnung', 'Stealth'), '✓'] : null].filter(Boolean) as string[][],
     };
   }));
   // the encyclopedia shows the 3D models, rendered once as large pictures; a quiet skeleton shows until they are there,
@@ -652,7 +696,20 @@
   const showGo = $derived(share.phase === 'play' && clock - goAt < 650);
   const lesson = $derived(share.tut ? LESSONS[share.lesson] : null);
   const inGame = $derived(share.phase !== 'lobby' && share.phase !== 'over');
-  const P1 = '#4f7cff';
+  // ---------- status bar: tank icons in the real lacquer of each tank, lost ones greyed out ----------
+  type Seat = [string, string, number, string, number]; // kind, team, side, paint, id (share.roster)
+  const lacquer = (r: Seat) => TANK_PAINT[r[3]]?.body ?? TANK_PAINT[r[0]]?.body ?? '#8a8a8a';
+  /** unknown (no world yet) counts as alive, so the bar never flashes grey */
+  const up = (r: Seat) => !aliveKey || alive.has(String(r[4]));
+  const narrow = $derived(touchUi || boxW <= 560);
+  const crew = $derived((share.roster as Seat[]).filter((r) => r[1] === 'p'));
+  const foeSeats = $derived((share.roster as Seat[]).filter((r) => r[1] !== 'p'));
+  const foeLeft = $derived(foeSeats.filter(up).length);
+  const sideSeats = (sd: number) => (share.roster as Seat[]).filter((r) => r[2] === sd);
+  /** most lives of this run: the ones used up stay in the bar as grey tanks (a bonus life raises it) */
+  let livesCap = $state(3), capRun = -1;
+  $effect(() => { const r = share.run, l = share.lives; untrack(() => { if (r !== capRun) { capRun = r; livesCap = 3; } if (l > livesCap) livesCap = l; }); });
+  const myCol = $derived(TANK_PAINT[myKey]?.body ?? '#0d6bff');
   // ---------- cards between missions and at the end: one primary action (Enter), one calm secondary (Esc where harmless) ----------
   type IconName = ComponentProps<typeof TankIcon>['name'];
   type CardAct = { p: string; pi: IconName; pf: () => void; pOff?: boolean; s?: string; si?: IconName; sf?: () => void; esc?: boolean };
@@ -834,13 +891,24 @@
         {#if inGame}
           <div class="infobar" class:touch={touchUi}>
             {#if share.vs}
-              <span>{touchUi ? 'R' : L('Runde', 'Round')} {share.vs.round}</span>
-              {#each share.vs.keys as ks, s}<span class="side" aria-label={sideName(s)}>{#each ks as k}<i class="dot" style="background:{TANK_PAINT[k]?.body}"></i>{/each}<b>{share.vs.wins[s]}</b></span>{/each}
+              <span class="pill"><span class="k">{touchUi ? 'R' : L('Runde', 'Round')}</span><b class="n">{share.vs.round}</b></span>
+              {#each share.vs.keys as _, s}<span class="pill side" role="group" aria-label="{sideName(s)}: {share.vs.wins[s]}">{#each sideSeats(s) as r (r[4])}<MiniTank color={lacquer(r)} lost={!up(r)} />{/each}<b class="n">{share.vs.wins[s]}</b></span>{/each}
             {:else}
-            <span class="lives">{#if share.tut}<b><TankIcon name="target" size={14} /> {share.lesson + 1}/{LESSONS.length}</b>{:else if touchUi || share.lives > 4}<MiniTank color={P1} /><span class="x">×{share.lives}</span>{:else}{#each Array(Math.max(0, share.lives)) as _, i (i)}<MiniTank color={P1} />{/each}{/if}</span>
-            {#if !share.tut}<span>{share.rush ? (touchUi ? 'W' : L('Welle', 'Wave')) : touchUi ? 'M' : 'Mission'} {share.mission + 1}</span>{/if}
-            {#if !lesson || lesson.goal === 'kill'}<span>{#if touchUi}<TankIcon name="target" size={14} label={L('Gegner', 'Enemies')} />{:else}{L('Gegner', 'Enemies')}{/if} {share.left}/{share.enemies}</span>{/if}
-            {#if myStake}<span class="gold">{L('Wert', 'Worth')} {fmt(value(myStake))}</span>{/if}
+              <span class="pill" role="group" aria-label={share.tut ? L('Übung', 'Lesson') : L(`Leben: ${share.lives}`, `Lives: ${share.lives}`)}>
+                {#if share.tut}<TankIcon name="target" size={14} /><b class="n">{share.lesson + 1}<i>/{LESSONS.length}</i></b>
+                {:else if livesCap > (narrow ? 3 : 5)}<MiniTank color={myCol} /><b class="n">×{share.lives}</b>
+                {:else}{#each Array(livesCap) as _, i (i)}<MiniTank color={myCol} lost={i >= share.lives} />{/each}{/if}
+              </span>
+              {#if crew.length > 1}<span class="pill" role="group" aria-label={L('Team', 'Team')}>{#each crew as r (r[4])}<MiniTank color={lacquer(r)} lost={!up(r)} />{/each}</span>{/if}
+              {#if !share.tut}<span class="pill"><span class="k">{share.rush ? (touchUi ? 'W' : L('Welle', 'Wave')) : touchUi ? 'M' : 'Mission'}</span><b class="n">{share.mission + 1}</b></span>{/if}
+              {#if !lesson || lesson.goal === 'kill'}
+                <span class="pill" role="group" aria-label="{L('Gegner', 'Enemies')} {foeLeft}/{share.enemies}">
+                  {#if touchUi}<TankIcon name="target" size={14} />{:else}<span class="k">{L('Gegner', 'Enemies')}</span>{/if}
+                  {#if foeSeats.length > 0 && foeSeats.length <= (narrow ? ICONS_MAX_NARROW : ICONS_MAX)}{#each foeSeats as r (r[4])}<MiniTank color={lacquer(r)} lost={!up(r)} />{/each}{/if}
+                  <b class="n">{foeLeft}<i>/{share.enemies}</i></b>
+                </span>
+              {/if}
+              {#if myStake}<span class="pill gold"><span class="k">{L('Wert', 'Worth')}</span><b class="n">{fmt(value(myStake))}</b></span>{/if}
             {/if}
           </div>
         {/if}
@@ -1081,19 +1149,21 @@
   .bgmctl:hover input, .bgmctl:focus-within input, .bgmctl.open input { width: 84px; opacity: 1; }
   .bgmctl button.vol { width: 28px; height: 34px; border-radius: 10px; }
   .bgmctl button.vol[aria-expanded='true'] { border-color: #f6cf86; }
-  .infobar { position: absolute; left: 50%; bottom: 6px; translate: -50% 0; width: max-content; max-width: calc(100% - 16px); display: flex; flex-wrap: nowrap; justify-content: center; align-items: center; height: 28px; box-sizing: border-box; padding: 0 12px; border: 1px solid rgba(255,228,184,.22); border-radius: 9px; background: rgba(32,20,12,.72); backdrop-filter: blur(8px); color: #fff3df; font-weight: 600; font-size: 0.82rem; box-shadow: 0 4px 12px rgba(0,0,0,.3), inset 0 1px 0 rgba(246,207,134,.35); pointer-events: none; z-index: 2; }
-  .infobar > span { display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; }
-  .infobar > span + span::before { content: '·'; margin: 0 8px; opacity: .6; font-weight: 700; }
-  .infobar .gold { color: #f2c06b; font-family: 'Geist Mono Variable', monospace; }
-  .infobar .x { margin-left: 3px; }
-  .infobar .side { gap: 3px; }
-  .infobar .dot { width: 10px; height: 10px; border-radius: 50%; box-shadow: 0 0 0 1.5px rgba(255,243,223,.85); }
-  .infobar .side b { margin-left: 2px; font-family: 'Geist Mono Variable', monospace; }
-  .infobar.touch :global(svg.mt) { width: 20px; height: 15px; }
+  /* status bar: separate glass pills, tank icons in the lacquer of their tank, numbers tabular */
+  .infobar { position: absolute; left: 50%; bottom: 8px; translate: -50% 0; width: max-content; max-width: calc(100% - 16px); display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px; color: #fff3df; font-size: 0.84rem; pointer-events: none; z-index: 2; }
+  .pill { display: inline-flex; align-items: center; gap: 5px; height: 30px; box-sizing: border-box; padding: 0 12px; border-radius: 999px; white-space: nowrap; border: 1px solid rgba(255,243,223,.2); background: linear-gradient(180deg, rgba(255,255,255,.12), rgba(255,255,255,0) 60%), rgba(24,15,9,.66); backdrop-filter: blur(10px) saturate(1.3); box-shadow: 0 4px 14px rgba(0,0,0,.32), inset 0 1px 0 rgba(255,255,255,.22); font-variant-numeric: tabular-nums; }
+  .pill .k { font-size: .66rem; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; color: rgba(255,243,223,.62); }
+  .pill .n { font-family: 'Geist Mono Variable', monospace; font-weight: 700; font-size: .95rem; font-variant-numeric: tabular-nums; }
+  .pill .n i { font-style: normal; font-weight: 500; opacity: .55; }
+  .pill.gold .n { color: #f2c06b; }
+  .pill.side .n { margin-left: 3px; padding-left: 7px; border-left: 1px solid rgba(255,243,223,.22); }
+  .pill :global(svg.mt) { width: 24px; height: 17px; animation: none; }
+  .pill :global(svg.mt.lost) { opacity: .3; }
   /* touch: joystick and mine button sit in the bottom corners, the music/full-screen buttons top right */
-  .infobar.touch { bottom: auto; top: 10px; left: 10px; translate: none; max-width: calc(100% - 110px); }
-  .stage.full .infobar { font-size: 0.92rem; height: 32px; }
-  @media (max-width: 560px) { .infobar { font-size: 0.72rem; height: 24px; padding: 0 8px; border-radius: 8px; } .infobar > span + span::before { margin: 0 5px; } .infobar :global(svg) { height: 12px; width: auto; } .stage.full .infobar { font-size: 0.82rem; height: 26px; } }
+  .infobar.touch { bottom: auto; top: 10px; left: 10px; translate: none; max-width: calc(100% - 184px); justify-content: flex-start; gap: 4px; }
+  .infobar.touch .pill :global(svg.mt) { width: 18px; height: 13px; }
+  .stage.full .infobar { font-size: 0.94rem; } .stage.full .pill { height: 34px; }
+  @media (max-width: 560px) { .infobar { font-size: 0.74rem; gap: 4px; } .pill { height: 26px; padding: 0 9px; gap: 4px; } .pill .n { font-size: .84rem; } .pill :global(svg.mt) { width: 17px; height: 12px; } .pill :global(svg) { height: 12px; } .stage.full .pill { height: 28px; } }
   .lesson { position: absolute; left: 50%; top: 56px; translate: -50% 0; width: min(560px, 86%); box-sizing: border-box; display: grid; gap: 2px; padding: 12px 16px 10px; border-radius: 14px; border: 1px solid rgba(255,228,184,.22); background: rgba(32,20,12,.78); backdrop-filter: blur(10px); color: #fff3df; box-shadow: 0 14px 30px -10px rgba(0,0,0,.6), inset 0 3px 0 #f0c98a; text-align: center; pointer-events: none; z-index: 2; }
   .lesson b { font-size: 1rem; } .lesson span { font-size: 0.88rem; color: #e6cfa8; }
   .count { position: absolute; inset: 0; display: grid; place-items: center; font: 800 clamp(5rem, 16vw, 11rem) 'Geist Variable', system-ui, sans-serif; color: #f6cf86; text-shadow: 0 6px 0 #3a2310, 0 0 40px rgba(255,180,90,.45); pointer-events: none; -webkit-text-stroke: 4px #3a2310; paint-order: stroke fill; }

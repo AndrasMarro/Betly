@@ -11,8 +11,8 @@
 //        └─ gun (recoils along its own axis): sleeve, barrel, muzzle ring, dark bore
 // Game angles turn x towards y (screen down = +z), so a model facing +X is turned by -angle around Y.
 import type * as THREE_NS from 'three';
-import { SPEC, TANK_R, BOSS_R, SCOUT_R, type Kind } from '../../games/tanks';
-import { TANK, TANK_PAINT, BOSS, SCOUT, FLARE, WOUND, type TankPaint } from './theme';
+import { SPEC, TANK_R, BOSS_R, SCOUT_R, radiusOf, type Kind } from '../../games/tanks';
+import { TANK, TANK_PAINT, BOSS, SCOUT, FLARE, WOUND, DOZER, type TankPaint } from './theme';
 import { maskByHoles } from './materials';
 
 type THREE = typeof THREE_NS;
@@ -45,6 +45,9 @@ export type TankModel = {
   dispose(): void;
 };
 
+/** Size of a model against an ordinary tank: the boss and the scout by the game's hit circles, the dozer by its own (and DOZER.scale). */
+export const kindSize = (kind: string) => (kind === 'boss' ? BOSS_R / TANK_R : kind === 'scout' ? SCOUT_R / TANK_R : kind === 'dozer' ? (radiusOf({ kind: 'dozer' }) / TANK_R) * DOZER.scale : 1);
+
 /** Where the gun's muzzle ends, measured from the tank's centre, and how high it is (scene units). */
 export function gunGeometry() {
   return { muzzle: (TANK.turretRadius * 0.7 + TANK.barrelLength + 0.03) * TANK.scale, height: TANK.barrelHeight * TANK.scale };
@@ -71,7 +74,7 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGeome
     fenderSlim: keep(new RoundedBoxGeometry(K.trackLength * 0.97, 0.03, K.trackWidth * SCOUT.belt + 0.04, 2, 0.012)),
     skirt: keep(new RoundedBoxGeometry(K.trackLength * 0.76, 0.085, 0.03, 2, 0.012)),
     tub: keep(new THREE.BoxGeometry(K.trackLength * 0.86, 0.14, K.trackGap - K.trackWidth + 0.02)),
-    hull: keep(hullGeometry(THREE)),
+    hull: keep(hullGeometry(THREE, K.hullLength, K.hullWidth, K.hullTop)),
     stripe: keep(new THREE.BoxGeometry(xs * 1.3, 0.028, 0.012)),
     slat: keep(new THREE.BoxGeometry(0.035, 0.016, K.hullWidth * 0.5)),
     lamp: keep(axisX(new THREE.CylinderGeometry(0.034, 0.038, 0.03, 14))),
@@ -173,6 +176,75 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGeome
     c.fillStyle = '#ffc81a'; c.fillRect(0, 0, 64, 16); c.fillStyle = '#22232a';
     for (let x = -16; x < 80; x += 16) { c.beginPath(); c.moveTo(x, 16); c.lineTo(x + 8, 16); c.lineTo(x + 16, 0); c.lineTo(x + 8, 0); c.fill(); }
   }));
+  hazardTex.wrapS = hazardTex.wrapT = THREE.RepeatWrapping; // (the dozer's blade repeats the stripes across it)
+
+  // the dozer's own parts, built when the first one is made: heavy belts and fenders, the broad hull, the curved blade (face with warning stripes, body, bands, ribs), push arms, rams, stacks
+  let dozerGeo: ReturnType<typeof makeDozerGeo> | null = null;
+  function makeDozerGeo() {
+    const D = DOZER, P = D.parts, B = D.blade, nu = 28, nv = 8, hw = B.width / 2;
+    const prof = (t: number) => [B.reach - B.curl * 4 * t * (1 - t), 0.04 + t * B.height]; // the blade's section: the cutting edge and the top lip reach forward, the face between them is hollowed back
+    const pt = (u: number, t: number, off: number): [number, number, number] => { const z = u * hw, p = prof(t); return [p[0] + B.bend * z * z + off, p[1], z]; }; // u in -1..1 across, t in 0..1 up
+    const mesh = (pos: number[], uv?: number[]) => {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      g.setAttribute('uv', new THREE.Float32BufferAttribute(uv ?? new Array((pos.length / 3) * 2).fill(0), 2));
+      g.computeVertexNormals();
+      return keep(g);
+    };
+    type P3 = [number, number, number];
+    /** Quads with a hint of where they face (x, y, z): one that comes out the wrong way round is turned over. */
+    const quads = (list: [P3, P3, P3, P3, P3][]) => list.flatMap(([a, b, c, d, h]) => {
+      const n = [(b[1] - a[1]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[1] - a[1]), (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]), (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])];
+      return n[0] * h[0] + n[1] * h[1] + n[2] * h[2] >= 0 ? [...a, ...b, ...c, ...a, ...c, ...d] : [...a, ...d, ...c, ...a, ...c, ...b];
+    });
+    const X: P3 = [1, 0, 0], NX: P3 = [-1, 0, 0], Y: P3 = [0, 1, 0], NY: P3 = [0, -1, 0], Z: P3 = [0, 0, 1], NZ: P3 = [0, 0, -1];
+    const off = B.thick, lift = 0.016;
+    // face: a grid facing +x; uv = stripes (from the position: B.stripes across, square cells)
+    const face: number[] = [], faceUv: number[] = [];
+    for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
+      const u0 = -1 + (2 * i) / nu, u1 = -1 + (2 * (i + 1)) / nu, t0 = j / nv, t1 = (j + 1) / nv;
+      face.push(...quads([[pt(u0, t0, 0), pt(u1, t0, 0), pt(u1, t1, 0), pt(u0, t1, 0), X]]));
+    }
+    for (let i = 0; i < face.length; i += 3) faceUv.push(((face[i + 2] / hw + 1) / 2) * (B.stripes / 4), ((face[i + 1] - 0.04) / (B.width / B.stripes)));
+    // body: the back, the top and bottom edge, the two ends
+    const strips: [P3, P3, P3, P3, P3][] = [];
+    for (let i = 0; i < nu; i++) {
+      const u0 = -1 + (2 * i) / nu, u1 = -1 + (2 * (i + 1)) / nu;
+      for (let j = 0; j < nv; j++) { const t0 = j / nv, t1 = (j + 1) / nv; strips.push([pt(u0, t0, -off), pt(u1, t0, -off), pt(u1, t1, -off), pt(u0, t1, -off), NX]); }
+      strips.push([pt(u0, 1, 0), pt(u0, 1, -off), pt(u1, 1, -off), pt(u1, 1, 0), Y]);
+      strips.push([pt(u0, 0, 0), pt(u1, 0, 0), pt(u1, 0, -off), pt(u0, 0, -off), NY]);
+    }
+    for (let j = 0; j < nv; j++) {
+      const t0 = j / nv, t1 = (j + 1) / nv;
+      strips.push([pt(1, t0, 0), pt(1, t1, 0), pt(1, t1, -off), pt(1, t0, -off), Z]);
+      strips.push([pt(-1, t0, 0), pt(-1, t1, 0), pt(-1, t1, -off), pt(-1, t0, -off), NZ]);
+    }
+    // raised pieces on the face: a band across the whole width between t0 and t1 (cutting edge, top lip) and vertical ribs between u0 and u1
+    const raised: [P3, P3, P3, P3, P3][] = [];
+    const band = (t0: number, t1: number) => { for (let i = 0; i < nu; i++) { const u0 = -1 + (2 * i) / nu, u1 = -1 + (2 * (i + 1)) / nu; raised.push([pt(u0, t0, lift), pt(u1, t0, lift), pt(u1, t1, lift), pt(u0, t1, lift), X], [pt(u0, t1, 0), pt(u0, t1, lift), pt(u1, t1, lift), pt(u1, t1, 0), Y], [pt(u0, t0, 0), pt(u0, t0, lift), pt(u1, t0, lift), pt(u1, t0, 0), NY]); } };
+    band(0, 0.12); band(0.9, 1);
+    const rib = (u0: number, u1: number) => {
+      for (let j = 0; j < nv; j++) {
+        const t0 = j / nv, t1 = (j + 1) / nv;
+        raised.push([pt(u0, t0, lift), pt(u1, t0, lift), pt(u1, t1, lift), pt(u0, t1, lift), X], [pt(u1, t0, 0), pt(u1, t1, 0), pt(u1, t1, lift), pt(u1, t0, lift), Z], [pt(u0, t0, 0), pt(u0, t1, 0), pt(u0, t1, lift), pt(u0, t0, lift), NZ]);
+      }
+      raised.push([pt(u0, 1, 0), pt(u0, 1, lift), pt(u1, 1, lift), pt(u1, 1, 0), Y]);
+    };
+    for (let k = 0; k < B.ribs; k++) { const c = -1 + (2 * k + 1) / B.ribs; rib(c - 0.045, c + 0.045); }
+    return {
+      belt: keep(new RoundedBoxGeometry(K.trackLength * 1.06, K.trackHeight, D.belt, 3, D.belt * 0.45)),
+      fender: keep(new RoundedBoxGeometry(K.trackLength * 1.02, P.fender.thick, D.belt + P.fender.wider, 2, 0.012)),
+      plate: keep(new RoundedBoxGeometry(...P.skirt.plate, 2, 0.012)),
+      tub: keep(new THREE.BoxGeometry(K.trackLength * 0.86, P.tub.height, D.gap - D.belt + P.tub.wider)),
+      hull: keep(hullGeometry(THREE, D.hull.length, D.hull.width, D.hull.top)),
+      face: mesh(face, faceUv), body: mesh(quads(strips)), trim: mesh(quads(raised)),
+      arm: keep(new RoundedBoxGeometry(...P.arm.size, 2, 0.02)),
+      ram: keep(axisX(new THREE.CylinderGeometry(P.ram.r, P.ram.r, P.ram.len, 12))), rod: keep(axisX(new THREE.CylinderGeometry(P.ram.rodR, P.ram.rodR, P.ram.rodLen, 8))),
+      bracket: keep(new RoundedBoxGeometry(...P.bracket.size, 1, 0.015)),
+      stack: keep(new THREE.CylinderGeometry(P.stack.r[0], P.stack.r[1], P.stack.len, 12)), cap: keep(new THREE.CylinderGeometry(...P.stack.cap, 12)),
+      guard: keep(new RoundedBoxGeometry(...P.guard.size, 2, 0.02)), // armoured visor over the engine deck behind the turret
+    };
+  }
 
   // ---------- materials: one set per paint, shared by every tank wearing it (clear coat only on the lacquered parts) ----------
   type Pal = { mats: THREE_NS.Material[]; body: THREE_NS.Material; bodyFacets: THREE_NS.Material; shade: THREE_NS.Material; shadeFacets: THREE_NS.Material; trim: THREE_NS.Material; hazard: THREE_NS.Material; rubber: THREE_NS.Material; barrel: THREE_NS.Material; steel: THREE_NS.Material; gun: THREE_NS.Material; dark: THREE_NS.Material; lamp: THREE_NS.Material; lens: THREE_NS.Material; skirt: THREE_NS.Material; accent: THREE_NS.Material };
@@ -185,7 +257,7 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGeome
     const lensColor = paint.deco === 'spikes' || paint.deco === 'boss' ? '#ff3355' : paint.deco === 'ghost' ? '#b79bff' : K.lens;
     return {
       mats, body, bodyFacets: plastic(paint.body, true), shade: plastic(paint.shade), shadeFacets: plastic(paint.shade, true), trim: plastic(paint.trim),
-      hazard: paint.deco === 'boss' ? mat(new THREE.MeshStandardMaterial({ map: hazardTex, roughness: 0.45 })) : body, // warning stripes (boss bumpers)
+      hazard: paint.deco === 'boss' || paint.deco === 'plough' ? mat(new THREE.MeshStandardMaterial({ map: hazardTex, roughness: 0.45 })) : body, // warning stripes (boss bumpers)
       rubber: mat(new THREE.MeshStandardMaterial({ color: K.rubber.color, roughness: K.rubber.roughness })),
       barrel: mat(new THREE.MeshStandardMaterial({ color: K.barrel.color, roughness: K.barrel.roughness, metalness: K.barrel.metalness })),
       steel: mat(new THREE.MeshStandardMaterial({ color: K.steel.color, roughness: K.steel.roughness, metalness: K.steel.metalness, flatShading: true })),
@@ -208,7 +280,10 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGeome
     const spec = (SPEC as Record<string, (typeof SPEC)[Kind] | undefined>)[kind], key = paintKey && TANK_PAINT[paintKey] ? paintKey : kind;
     const paint: TankPaint = TANK_PAINT[key] ?? TANK_PAINT.patrol;
     // the phantom fades and the boss flashes, so they need materials of their own; everybody else shares the set of their paint
-    const boss = kind === 'boss', scout = kind === 'scout', own = !!spec?.stealth || boss;
+    const boss = kind === 'boss', scout = kind === 'scout', dozer = kind === 'dozer', own = !!spec?.stealth || boss;
+    const DZ = DOZER, dz = dozer ? (dozerGeo ??= makeDozerGeo()) : null;
+    const gz = dozer ? DZ.gap / 2 : K.trackGap / 2, top = dozer ? DZ.hull.top : K.hullTop; // (this tank's track centre and deck height: the dozer is broader and taller)
+    const hx = (dozer ? DZ.hull.length : K.hullLength) / 2, hw = dozer ? DZ.hull.width : K.hullWidth; // half length and width of its hull
     let pal = own ? undefined : palettes.get(key);
     if (!pal) { pal = palette(paint); if (!own) palettes.set(key, pal); }
     const mats: THREE_NS.Material[] = own ? [...pal.mats] : []; // what this tank owns (and fades)
@@ -219,11 +294,12 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGeome
     mats.push(belt);
 
     const root = new THREE.Group();
-    root.scale.setScalar(K.scale * (boss ? BOSS_R / TANK_R : scout ? SCOUT_R / TANK_R : 1)); // the boss is as much bigger and the scout as much smaller as the game's hit circle
+    root.scale.setScalar(K.scale * kindSize(kind)); // the boss is as much bigger and the scout as much smaller as the game's hit circle
     if (scout) root.scale.y *= SCOUT.flat; // and the scout sits low
     const shadowMat = own ? newShadow() : sharedShadow;
     const decal = new THREE.Mesh(shadowGeo, shadowMat);
     decal.position.y = 0.006; decal.renderOrder = 2;
+    if (dozer) decal.scale.set(1.12, 1, 1.2);
     root.add(decal);
     const meshes: THREE_NS.Mesh[] = []; // built one by one, then merged per material at the end (see "merge" below): few draw calls
     const add = (geo: THREE_NS.BufferGeometry, m: THREE_NS.Material, x: number, y: number, z: number, parent: THREE_NS.Object3D = root) => {
@@ -234,10 +310,10 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGeome
     // the tyres are round and stay put; hubs, sprockets and their bolts turn, so they are instanced (three draws for all of them) and turned together
     type Spin = { x: number; y: number; z: number; ox: number }; // centre and the offset of a bolt from the axle
     const hubs: Spin[] = [], sprockets: Spin[] = [], bolts: Spin[] = [];
-    const th = K.trackHeight, tw = scout ? K.trackWidth * SCOUT.belt : K.trackWidth;
+    const th = K.trackHeight, tw = scout ? K.trackWidth * SCOUT.belt : dozer ? DZ.belt : K.trackWidth;
     for (const side of [-1, 1]) {
       const z = side * gz, out = side * (gz + tw / 2 + 0.004);
-      add(scout ? G.beltSlim : G.belt, belt, 0, th / 2 + 0.004, z);
+      add(dz ? dz.belt : scout ? G.beltSlim : G.belt, belt, 0, th / 2 + 0.004, z);
       for (let i = 0; i < K.wheels; i++) {
         const x = -K.trackLength * 0.32 + (i * K.trackLength * 0.64) / Math.max(1, K.wheels - 1), y = K.wheelRadius + 0.03;
         add(G.tire, rubber, x, y, out);
@@ -247,8 +323,15 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGeome
         const x = end * K.trackLength * 0.44, y = th * 0.56;
         sprockets.push({ x, y, z: out, ox: 0 }); bolts.push({ x, y, z: out + side * 0.004, ox: K.wheelRadius * 0.5 });
       }
-      add(scout ? G.fenderSlim : G.fender, shade, 0, th + 0.025, z);
-      add(G.skirt, skirtMat, -0.02, th - 0.015, side * (gz + tw / 2 + 0.03));
+      add(dz ? dz.fender : scout ? G.fenderSlim : G.fender, shade, 0, th + 0.025, z);
+      if (dz) { // the heavy skirt: armour plates along each belt, bolted on, the lower part of the wheels shows beneath
+        const SK = DZ.parts.skirt;
+        for (let i = 0; i < SK.count; i++) {
+          const px = SK.x0 + i * SK.step, pz = side * (gz + tw / 2 + SK.out);
+          add(dz.plate, shade, px, th + SK.y, pz);
+          for (const rx of SK.rivets) { const r = add(G.rivet, steel, px + rx, th + SK.y, pz + side * SK.rivetOut); r.castShadow = false; if (side < 0) r.rotation.y = Math.PI; }
+        }
+      } else add(G.skirt, skirtMat, -0.02, th - 0.015, side * (gz + tw / 2 + 0.03));
     }
     const spinMeshes = ([[G.hub, steel, hubs], [G.sprocket, steel, sprockets], [G.bolt, gun, bolts]] as const).map(([geo, m, list]) => {
       const im = new THREE.InstancedMesh(geo, m, list.length); im.frustumCulled = false; im.receiveShadow = true; root.add(im);
@@ -267,20 +350,21 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGeome
     turnWheels();
 
     // ---------- hull ----------
-    add(G.tub, shade, 0, 0.17, 0);
-    add(G.hull, body, 0, 0, 0);
+    add(dz ? dz.tub : G.tub, shade, 0, 0.17, 0);
+    add(dz ? dz.hull : G.hull, body, 0, 0, 0);
     for (const side of [-1, 1]) {
-      add(G.stripe, trim, -0.03, top - 0.05, side * (K.hullWidth / 2 + 0.004));
+      add(G.stripe, trim, -0.03, top - 0.05, side * (hw / 2 + 0.004));
+      if (dozer) { add(G.lamp, lamp, hx * 0.55, top + 0.03, side * hw * 0.34); continue; } // work lights on the front of the deck (the glacis is behind the blade)
       add(G.lamp, lamp, xs * 0.79, K.trackHeight + 0.085, side * K.hullWidth * 0.32).rotation.z = 1.25; // flat on the glacis
       add(G.exhaust, gun, -xs - 0.015, 0.33, side * 0.15);
     }
     // rivets and panel lines on both hull sides
     for (const side of [-1, 1]) {
-      const zf = side * (K.hullWidth / 2 + 0.002);
+      const zf = side * (hw / 2 + 0.002);
       for (const x of [-0.34, -0.22, -0.1, 0.02, 0.14]) { const r = add(G.rivet, steel, x, 0.29, zf); r.castShadow = false; if (side < 0) r.rotation.y = Math.PI; }
       for (const x of [-0.28, -0.16, -0.04, 0.08]) add(G.panel, shade, x, 0.325, zf).castShadow = false;
     }
-    for (let i = 0; i < 3; i++) add(G.slat, shade, -xs * 0.62 + i * 0.065, top + 0.009, 0);
+    for (let i = 0; i < 3; i++) add(G.slat, shade, -hx * 0.62 + i * 0.065, top + 0.009, 0);
 
     // ---------- turret ----------
     const turret = new THREE.Group(); turret.position.y = top; root.add(turret);
@@ -300,14 +384,14 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGeome
     add(G.mast, gun, -R * 0.62, topY + 0.15, -R * 0.42, turret);
     add(G.tip, trim, -R * 0.62, topY + 0.33, -R * 0.42, turret);
     const gy = K.barrelHeight - top, start = R * 0.7; // the barrel starts inside the mantlet
-    add(boss ? G.bossMantlet : G.mantlet, shade, R * 0.92, gy, 0, turret);
+    add(boss || dozer ? G.bossMantlet : G.mantlet, shade, R * 0.92, gy, 0, turret);
     const gunGroup = new THREE.Group(); gunGroup.position.y = gy; turret.add(gunGroup);
     // the boss's muzzle rings glow after a heavy shot (own material, driven by heat())
     const AR = BOSS.armor, hot = boss ? new THREE.MeshStandardMaterial({ color: K.gunMetal.color, roughness: K.gunMetal.roughness, metalness: K.gunMetal.metalness, emissive: AR.heat.color, emissiveIntensity: 0 }) : null;
     if (hot) mats.push(hot);
     const rocket = !!spec?.rocket && kind !== 'sniper';
-    const barrel = boss ? G.bossBarrel : scout ? G.thinBarrel : kind === 'sniper' ? G.longBarrel : rocket ? G.fatBarrel : G.barrel;
-    const bl = boss ? 0.3 : kind === 'sniper' ? K.barrelLength * 1.18 : rocket ? K.barrelLength * 0.85 : K.barrelLength; // (the boss' thick gun ends where its shells start: 0.8 tiles out)
+    const barrel = boss ? G.bossBarrel : scout ? G.thinBarrel : kind === 'sniper' ? G.longBarrel : rocket || dozer ? G.fatBarrel : G.barrel;
+    const bl = boss ? 0.3 : dozer ? K.barrelLength * 0.85 : kind === 'sniper' ? K.barrelLength * 1.18 : rocket ? K.barrelLength * 0.85 : K.barrelLength; // (the boss' thick gun ends where its shells start: 0.8 tiles out)
     if (!boss) add(G.sleeve, gun, R * 0.92 + 0.1, 0, 0, gunGroup);
     add(barrel, barrelMat, start + bl / 2, 0, 0, gunGroup);
     add(boss ? G.bossMuzzle : G.muzzle, hot ?? gun, start + bl - (boss ? 0.03 : 0), 0, 0, gunGroup);
@@ -348,6 +432,21 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGeome
         add(G.lampBase, gun, FLARE.lamp.at[0], topY + 0.03, FLARE.lamp.at[1], turret);
         add(G.flareLamp, lampMat, FLARE.lamp.at[0], topY + 0.045, FLARE.lamp.at[1], turret);
       }
+    }
+    if (d === 'plough' && dz) { // the blade with its arms and rams, two stacks, armour on the turret and the deck
+      add(dz.face, hazard, 0, 0, 0); // yellow/black warning stripes
+      add(dz.body, gun, 0, 0, 0); add(dz.trim, gun, 0, 0, 0); // the steel back and edges, the cutting edge, the top lip and the ribs
+      const P = DZ.parts;
+      for (const side of [-1, 1]) {
+        add(dz.arm, gun, P.arm.at[0], P.arm.at[1], side * (hw / 2 - P.arm.inset)); // push arms from the hull to the blade
+        add(dz.bracket, shade, P.bracket.at[0], P.bracket.at[1], side * P.bracket.at[2]);
+        add(dz.ram, steel, P.ram.at[0], P.ram.at[1], side * P.ram.at[2]).rotation.z = P.ram.tilt; add(dz.rod, steel, P.ram.rod[0], P.ram.rod[1], side * P.ram.at[2]).rotation.z = P.ram.tilt; // hydraulic rams
+        add(dz.stack, gun, P.stack.at[0], top + P.stack.rise, side * P.stack.at[1]); add(dz.cap, steel, P.stack.at[0], top + P.stack.capRise, side * P.stack.at[1]); // exhaust stacks
+        add(G.bossCheek, bodyFacets, R * 0.42, 0.045 + 0.12, side * R * 0.98, turret).rotation.y = -side * 0.45; // turret cheeks
+        add(G.bossDeck, body, P.deck.x, top + P.deck.rise, side * P.deck.z); // plates on the engine deck
+      }
+      add(dz.guard, shade, P.guard.at, top + P.guard.rise, 0); // visor over the engine
+      add(G.bossBustle, shade, -R * 1.0, 0.045 + 0.11, 0, turret);
     }
     if (d === 'dart') { // wedge nose, two leaning whip antennas with bright tips and two racing stripes
       add(G.spike, shade, xs + 0.02, 0.3, 0).scale.set(...SCOUT.wedge);
@@ -531,8 +630,8 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGeome
 }
 
 /** Upper hull seen from the side (sloped glacis in front, short slope at the back), extruded across with bevels. */
-function hullGeometry(THREE: THREE) {
-  const K = TANK, xs = K.hullLength / 2, top = K.hullTop, bev = 0.03, base = K.trackHeight + 0.01;
+function hullGeometry(THREE: THREE, length: number, width: number, top: number) {
+  const K = TANK, xs = length / 2, bev = 0.03, base = K.trackHeight + 0.01;
   const s = new THREE.Shape();
   s.moveTo(-xs + bev, base);
   s.lineTo(xs - 0.03 - bev, base);
@@ -541,7 +640,7 @@ function hullGeometry(THREE: THREE) {
   s.lineTo(-xs * 0.84, top - bev);
   s.lineTo(-xs + bev, top - 0.08);
   s.lineTo(-xs + bev, base);
-  const depth = K.hullWidth - 2 * bev;
+  const depth = width - 2 * bev;
   const g = new THREE.ExtrudeGeometry(s, { depth, bevelEnabled: true, bevelSize: bev, bevelThickness: bev, bevelSegments: 3 });
   g.translate(0, 0, -depth / 2);
   return g;
