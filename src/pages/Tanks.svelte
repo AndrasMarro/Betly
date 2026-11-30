@@ -17,7 +17,7 @@
   import { createView, tankPictures, type View3D } from '../lib/tanks3d';
   import { wallet, settle, stake as takeStake, fmt, settings } from '../lib/state.svelte';
   import { sfx, treads } from '../lib/sfx';
-  import { bgm, startBgm, stopBgm, setBgmLevel, duckBgm } from '../lib/tanks3d/bgm.svelte';
+  import { bgm, startBgm, stopBgm, setBgmLevel, duckBgm, alignBeat, beatMs, countMs, COUNT_BEATS } from '../lib/tanks3d/bgm.svelte';
 
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
   const saved = (() => { try { return JSON.parse(localStorage.getItem('betly:tanks') || '{}'); } catch { return {}; } })();
@@ -75,22 +75,22 @@
     setPhase('count');
   }
   function setPhase(p: Phase) { share.phase = p; phaseAt = performance.now(); onPhase(); push(); }
-  // countdown 3 · 2 · 1 · go, with a tick on every number
-  const COUNT = 2.25;
+  // countdown 3 · 2 · 1 · ready, one beat of the march each (host and guest use the same formula), "Go" on the next beat
   let lastBeat = -1;
-  const beat = $derived(share.phase === 'count' ? Math.floor((clock - phaseAt) / 750) : -1);
-  $effect(() => { if (beat >= 0 && beat !== lastBeat) { lastBeat = beat; untrack(() => sfx('tick')); } if (beat < 0) lastBeat = -1; });
+  const beat = $derived(share.phase === 'count' ? Math.floor((clock - phaseAt) / beatMs()) : -1);
+  $effect(() => { if (beat >= 0 && beat !== lastBeat) { lastBeat = beat; untrack(() => { sfx('drill'); if (beat === COUNT_BEATS - 1) setTimeout(() => sfx('drill'), beatMs() / 2); }); } if (beat < 0) lastBeat = -1; });
   let goAt = $state(0);
   function onPhase() {
-    if (share.phase === 'play') { goAt = performance.now(); sfx('big'); }
+    if (share.phase === 'count') alignBeat(phaseAt); // a beat of the march falls on the start of the countdown
+    if (share.phase === 'play') { goAt = performance.now(); sfx('drillgo'); }
     if (share.phase === 'clear' && !share.tut) { sfx('fanfare'); duckFor(1800); }
     if (share.phase === 'boom') { setTimeout(() => sfx('defeat'), 350); duckFor(2200); }
-    if (share.phase !== 'play') hum?.set(0);
+    if (share.phase !== 'play') stopHum();
   }
   function tick(dt: number) {
     if (!world) return;
     const now = performance.now();
-    if (share.phase === 'count' && now - phaseAt > COUNT * 1000) setPhase('play');
+    if (share.phase === 'count' && now - phaseAt > countMs()) setPhase('play');
     if (share.phase === 'play') {
       const inputs: Record<string, Input> = { [room.myId]: myInput() };
       if (share.coop && guest) { inputs[guest.id] = { ...guestIn, fire: guestIn.f > seenF, mine: guestIn.m > seenM }; seenF = guestIn.f; seenM = guestIn.m; }
@@ -274,7 +274,15 @@
 
   // ---------- the loop: the game ticks at 60 Hz, then one picture ----------
   let raf = 0, last = 0, acc = 0, lastSend = 0, sentGrid = -1, gridCopy: string[] | null = null, frames = 0;
-  let hum: ReturnType<typeof treads> | null = null;
+  let hum: ReturnType<typeof treads> | null = null, still = 0;
+  const stopHum = () => { hum?.stop(); hum = null; still = 0; };
+  // the main view is not drawn while a dialog (guide, enemies) is open or the tab is hidden; the game itself keeps ticking
+  let dialogOpen = false;
+  $effect(() => {
+    const mo = new MutationObserver(() => { dialogOpen = !!document.querySelector('dialog[open]'); });
+    mo.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['open'], childList: true });
+    return () => mo.disconnect();
+  });
   function sound(e: string) {
     const map: Record<string, string> = { fire: 'pop', rocket: 'pump', bounce: 'bounce', pop: 'tick', boom: 'boom', kill: 'boom', mine: 'chip' };
     if (map[e]) sfx(map[e] as any);
@@ -298,16 +306,17 @@
       const i = myInput();
       room.send({ t: 'in', mx: i.mx, my: i.my, aim: i.aim, f: fireN, m: mineN });
     }
-    render();
+    if (!dialogOpen && !rosterOpen && !document.hidden) render();
     // soft rolling sound: mostly my own tank, a little for the others
     const w = isHost ? world : guestW;
-    if (w && share.phase === 'play' && !paused) {
-      hum ??= treads();
+    if (w && share.phase === 'play' && !paused && !dialogOpen && !rosterOpen && !document.hidden) {
       const me = w.tanks.find((t) => t.pid === room.myId && t.alive);
       const mine = me ? (isHost ? Math.hypot(me.vx, me.vy) / 95 : myMoving ? 1 : 0) : 0;
       const others = w.tanks.filter((t) => t.alive && t !== me && (t.vx || t.vy)).length;
-      hum.set(Math.min(1, mine * 0.8 + others * 0.06));
-    } else hum?.set(0);
+      const v = Math.min(1, mine * 0.8 + others * 0.06);
+      if (v < 0.03) { if (hum) { hum.set(0); if (++still > 60) stopHum(); } } // standing still: fade out, then let go
+      else { still = 0; hum ??= treads(); hum.set(v); }
+    } else if (hum) stopHum();
   }
   function pack(w: World, ev: string[]) {
     frames++;
@@ -404,7 +413,7 @@
     scaleK = canvas.width / AW;
   });
   onMount(() => { raf = requestAnimationFrame(loop); touchUi = matchMedia('(pointer: coarse)').matches; });
-  onDestroy(() => { cancelAnimationFrame(raf); hum?.stop(); room.leave(); unlockPointer(); if (fs.on) toggleFullscreen(null, false); });
+  onDestroy(() => { cancelAnimationFrame(raf); stopHum(); room.leave(); unlockPointer(); if (fs.on) toggleFullscreen(null, false); });
 
   // ---------- bits for the screen ----------
   const ROSTER: [Kind, string, string][] = $derived([
@@ -437,7 +446,7 @@
     return { destroy: () => cancelAnimationFrame(id) };
   }
   const myStake = $derived(share.stakes[room.myId] ?? 0);
-  const countNum = $derived(share.phase === 'count' ? Math.max(1, 3 - Math.floor((clock - phaseAt) / 750)) : 0);
+  const countNum = $derived(share.phase === 'count' ? Math.max(1, 3 - Math.floor((clock - phaseAt) / beatMs())) : 0);
   const showGo = $derived(share.phase === 'play' && clock - goAt < 650);
   const lesson = $derived(share.tut ? LESSONS[share.lesson] : null);
   const inGame = $derived(share.phase !== 'lobby' && share.phase !== 'over');

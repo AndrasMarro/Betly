@@ -141,6 +141,15 @@ const recipes = {
   },
   // woodblock tick
   tick: (c: AudioContext, o: AudioNode, t: number) => { tone(c, o, vary(1900, 0.05), t, 0.035, 'sine', 0.07, 1300); burst(c, o, t, 0.01, 5000, 4, 0.12); },
+  // military snare tap for the tank countdown: tight, short, with a rim click
+  drill: (c: AudioContext, o: AudioNode, t: number) => { burst(c, o, t, 0.07, 1600, 0.8, 0.2, 'highpass'); tone(c, o, 210, t, 0.05, 'triangle', 0.12); tone(c, o, 1250, t, 0.02, 'square', 0.04); },
+  // the go: a firm flam, bass drum and a short brassy stab
+  drillgo: (c: AudioContext, o: AudioNode, t: number) => {
+    burst(c, o, t, 0.1, 1500, 0.8, 0.26, 'highpass'); burst(c, o, t + 0.035, 0.12, 1500, 0.8, 0.3, 'highpass');
+    tone(c, o, 190, t + 0.035, 0.07, 'triangle', 0.16); tone(c, o, 1250, t + 0.035, 0.025, 'square', 0.06);
+    tone(c, o, 120, t, 0.22, 'sine', 0.3, 45);
+    for (const f of [196, 294, 392]) { const g = c.createGain(), lp = c.createBiquadFilter(), o1 = c.createOscillator(); o1.type = 'sawtooth'; o1.frequency.value = f; lp.type = 'lowpass'; lp.frequency.value = 1400; env(g, t + 0.035, 0.32, 0.035, 0.03); o1.connect(lp).connect(g).connect(o); o1.start(t + 0.035); o1.stop(t + 0.4); }
+  },
   stop: (c: AudioContext, o: AudioNode, t: number) => { tone(c, o, 190, t, 0.16, 'sine', 0.2, 85); burst(c, o, t, 0.04, 900, 1, 0.12, 'lowpass'); },
   spin: (c: AudioContext, o: AudioNode, t: number) => burst(c, o, t, 0.5, 400, 1.2, 0.14, 'bandpass', 3200),
   click: (c: AudioContext, o: AudioNode, t: number) => { tone(c, o, vary(1500), t, 0.03, 'sine', 0.06, 1100); },
@@ -417,29 +426,60 @@ export function sampler(url: string, vol = 1) {
   };
 }
 
-/** Cardboard tanks rolling: a soft, low rustle that only rises while something moves (0..1). Kept quiet on purpose. */
+/** Cardboard tanks rolling (0..1 = how much is moving): a low engine hum, a soft rustle of the tracks and a rhythmic
+ *  clack of track links whose rate follows the speed. Quiet on purpose. set() fades in and out; stop() fades out and frees everything. */
 export function treads() {
-  if (!settings.sound) return { set(_: number) {}, stop() {} };
+  const none = { set(_: number) {}, stop() {} };
+  if (!settings.sound) return none;
   try {
-    const c = ac();
-    const s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain(), lfo = c.createOscillator(), lg = c.createGain();
+    const c = ac(), o = outs(c).fx, now = c.currentTime;
+    const m = c.createGain();
+    m.gain.value = 0.0001;
+    m.connect(o);
+    // track rustle: filtered noise
+    const s = c.createBufferSource(), f = c.createBiquadFilter(), gr = c.createGain();
     s.buffer = noise(c); s.loop = true;
-    f.type = 'lowpass'; f.frequency.value = 260; f.Q.value = 0.7;
-    g.gain.value = 0.0001;
-    // a slow flutter like tread links on cardboard
-    lfo.frequency.value = 9; lg.gain.value = 0;
-    lfo.connect(lg).connect(g.gain);
-    s.connect(f).connect(g).connect(outs(c).fx);
-    s.start(); lfo.start();
+    f.type = 'bandpass'; f.frequency.value = 320; f.Q.value = 0.6;
+    gr.gain.value = 0.5;
+    s.connect(f).connect(gr).connect(m);
+    // engine: two detuned low saws through a low-pass, a little wobble
+    const e1 = c.createOscillator(), e2 = c.createOscillator(), ef = c.createBiquadFilter(), ge = c.createGain();
+    e1.type = 'sawtooth'; e2.type = 'square'; e1.frequency.value = 42; e2.frequency.value = 21.4;
+    ef.type = 'lowpass'; ef.frequency.value = 150; ef.Q.value = 1.2;
+    ge.gain.value = 0.55;
+    e1.connect(ef); e2.connect(ef); ef.connect(ge).connect(m);
+    s.start(now); e1.start(now); e2.start(now);
+    // track link clacks: scheduled a little ahead; the faster the tank, the faster they come
+    let k = 0, nextClack = now, alive = true;
+    const clack = (at: number) => {
+      burst(c, m, at, 0.03, vary(950, 0.15), 3, 0.5 * (0.6 + k * 0.4));
+      tone(c, m, vary(105, 0.1), at, 0.05, 'sine', 0.35, 70);
+    };
+    const id = setInterval(() => {
+      if (!alive) return;
+      if (nextClack < c.currentTime) nextClack = c.currentTime + 0.01;
+      while (nextClack < c.currentTime + 0.12) {
+        if (k > 0.04) clack(nextClack);
+        nextClack += 1 / (3 + k * 9);
+      }
+    }, 40);
     return {
       set(v: number) {
-        const k = Math.max(0, Math.min(1, v)), t = c.currentTime;
-        g.gain.setTargetAtTime(0.0001 + k * 0.045, t, 0.12);
-        lg.gain.setTargetAtTime(k * 0.012, t, 0.12);
-        f.frequency.setTargetAtTime(220 + k * 180, t, 0.12);
-        lfo.frequency.setTargetAtTime(7 + k * 6, t, 0.12);
+        if (!alive) return;
+        k = Math.max(0, Math.min(1, v));
+        const t = c.currentTime;
+        m.gain.setTargetAtTime(k < 0.04 ? 0.0001 : 0.012 + k * 0.05, t, 0.18); // fades in and out softly
+        e1.frequency.setTargetAtTime(40 + k * 14, t, 0.2);
+        e2.frequency.setTargetAtTime(20 + k * 7, t, 0.2);
+        f.frequency.setTargetAtTime(260 + k * 320, t, 0.15);
       },
-      stop() { const t = c.currentTime; g.gain.cancelScheduledValues(t); g.gain.setTargetAtTime(0.0001, t, 0.08); s.stop(t + 0.5); lfo.stop(t + 0.5); },
+      stop() {
+        if (!alive) return;
+        alive = false; clearInterval(id);
+        const t = c.currentTime;
+        m.gain.cancelScheduledValues(t); m.gain.setTargetAtTime(0.0001, t, 0.08);
+        setTimeout(() => { try { s.stop(); e1.stop(); e2.stop(); } catch { /* already stopped */ } m.disconnect(); }, 600);
+      },
     };
-  } catch { return { set(_: number) {}, stop() {} }; }
+  } catch { return none; }
 }
