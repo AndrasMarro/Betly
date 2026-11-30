@@ -5,7 +5,7 @@
 import type * as THREE_NS from 'three';
 import { T, COLS, ROWS, AW, AH, SPEC, KIND_OF, newWorld, type World, type Kind } from '../games/tanks';
 import { buildArena } from './tanks3d/arena';
-import { ARENA, HOLES, TANK, TANK_PAINT, IDLE_BREATH, WOOD, BLOCK, CARTON, SHELL, TRACKS, FX, POST } from './tanks3d/theme';
+import { ARENA, HOLES, TANK, TANK_PAINT, IDLE_BREATH, WOOD, BLOCK, CARTON, CARTON_MARKS, SHELL, TRACKS, FX, GLOW, POST } from './tanks3d/theme';
 import { woodMaps, cartonMaps, treadPrint, maskByHoles } from './tanks3d/materials';
 import { tankKit, gunGeometry, type TankModel } from './tanks3d/tank';
 
@@ -59,15 +59,18 @@ function canvasTex(THREE: THREE, w: number, h: number, paint: (c: CanvasRenderin
   t.anisotropy = 4;
   return t;
 }
-/** `post: false` renders plainly, without the composer (ambient occlusion, bloom): used for the small tank pictures. */
-export async function createView(host: HTMLElement, opts: { post?: boolean } = {}): Promise<View3D> {
+/** `post: false` renders plainly, without the composer (ambient occlusion, bloom): used for the small tank pictures.
+ *  `lite: true` is the light preview mode (guide films, tank pictures): pixel ratio 1, smaller shadow map and textures, no composer, small particle pools.
+ *  (The studio environment is still built once per view: a PMREM texture belongs to its GL context and cannot be shared between views.) */
+export async function createView(host: HTMLElement, opts: { post?: boolean; lite?: boolean } = {}): Promise<View3D> {
   const { THREE, RoundedBoxGeometry, mergeGeometries, RoomEnvironment } = await load();
-  const post = POST.enabled && opts.post !== false;
+  const lite = !!opts.lite;
+  const post = POST.enabled && opts.post !== false && !lite;
   // the composer is only built when a pass is really on; otherwise the scene goes straight to the (anti-aliased) canvas
   const useAo = post && POST.ao && !(POST.aoOffOnTouch && matchMedia('(pointer: coarse)').matches), useBloom = post && POST.bloom;
   const useComposer = useAo || useBloom;
   const renderer = new THREE.WebGLRenderer({ antialias: !useComposer, stencil: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(opts.post === false ? 2 : POST.pixelRatio, devicePixelRatio || 1));
+  renderer.setPixelRatio(lite ? 1 : Math.min(opts.post === false ? 2 : POST.pixelRatio, devicePixelRatio || 1));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   const cv = renderer.domElement;
   cv.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none';
@@ -79,7 +82,7 @@ export async function createView(host: HTMLElement, opts: { post?: boolean } = {
   const keep = <X extends { dispose(): void }>(x: X) => (disposables.push(x), x);
 
   // ---------- the stage: table, base, rim, play mat, light and shadows (tanks3d/arena.ts) ----------
-  const arena = buildArena(THREE, RoundedBoxGeometry, RoomEnvironment, scene, renderer);
+  const arena = buildArena(THREE, RoundedBoxGeometry, RoomEnvironment, scene, renderer, lite);
 
   // ---------- optional post processing: scene → ambient occlusion → bloom → tone mapping and colour space (OutputPass) ----------
   // the target needs a stencil buffer (hole cutters) and is multisampled, since the canvas itself is no longer anti-aliased
@@ -148,10 +151,17 @@ export async function createView(host: HTMLElement, opts: { post?: boolean } = {
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), V = new THREE.Vector3(), S1 = new THREE.Vector3(1, 1, 1), S2 = new THREE.Vector3(), C = new THREE.Color(), UP = new THREE.Vector3(0, 1, 0);
   const flat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
   let gridKey = '';
+  const prevBox = new Uint8Array(COLS * ROWS), goneAt = new Map<number, number>(); // boxes of the last grid; cells whose box just burst (and until when)
   function buildGrid(w: World) {
     const key = w.grid.map((r) => r.join('')).join('');
     if (key === gridKey) return;
     gridKey = key;
+    // a box that was there and is gone has burst: leave its marks on the floor (the first look at a world only remembers the boxes)
+    for (let i = 0; i < COLS * ROWS; i++) {
+      const isBox = w.grid[Math.floor(i / COLS)][i % COLS] === 'c' ? 1 : 0;
+      if (prevBox[i] && !isBox) { leaveMarks(i % COLS, Math.floor(i / COLS)); goneAt.set(i, clock + 1.5); }
+      prevBox[i] = isBox;
+    }
     let nw = 0, nf = 0, nh = 0;
     for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) {
       const c = w.grid[y][x], px = x - COLS / 2 + 0.5, pz = y - ROWS / 2 + 0.5, h = (x * 7 + y * 13) % 5; // h: a cheap per-cell variation, the same every time
@@ -178,7 +188,7 @@ export async function createView(host: HTMLElement, opts: { post?: boolean } = {
   // ---------- floor marks: tread marks, scorch marks, scraps ----------
   // tread prints: a lug pattern pressed into the wood. Subtractive blending darkens whatever floor lies below,
   // and a print fades by turning its instance colour towards black (= no change).
-  const TRACK_MAX = 3200;
+  const TRACK_MAX = lite ? FX.lite.tracks : 3200;
   const trackGeoMark = keep(new THREE.PlaneGeometry(0.27, TANK.trackWidth * TANK.scale * 0.95));
   const tracks = new THREE.InstancedMesh(trackGeoMark, keep(maskByHoles(THREE, new THREE.MeshBasicMaterial({ map: keep(treadPrint(THREE)), blending: THREE.SubtractiveBlending, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }))), TRACK_MAX);
   tracks.count = 0; tracks.renderOrder = 1;
@@ -219,17 +229,36 @@ export async function createView(host: HTMLElement, opts: { post?: boolean } = {
   const shellGeo = projectile(SHELL.radius, SHELL.length, [[0, 0, 0], [0.62, 0, 0], [0.95, 0.05, 0], [1, 0.1, 0], [1, 0.3, 0], [1.05, 0.3 + e, 1], [1.05, 0.46, 1], [1, 0.46 + e, 0], [1, 0.58, 0], [1, 0.58 + e, 2], [0.9, 0.7, 2], [0.66, 0.82, 2], [0.34, 0.93, 2], [0, 1, 2]], [SHELL.body, SHELL.band, SHELL.nose]);
   const rocketGeo = projectile(SHELL.rocketRadius, SHELL.rocketLength, [[0, 0, 1], [0.7, 0, 1], [0.8, 0.06, 1], [0.8, 0.12, 1], [1, 0.12 + e, 0], [1, 0.42, 0], [1.05, 0.42 + e, 1], [1.05, 0.5, 1], [1, 0.5 + e, 0], [1, 0.62, 0], [1, 0.62 + e, 2], [0.8, 0.78, 2], [0.45, 0.92, 2], [0, 1, 2]], [SHELL.rocketBody, SHELL.rocketBand, SHELL.rocketNose]);
   const shellMat = keep(new THREE.MeshStandardMaterial({ vertexColors: true, emissive: SHELL.glow, roughness: SHELL.roughness, metalness: SHELL.metalness }));
-  const shells = new Map<number, { m: THREE_NS.Mesh; vx: number; vy: number; puff: number }>();
+  // dark contour: the same shape a little bigger, only its back faces drawn (inverted hull), so a shell never melts into the floor
+  const outlineMat = keep(new THREE.MeshBasicMaterial({ color: SHELL.outline, side: THREE.BackSide, fog: false }));
+  const shells = new Map<number, { m: THREE_NS.Mesh; vx: number; vy: number; puff: number; fast: boolean; rocket: boolean }>();
+  // mine: steel housing, yellow/black warning band, dome with trigger prongs, red fuse cap and a lamp; geometry and materials are shared by all mines
   const mineTex = keep(canvasTex(THREE, 128, 16, (c) => { c.fillStyle = '#f5d90a'; c.fillRect(0, 0, 128, 16); c.fillStyle = '#1f1d2b'; for (let x = -16; x < 128; x += 16) { c.beginPath(); c.moveTo(x, 16); c.lineTo(x + 8, 16); c.lineTo(x + 16, 0); c.lineTo(x + 8, 0); c.fill(); } }));
-  const mineGeo = keep(new THREE.CylinderGeometry(0.22, 0.24, 0.09, 28));
-  const mineMat = keep(new THREE.MeshStandardMaterial({ map: mineTex, roughness: 0.5 }));
-  const lampGeo = keep(new THREE.SphereGeometry(0.06, 12, 8));
-  const mines: { g: THREE_NS.Group; lamp: THREE_NS.MeshStandardMaterial }[] = [];
+  mineTex.wrapS = THREE.RepeatWrapping; mineTex.repeat.set(2, 1);
+  const mineParts = {
+    housing: keep(new THREE.CylinderGeometry(0.27, 0.3, 0.08, 32).translate(0, 0.04, 0)),
+    band: keep(new THREE.CylinderGeometry(0.28, 0.28, 0.07, 32).translate(0, 0.115, 0)),
+    dome: keep(new THREE.SphereGeometry(0.2, 24, 10, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.6, 1).translate(0, 0.15, 0)),
+    cap: keep(new THREE.CylinderGeometry(0.07, 0.085, 0.06, 16).translate(0, 0.28, 0)),
+    prongs: keep(mergeGeometries([0, 1, 2, 3].map((i) => { const a = (i * Math.PI) / 2 + Math.PI / 4; return new THREE.ConeGeometry(0.03, 0.1, 8).rotateZ(-0.7).translate(0.17, 0.25, 0).rotateY(a); }))!),
+    lamp: keep(new THREE.SphereGeometry(0.055, 14, 10)),
+  };
+  const steel = keep(new THREE.MeshStandardMaterial({ color: '#4a5059', roughness: 0.45, metalness: 0.6 }));
+  const mineMats = {
+    steel, band: keep(new THREE.MeshStandardMaterial({ map: mineTex, roughness: 0.5 })),
+    dome: keep(new THREE.MeshStandardMaterial({ color: '#6a7480', roughness: 0.35, metalness: 0.7 })),
+    cap: keep(new THREE.MeshStandardMaterial({ color: '#b3301f', roughness: 0.4 })),
+    // three shared lamp states instead of a material per mine: off, lit (orange), lit and hot (red)
+    off: keep(new THREE.MeshStandardMaterial({ color: '#4a1410', emissive: '#ff2a18', emissiveIntensity: 0.12 })),
+    on: keep(new THREE.MeshStandardMaterial({ color: '#ffb060', emissive: GLOW.mine.color, emissiveIntensity: 3.2 })),
+    hot: keep(new THREE.MeshStandardMaterial({ color: '#ff6050', emissive: GLOW.mine.hot, emissiveIntensity: 4 })),
+  };
+  const mines: { g: THREE_NS.Group; lamp: THREE_NS.Mesh }[] = [];
   function mineObj(i: number) {
     if (mines[i]) return mines[i];
-    const g = new THREE.Group(), lamp = new THREE.MeshStandardMaterial({ color: '#7a1a1a', emissive: '#ff2020', emissiveIntensity: 0 });
-    const puck = new THREE.Mesh(mineGeo, mineMat); puck.position.y = 0.045; puck.castShadow = true; g.add(puck);
-    const l = new THREE.Mesh(lampGeo, lamp); l.position.y = 0.1; g.add(l);
+    const g = new THREE.Group(), add = (geo: THREE_NS.BufferGeometry, mat: THREE_NS.Material, cast = false) => { const m = new THREE.Mesh(geo, mat); m.castShadow = cast; g.add(m); return m; };
+    add(mineParts.housing, mineMats.steel, true); add(mineParts.band, mineMats.band, true); add(mineParts.dome, mineMats.dome, true); add(mineParts.cap, mineMats.cap); add(mineParts.prongs, mineMats.steel);
+    const lamp = add(mineParts.lamp, mineMats.off); lamp.position.y = 0.34;
     scene.add(g);
     return (mines[i] = { g, lamp });
   }
@@ -265,18 +294,23 @@ export async function createView(host: HTMLElement, opts: { post?: boolean } = {
   // ---------- particles: one additive system (fire, sparks, flashes) and one normal (smoke, chips); small pools, a few particles per effect ----------
   const dotTex = keep(canvasTex(THREE, 64, 64, (c) => { const g = c.createRadialGradient(32, 32, 0, 32, 32, 32); g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.4, 'rgba(255,255,255,.7)'); g.addColorStop(1, 'rgba(255,255,255,0)'); c.fillStyle = g; c.fillRect(0, 0, 64, 64); }));
   const scaleU = { value: 600 }, gainU = { value: 1 }, noGain = { value: 1 };
+  // one shader for all point sprites (particles, halos): size in tiles, fades by the texture's alpha; the point size is capped to what the GPU draws
+  const gl = renderer.getContext(), maxPx = { value: Math.min(512, (gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE) as Float32Array)[1] || 64) };
+  function pointMat(map: THREE_NS.Texture, gain: { value: number }, additive: boolean) {
+    return keep(new THREE.ShaderMaterial({
+      uniforms: { map: { value: map }, scale: scaleU, gain, maxPx },
+      vertexShader: 'attribute float size; attribute float alpha; attribute vec3 color; varying float vA; varying vec3 vC; uniform float scale; uniform float maxPx; void main(){ vA = alpha; vC = color; vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_PointSize = min(size * scale / -mv.z, maxPx); gl_Position = projectionMatrix * mv; }',
+      fragmentShader: 'uniform sampler2D map;\nuniform float gain;\nvarying float vA;\nvarying vec3 vC;\nvoid main() {\n  float a = texture2D(map, gl_PointCoord).a * vA;\n  if (a < 0.01) discard;\n  gl_FragColor = vec4(vC * gain, a);\n  #include <tonemapping_fragment>\n  #include <colorspace_fragment>\n}',
+      transparent: true, depthWrite: false, blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
+    }));
+  }
   function particles(n: number, additive: boolean) {
     const geo = keep(new THREE.BufferGeometry());
     const pos = new Float32Array(n * 3), col = new Float32Array(n * 3), size = new Float32Array(n), alpha = new Float32Array(n);
     const posA = new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage), colA = new THREE.BufferAttribute(col, 3).setUsage(THREE.DynamicDrawUsage);
     const sizeA = new THREE.BufferAttribute(size, 1).setUsage(THREE.DynamicDrawUsage), alphaA = new THREE.BufferAttribute(alpha, 1).setUsage(THREE.DynamicDrawUsage);
     geo.setAttribute('position', posA); geo.setAttribute('color', colA); geo.setAttribute('size', sizeA); geo.setAttribute('alpha', alphaA);
-    const mat = keep(new THREE.ShaderMaterial({
-      uniforms: { map: { value: dotTex }, scale: scaleU, gain: additive ? gainU : noGain },
-      vertexShader: 'attribute float size; attribute float alpha; attribute vec3 color; varying float vA; varying vec3 vC; uniform float scale; void main(){ vA = alpha; vC = color; vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_PointSize = size * scale / -mv.z; gl_Position = projectionMatrix * mv; }',
-      fragmentShader: 'uniform sampler2D map;\nuniform float gain;\nvarying float vA;\nvarying vec3 vC;\nvoid main() {\n  float a = texture2D(map, gl_PointCoord).a * vA;\n  if (a < 0.01) discard;\n  gl_FragColor = vec4(vC * gain, a);\n  #include <tonemapping_fragment>\n  #include <colorspace_fragment>\n}',
-      transparent: true, depthWrite: false, blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
-    }));
+    const mat = pointMat(dotTex, additive ? gainU : noGain, additive);
     const pts = new THREE.Points(geo, mat);
     pts.frustumCulled = false; pts.renderOrder = additive ? 6 : 5;
     scene.add(pts);
@@ -311,7 +345,7 @@ export async function createView(host: HTMLElement, opts: { post?: boolean } = {
       },
     };
   }
-  const glow = particles(FX.pools.glow, true), smoke = particles(FX.pools.smoke, false);
+  const glow = particles(lite ? FX.lite.glow : FX.pools.glow, true), smoke = particles(lite ? FX.lite.smoke : FX.pools.smoke, false);
   const R = Math.random, spread = (s: number) => (R() - 0.5) * s;
   const many = (k: number) => Math.round(k * FX.amount);
   // shock waves: flat glowing rings that race out over the floor (a few, reused)
@@ -340,17 +374,17 @@ export async function createView(host: HTMLElement, opts: { post?: boolean } = {
     }
   }
   // chunks of cardboard: a small pool of tumbling flat pieces (renderer only, no collisions with the game)
-  const CK = FX.chunks, ckCol = CK.colors.map((c) => new THREE.Color(c));
-  const chunkMesh = new THREE.InstancedMesh(keep(new RoundedBoxGeometry(1, 0.28, 0.8, 1, 0.08)), keep(new THREE.MeshStandardMaterial({ roughness: 0.85 })), CK.pool);
+  const CK = FX.chunks, CKN = lite ? FX.lite.chunks : CK.pool, ckCol = CK.colors.map((c) => new THREE.Color(c));
+  const chunkMesh = new THREE.InstancedMesh(keep(new RoundedBoxGeometry(1, 0.28, 0.8, 1, 0.08)), keep(new THREE.MeshStandardMaterial({ roughness: 0.85 })), CKN);
   chunkMesh.castShadow = chunkMesh.receiveShadow = true; chunkMesh.frustumCulled = false;
-  const chunks = Array.from({ length: CK.pool }, () => ({ life: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, rx: 0, ry: 0, rz: 0, wx: 0, wy: 0, wz: 0, s: 0 }));
+  const chunks = Array.from({ length: CKN }, () => ({ life: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, rx: 0, ry: 0, rz: 0, wx: 0, wy: 0, wz: 0, s: 0 }));
   const E = new THREE.Euler(), hide = new THREE.Matrix4().makeScale(0, 0, 0);
-  for (let i = 0; i < CK.pool; i++) { chunkMesh.setMatrixAt(i, hide); chunkMesh.setColorAt(i, C.setRGB(1, 1, 1)); }
+  for (let i = 0; i < CKN; i++) { chunkMesh.setMatrixAt(i, hide); chunkMesh.setColorAt(i, C.setRGB(1, 1, 1)); }
   scene.add(chunkMesh);
   let nextChunk = 0, chunksLive = 0;
   function throwChunks(x: number, z: number, n: number, speed: number) {
     for (let k = 0; k < n; k++) {
-      const i = nextChunk; nextChunk = (nextChunk + 1) % CK.pool;
+      const i = nextChunk; nextChunk = (nextChunk + 1) % CKN;
       const c = chunks[i], a = R() * 6.283, v = (0.5 + R()) * speed;
       c.life = 1.6 + R() * 1.2; c.s = CK.size * (0.6 + R() * 0.9);
       c.x = x + spread(0.3); c.y = 0.3 + R() * 0.3; c.z = z + spread(0.3);
@@ -364,7 +398,7 @@ export async function createView(host: HTMLElement, opts: { post?: boolean } = {
   function updateChunks(dt: number) {
     if (!chunksLive) return;
     let live = 0;
-    for (let i = 0; i < CK.pool; i++) {
+    for (let i = 0; i < CKN; i++) {
       const c = chunks[i];
       if (c.life <= 0) continue;
       c.life -= dt;
@@ -381,29 +415,225 @@ export async function createView(host: HTMLElement, opts: { post?: boolean } = {
     chunksLive = live;
     chunkMesh.instanceMatrix.needsUpdate = true;
   }
-  /** Explosions, kept to a few crisp elements (FX.blast): a short bright flash, a few fire puffs, sparks, smoke clouds, carton dots and
-   *  pieces thrown out, and one flat shock wave. */
+  // ---------- fake bloom: halos (soft additive points) and warm light spots on the floor; small pools, rewritten every frame, no lights added ----------
+  const QI = new THREE.Quaternion();
+  const haloTex = keep(canvasTex(THREE, 64, 64, (c) => { const g = c.createRadialGradient(32, 32, 0, 32, 32, 32); g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.2, 'rgba(255,255,255,.55)'); g.addColorStop(0.55, 'rgba(255,255,255,.14)'); g.addColorStop(1, 'rgba(255,255,255,0)'); c.fillStyle = g; c.fillRect(0, 0, 64, 64); }));
+  const halos = (() => {
+    const n = GLOW.pools.halos, pos = new Float32Array(n * 3), col = new Float32Array(n * 3), size = new Float32Array(n), alpha = new Float32Array(n);
+    const geo = keep(new THREE.BufferGeometry());
+    const A = ([['position', pos, 3], ['color', col, 3], ['size', size, 1], ['alpha', alpha, 1]] as const).map(([name, arr, k]) => { const a = new THREE.BufferAttribute(arr, k).setUsage(THREE.DynamicDrawUsage); geo.setAttribute(name, a); return a; });
+    const pts = new THREE.Points(geo, pointMat(haloTex, noGain, true));
+    pts.frustumCulled = false; pts.renderOrder = 7; scene.add(pts);
+    let k = 0, shown = 0;
+    return {
+      add(x: number, y: number, z: number, s: number, c: THREE_NS.Color, a: number) {
+        if (k >= n) return;
+        pos[k * 3] = x; pos[k * 3 + 1] = y; pos[k * 3 + 2] = z; col[k * 3] = c.r; col[k * 3 + 1] = c.g; col[k * 3 + 2] = c.b; size[k] = s; alpha[k++] = a;
+      },
+      flush() { if (k || shown) { geo.setDrawRange(0, k); for (const a of A) a.needsUpdate = true; } shown = k; k = 0; },
+    };
+  })();
+  const spotTex = keep(canvasTex(THREE, 64, 64, (c) => { const g = c.createRadialGradient(32, 32, 0, 32, 32, 32); g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.3, 'rgba(255,255,255,.55)'); g.addColorStop(0.65, 'rgba(255,255,255,.12)'); g.addColorStop(1, 'rgba(255,255,255,0)'); c.fillStyle = g; c.fillRect(0, 0, 64, 64); }));
+  const SPOTS = GLOW.pools.spots;
+  const spotMesh = keep(new THREE.InstancedMesh(keep(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2)), keep(maskByHoles(THREE, new THREE.MeshBasicMaterial({ map: spotTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }))), SPOTS));
+  spotMesh.frustumCulled = false; spotMesh.renderOrder = 3; spotMesh.count = 0; spotMesh.setColorAt(0, C.setRGB(0, 0, 0)); scene.add(spotMesh);
+  let nSpot = 0, shownSpots = 0;
+  function spot(x: number, z: number, size: number, c: THREE_NS.Color, a: number) {
+    if (nSpot >= SPOTS) return;
+    spotMesh.setMatrixAt(nSpot, M.compose(V.set(x, 0.014, z), QI, S2.set(size, 1, size)));
+    spotMesh.setColorAt(nSpot++, C.setRGB(c.r * a, c.g * a, c.b * a));
+  }
+  function flushSpots() {
+    if (nSpot || shownSpots) { spotMesh.count = nSpot; spotMesh.instanceMatrix.needsUpdate = true; spotMesh.instanceColor!.needsUpdate = true; }
+    shownSpots = nSpot; nSpot = 0;
+  }
+  // a short flash = halo in the air + light spot on the floor, both decaying; a pool of 40
+  type FlashCfg = { halo: number; spot: number; life: number; color: THREE_NS.Color; strength: number };
+  const fc = (g: { halo: number; spot: number; life: number; color: string; strength: number }): FlashCfg => ({ ...g, color: new THREE.Color(g.color) });
+  const F = { muzzle: fc(GLOW.muzzle), bounce: fc(GLOW.bounce), pop: fc(GLOW.pop), blast: fc(GLOW.blast), small: fc(GLOW.small) };
+  const flashes = Array.from({ length: 40 }, () => ({ t: 1, x: 0, y: 0, z: 0, f: F.pop, k: 1 }));
+  let nextFlash = 0;
+  function flash(x: number, y: number, z: number, f: FlashCfg, k = 1) {
+    const o = flashes[nextFlash]; nextFlash = (nextFlash + 1) % flashes.length;
+    o.t = 0; o.x = x; o.y = y; o.z = z; o.f = f; o.k = k;
+  }
+  function updateFlashes(dt: number) {
+    for (const o of flashes) {
+      if (o.t >= 1) continue;
+      o.t += dt / o.f.life;
+      if (o.t >= 1) continue;
+      const a = (1 - o.t) ** 2;
+      halos.add(o.x, o.y, o.z, o.f.halo * o.k * (0.7 + 0.5 * o.t), o.f.color, 0.9 * a);
+      spot(o.x, o.z, o.f.spot * o.k * (0.6 + 0.6 * o.t), o.f.color, o.f.strength * a);
+    }
+  }
+  const lampCol = { shell: new THREE.Color(GLOW.shell.color), fast: new THREE.Color(GLOW.fast.color), mine: new THREE.Color(GLOW.mine.color), hot: new THREE.Color(GLOW.mine.hot) };
+
+  // ---------- fireballs: an expanding, jagged sphere (two nested layers, yellow → orange → red) and a dark smoke ring on the floor ----------
+  const FB = FX.fireball, fbCol = FB.colors.map((c) => new THREE.Color(c));
+  const ballGeo = keep((() => {
+    const g = new THREE.IcosahedronGeometry(1, 3), p = g.attributes.position; // a lumpy shape: the push depends on the position only, so shared corners stay together
+    for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i), k = 1 + 0.07 * Math.sin(x * 6.1 + y * 4.3) * Math.cos(z * 5.7 + x * 2.3); p.setXYZ(i, x * k, y * k, z * k); }
+    return g;
+  })());
+  const ringGeo = keep(new THREE.TorusGeometry(1, 0.11, 8, 48).rotateX(Math.PI / 2));
+  const balls = Array.from({ length: FB.pool }, () => {
+    const fire = () => keep(new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, fog: false, blending: THREE.AdditiveBlending }));
+    const add = (geo: THREE_NS.BufferGeometry, mat: THREE_NS.MeshBasicMaterial, order: number) => { const m = new THREE.Mesh(geo, mat); m.visible = false; m.renderOrder = order; m.frustumCulled = false; scene.add(m); return m; };
+    return {
+      age: 9, x: 0, z: 0, k: 1,
+      outer: add(ballGeo, fire(), 8), inner: add(ballGeo, fire(), 8),
+      ring: add(ringGeo, keep(new THREE.MeshBasicMaterial({ color: FB.ring.color, transparent: true, depthWrite: false, fog: false, clippingPlanes: fieldClip })), 4),
+    };
+  });
+  let nextBall = 0;
+  function fireball(x: number, z: number, k: number) {
+    const b = balls[nextBall]; nextBall = (nextBall + 1) % balls.length;
+    b.age = 0; b.x = x; b.z = z; b.k = k; b.outer.visible = b.inner.visible = b.ring.visible = true;
+  }
+  function updateBalls(dt: number) {
+    for (const b of balls) {
+      if (!b.ring.visible) continue;
+      b.age += dt;
+      const k = Math.min(1, b.age / FB.life), kr = b.age / FB.ring.life;
+      if (kr >= 1) { b.outer.visible = b.inner.visible = b.ring.visible = false; continue; }
+      const re = 1 - (1 - kr) ** 2, R2 = FB.ring.radius * b.k * re;
+      b.ring.scale.set(R2, R2 * 0.55, R2); b.ring.position.set(b.x, 0.1 + 0.2 * re, b.z);
+      (b.ring.material as THREE_NS.MeshBasicMaterial).opacity = FB.ring.opacity * (1 - kr) ** 1.3 * Math.min(1, kr * 10);
+      b.outer.visible = b.inner.visible = k < 1;
+      if (k >= 1) continue;
+      const e = 1 - (1 - k) ** 3, R = FB.radius * b.k * (0.25 + 0.75 * e), om = b.outer.material as THREE_NS.MeshBasicMaterial, im = b.inner.material as THREE_NS.MeshBasicMaterial;
+      b.outer.scale.set(R, R * 0.85, R); b.outer.position.set(b.x, 0.25 + 0.3 * e, b.z);
+      b.inner.scale.set(R * 0.58, R * 0.5, R * 0.58); b.inner.position.copy(b.outer.position);
+      if (k < 0.45) om.color.lerpColors(fbCol[0], fbCol[1], k / 0.45); else om.color.lerpColors(fbCol[1], fbCol[2], (k - 0.45) / 0.55);
+      im.color.lerpColors(fbCol[0], fbCol[1], k);
+      om.opacity = 0.8 * (1 - k) ** 2; im.opacity = (1 - k) ** 3;
+    }
+  }
+
+  // ---------- shell pieces: when a shell is destroyed it flies apart (nose, casing, a bit of tube), a few tumbling meshes from a pool ----------
+  const FR = FX.frags;
+  function tumbler(geo: THREE_NS.BufferGeometry, n: number) {
+    const mesh = keep(new THREE.InstancedMesh(keep(geo), keep(new THREE.MeshStandardMaterial({ roughness: SHELL.roughness, metalness: SHELL.metalness, emissive: SHELL.glow })), n));
+    mesh.frustumCulled = false; mesh.castShadow = true;
+    const p = Array.from({ length: n }, () => ({ life: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, rx: 0, ry: 0, rz: 0, wx: 0, wy: 0, wz: 0, s: 1, r: 0.05 }));
+    for (let i = 0; i < n; i++) { mesh.setMatrixAt(i, hide); mesh.setColorAt(i, C.setRGB(1, 1, 1)); }
+    scene.add(mesh);
+    let head = 0, live = false;
+    return {
+      spawn(x: number, y: number, z: number, vx: number, vy: number, vz: number, s: number, col: THREE_NS.Color) {
+        const i = head; head = (head + 1) % n; live = true;
+        const q = p[i];
+        q.life = FR.life * (0.8 + R() * 0.4); q.x = x; q.y = y; q.z = z; q.vx = vx; q.vy = vy; q.vz = vz; q.s = s; q.r = SHELL.radius * s * 0.8;
+        q.rx = R() * 6; q.ry = R() * 6; q.rz = R() * 6; q.wx = spread(FR.spin * 2); q.wy = spread(FR.spin * 2); q.wz = spread(FR.spin * 2);
+        mesh.setColorAt(i, col); mesh.instanceColor!.needsUpdate = true;
+      },
+      update(dt: number) {
+        if (!live) return;
+        let any = false;
+        for (let i = 0; i < n; i++) {
+          const q = p[i];
+          if (q.life <= 0) continue;
+          q.life -= dt;
+          if (q.life <= 0) { mesh.setMatrixAt(i, hide); continue; }
+          any = true;
+          q.vy -= FR.gravity * dt; q.x += q.vx * dt; q.y += q.vy * dt; q.z += q.vz * dt;
+          q.rx += q.wx * dt; q.ry += q.wy * dt; q.rz += q.wz * dt;
+          if (q.y < q.r) { q.y = q.r; q.vy = q.vy < -1 ? -q.vy * 0.35 : 0; q.vx *= 0.6; q.vz *= 0.6; q.wx *= 0.5; q.wy *= 0.5; q.wz *= 0.5; }
+          const sc = q.s * Math.min(1, q.life / 0.3);
+          mesh.setMatrixAt(i, M.compose(V.set(q.x, q.y, q.z), Q.setFromEuler(E.set(q.rx, q.ry, q.rz)), S2.set(sc, sc, sc)));
+        }
+        live = any;
+        mesh.instanceMatrix.needsUpdate = true;
+      },
+    };
+  }
+  const fragNose = tumbler(new THREE.ConeGeometry(SHELL.radius, SHELL.length * 0.35, 12), FR.noses), fragBody = tumbler(new THREE.CylinderGeometry(SHELL.radius, SHELL.radius, SHELL.length * 0.5, 12), FR.bodies);
+  const fragCol = { nose: new THREE.Color(SHELL.nose), body: new THREE.Color(SHELL.body), rNose: new THREE.Color(SHELL.rocketNose), rBody: new THREE.Color(SHELL.rocketBody) };
+  function shellBreak(x: number, y: number, z: number, vx: number, vy: number, rocket: boolean) {
+    const k = rocket ? SHELL.rocketRadius / SHELL.radius : 1, sp = FR.speed, ax = (vx / T) * 0.25, az = (vy / T) * 0.25;
+    fragNose.spawn(x, y, z, ax + spread(sp), 1.6 + R() * 2.4, az + spread(sp), k, rocket ? fragCol.rNose : fragCol.nose);
+    fragBody.spawn(x, y, z, ax + spread(sp), 1.2 + R() * 2.4, az + spread(sp), k, rocket ? fragCol.rBody : fragCol.body);
+    fragBody.spawn(x, y, z, ax + spread(sp), 1.2 + R() * 2.4, az + spread(sp), k * 0.65, rocket ? fragCol.rBody : fragCol.body);
+  }
+
+  // ---------- the flame behind a fast shell: one stretched additive quad (bright at the shell, fading to the tail) ----------
+  const flameTex = keep(canvasTex(THREE, 128, 32, (c) => {
+    const img = c.createImageData(128, 32);
+    for (let y = 0; y < 32; y++) for (let x = 0; x < 128; x++) {
+      const fx = (x + 0.5) / 128, fy = Math.abs(((y + 0.5) / 32) * 2 - 1), a = fx ** 1.5 * Math.max(0, 1 - fy * fy) ** 1.6, m = fx ** 1.2, j = (y * 128 + x) * 4;
+      img.data[j] = 255; img.data[j + 1] = 90 + 160 * m; img.data[j + 2] = 20 + 170 * m * m; img.data[j + 3] = a * 255;
+    }
+    c.putImageData(img, 0, 0);
+  }));
+  const FL = SHELL.flame;
+  const flames = keep(new THREE.InstancedMesh(keep(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2).translate(-0.5, 0, 0)), keep(new THREE.MeshBasicMaterial({ map: flameTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, color: FL.color })), FL.pool));
+  flames.frustumCulled = false; flames.renderOrder = 6; flames.count = 0; flames.setColorAt(0, C.setRGB(0, 0, 0)); scene.add(flames);
+  let nFlame = 0, shownFlames = 0;
+
+  // ---------- what a burst cardboard box leaves for good: a sooty stain, flat torn pieces and small scraps (ring buffers, reset with a new world) ----------
+  const CM = CARTON_MARKS;
+  const sootTex = keep(canvasTex(THREE, 128, 128, (c) => {
+    const g = c.createRadialGradient(64, 64, 0, 64, 64, 62); g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.5, 'rgba(255,255,255,.55)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+    c.fillStyle = g; c.fillRect(0, 0, 128, 128);
+    for (let i = 0; i < 26; i++) { const a = Math.random() * 6.28, d = 14 + Math.random() * 40, r = 3 + Math.random() * 9, h = c.createRadialGradient(64 + Math.cos(a) * d, 64 + Math.sin(a) * d, 0, 64 + Math.cos(a) * d, 64 + Math.sin(a) * d, r); h.addColorStop(0, 'rgba(255,255,255,.7)'); h.addColorStop(1, 'rgba(255,255,255,0)'); c.fillStyle = h; c.fillRect(0, 0, 128, 128); }
+    c.globalCompositeOperation = 'source-in'; c.fillStyle = CM.soot.color; c.fillRect(0, 0, 128, 128); // white shape → soot colour, alpha kept
+  }));
+  const soot = keep(new THREE.InstancedMesh(keep(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2)), keep(maskByHoles(THREE, new THREE.MeshBasicMaterial({ map: sootTex, transparent: true, opacity: CM.soot.strength, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }))), CM.cells * 2));
+  const plates = keep(new THREE.InstancedMesh(keep(new THREE.BoxGeometry(1, 0.022, 1)), mSide, CM.cells * CM.plates));
+  const bits = keep(new THREE.InstancedMesh(keep(new THREE.BoxGeometry(1, 0.02, 1)), keep(new THREE.MeshStandardMaterial({ roughness: 0.9 })), CM.cells * CM.scraps));
+  for (const m of [soot, plates, bits]) { m.frustumCulled = false; m.count = 0; m.receiveShadow = true; scene.add(m); }
+  soot.renderOrder = 1; plates.castShadow = bits.castShadow = true;
+  let markN = 0;
+  const between = (r: readonly [number, number]) => r[0] + R() * (r[1] - r[0]);
+  function leaveMarks(gx: number, gy: number) {
+    const cx = gx - COLS / 2 + 0.5, cz = gy - ROWS / 2 + 0.5, slot = markN++ % CM.cells;
+    for (let j = 0; j < 2; j++) { // the big stain in the middle and a smaller, offset one
+      const sz = CM.soot.size * (j ? 0.6 : 1);
+      soot.setMatrixAt(slot * 2 + j, M.compose(V.set(cx + j * spread(0.5), 0.012 + j * 0.0005, cz + j * spread(0.5)), Q.setFromAxisAngle(UP, R() * 6.28), S2.set(sz, 1, sz * (0.8 + R() * 0.3))));
+    }
+    const piece = (mesh: THREE_NS.InstancedMesh, idx: number, size: readonly [number, number], y: number, tint: number) => {
+      const a = R() * 6.28, d = CM.radius * Math.sqrt(R()), l = between(size);
+      mesh.setMatrixAt(idx, M.compose(V.set(cx + Math.cos(a) * d, y, cz + Math.sin(a) * d), Q.setFromEuler(E.set(spread(0.3), R() * 6.28, spread(0.3))), S2.set(l, 1, l * (0.55 + R() * 0.35))));
+      mesh.setColorAt(idx, tint ? C.setRGB(1, 1, 1).multiplyScalar(0.7 + R() * 0.4) : C.copy(ckCol[Math.floor(R() * ckCol.length)]).multiplyScalar(0.7 + R() * 0.3));
+    };
+    for (let i = 0; i < CM.plates; i++) piece(plates, slot * CM.plates + i, CM.plateSize, 0.014 + i * 0.004, 1);
+    for (let i = 0; i < CM.scraps; i++) piece(bits, slot * CM.scraps + i, CM.scrapSize, 0.014 + i * 0.003, 0);
+    const n = Math.min(markN, CM.cells);
+    soot.count = n * 2; plates.count = n * CM.plates; bits.count = n * CM.scraps;
+    for (const m of [soot, plates, bits]) { m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; }
+  }
+  function resetMarks() { markN = 0; soot.count = plates.count = bits.count = 0; }
+
+  /** Explosions: a big blast (tank, mine) = halo + floor flash, fireball with a smoke ring, shock wave, a few sparks, smoke and pieces;
+   *  a bursting carton = small flash, dust, sparks, dots and pieces; a popping shell = just a flash and two sparks (the shell itself flies apart). */
   const carton = () => CK.colors[Math.floor(R() * CK.colors.length)];
-  function burst(x: number, z: number, big: boolean) {
+  function pop(x: number, z: number) {
+    flash(x, gun.height, z, F.pop);
+    for (let i = 0; i < FR.sparks; i++) { const a = R() * 6.28, s = 2 + R() * 3; glow.spawn(x, gun.height, z, Math.cos(a) * s, 0.5 + R() * 1.5, Math.sin(a) * s, 0.16 + R() * 0.15, 0.12, 0.02, '#ffffff', '#ffb22a', 1, 7, 2.2, 0.8); }
+  }
+  function burst(x: number, z: number, big: boolean, isCarton: boolean) {
+    if (!big && !isCarton) return pop(x, z);
     const S = FX.explosion, B = big ? FX.blast.big : FX.blast.small;
-    glow.spawn(x, 0.45, z, 0, 0.3, 0, 0.1, B.flash * S, B.flash * S * 1.5, '#fff6dc', '#ffb347', 0.9); // the flash
-    for (let i = 0; i < many(B.fire); i++) glow.spawn(x + spread(0.4), 0.35 + R() * 0.3, z + spread(0.4), spread(0.8), 0.6 + R() * 0.8, spread(0.8), 0.3 + R() * 0.2, (0.5 + R() * 0.3) * S, (0.9 + R() * 0.4) * S, '#ffb347', '#d8330f', 0.55);
+    if (big) { fireball(x, z, S); flash(x, 0.5, z, F.blast, S); } else flash(x, 0.4, z, F.small, S);
     for (let i = 0; i < many(B.sparks); i++) { const a = R() * 6.28, s = (2 + R() * 3.5) * S; glow.spawn(x, 0.4, z, Math.cos(a) * s, 2 + R() * 3, Math.sin(a) * s, 0.4 + R() * 0.35, 0.13 + R() * 0.07, 0.04, '#fffbe0', '#ff7a2a', 1, 9, 1.2, 0.6); }
     for (let i = 0; i < many(B.dots); i++) { const a = R() * 6.28, s = (1.4 + R() * 3) * S, c = carton(); smoke.spawn(x, 0.4, z, Math.cos(a) * s, 2.5 + R() * 3.5, Math.sin(a) * s, 0.8 + R() * 0.6, 0.1 + R() * 0.07, 0.08, c, c, 1, 9.5, 0.5); }
     throwChunks(x, z, many(B.chunks), (big ? 3.2 : 2) * S);
     // smoke: dark for a tank or mine, light dust for a carton
-    for (let i = 0; i < many(B.smoke); i++) smoke.spawn(x + spread(0.5), 0.35 + R() * 0.3, z + spread(0.5), spread(0.7), (1 + R() * 1.4) * FX.column, spread(0.7), 1 + R() * 0.9, (0.55 + R() * 0.3) * S, (1.5 + R() * 0.7) * S, big ? '#3a302a' : '#8a7860', big ? '#9a8d7d' : '#d8cdbd', big ? 0.7 : 0.5, -0.3, 1.5);
+    for (let i = 0; i < many(B.smoke); i++) smoke.spawn(x + spread(0.5), 0.35 + R() * 0.3, z + spread(0.5), spread(0.7), (1 + R() * 1.4) * FX.column, spread(0.7), 1 + R() * 0.9, (0.4 + R() * 0.25) * S, (1.2 + R() * 0.6) * S, big ? '#4a3a2e' : '#8a7860', big ? '#9a8d7d' : '#d8cdbd', big ? 0.45 : 0.5, -0.3, 1.5);
     wave(x, z, (big ? FX.wave.big : FX.wave.small) * S, big ? 0.45 : 0.32);
   }
-  /** A shell bounces: one small flash and a few twinkling sparks. */
+  /** A shell bounces: one short flash (+ floor spot) and at most three twinkling sparks. */
   function sparks(x: number, z: number) {
     const y = gun.height;
+    flash(x, y, z, F.bounce);
     glow.spawn(x, y, z, 0, 0, 0, 0.09, FX.bounce.flash, FX.bounce.flash * 1.4, '#ffffff', '#ffd27a', 1);
-    for (let i = 0; i < many(FX.bounce.sparks); i++) { const a = R() * 6.28, s = 2 + R() * 4; glow.spawn(x, y, z, Math.cos(a) * s, 0.5 + R() * 1.8, Math.sin(a) * s, 0.16 + R() * 0.2, 0.12 + R() * 0.06, 0.02, '#ffffff', '#ffb22a', 1, 7, 2.2, 0.8); }
+    for (let i = 0; i < Math.min(3, many(FX.bounce.sparks)); i++) { const a = R() * 6.28, s = 2 + R() * 4; glow.spawn(x, y, z, Math.cos(a) * s, 0.5 + R() * 1.8, Math.sin(a) * s, 0.16 + R() * 0.2, 0.12 + R() * 0.06, 0.02, '#ffffff', '#ffb22a', 1, 7, 2.2, 0.8); }
   }
   function muzzle(x: number, z: number, a: number) {
     const ux = Math.cos(a), uz = Math.sin(a);
     const y = gun.height;
+    flash(x + ux * 0.1, y, z + uz * 0.1, F.muzzle);
     glow.spawn(x, y, z, ux * 0.5, 0, uz * 0.5, 0.08, FX.muzzle.flash, FX.muzzle.flash * 1.5, '#fffbe6', '#ffb347', 1);
     for (let i = 0; i < FX.muzzle.smoke; i++) smoke.spawn(x + ux * 0.1, y - 0.02, z + uz * 0.1, ux * 0.6 + spread(0.4), 0.35, uz * 0.6 + spread(0.4), 0.5 + R() * 0.3, 0.2, 0.6, '#cfc6b8', '#efe8dc', 0.5, -0.15, 2.4);
   }
@@ -417,7 +647,7 @@ export async function createView(host: HTMLElement, opts: { post?: boolean } = {
     const hw = f ? f.w / T / 2 : arena.halfW, hd = f ? (f.w / T) * (H / W) / 2 : arena.halfD;
     const cx = f ? SX(f.x) : 0, cz = f ? SZ(f.y) : 0;
     const out: THREE_NS.Vector3[] = [];
-    for (const x of [cx - hw, cx + hw]) for (const z of [cz - hd, cz + hd]) for (const y of f ? [0] : [arena.bottom, arena.top]) out.push(new THREE.Vector3(x, y, z));
+    for (const x of [cx - hw, cx + hw]) for (const z of [cz - hd, cz + hd]) for (const y of f ? [0] : [arena.low, arena.top]) out.push(new THREE.Vector3(x, y, z));
     return { out, cx, cz };
   };
   function fit(f: RenderOpts['focus']) {
@@ -434,7 +664,7 @@ export async function createView(host: HTMLElement, opts: { post?: boolean } = {
       const d = (lo + hi) / 2;
       camera.position.copy(target).addScaledVector(dir, d);
       camera.lookAt(target); camera.updateMatrixWorld();
-      const ok = out.every((p) => { const v = p.clone().project(camera); return Math.abs(v.x) < 0.975 && Math.abs(v.y) < 0.96; });
+      const ok = out.every((p) => { const v = p.clone().project(camera); return Math.abs(v.x) < ARENA.fit.x && Math.abs(v.y) < ARENA.fit.y; });
       if (ok) hi = d; else lo = d;
     }
     baseDist = hi;
@@ -477,7 +707,7 @@ export async function createView(host: HTMLElement, opts: { post?: boolean } = {
   }
 
   // ---------- one frame ----------
-  let last = performance.now(), clock = 0, lastWorldT = -1;
+  let last = performance.now(), clock = 0, lastWorldT = -1, curWorld: World | null = null;
   const alive = new Set<number>(), live = new Set<number>(); // reused every frame
   function render(w: World, o: RenderOpts = {}) {
     const now = performance.now(), real = Math.min(0.05, (now - last) / 1000), dt = o.freeze ? 0 : real; // dt: the time the effects and animations move by
@@ -493,6 +723,11 @@ export async function createView(host: HTMLElement, opts: { post?: boolean } = {
     if (w.shake > 0 && running && !o.freeze) { const k = w.shake * 0.35; camera.position.x += spread(k); camera.position.y += spread(k); camera.position.z += spread(k); }
     camera.lookAt(target);
 
+    if (w !== curWorld) { // a new world: forget marks and shells of the old one
+      curWorld = w; gridKey = ''; prevBox.fill(0); goneAt.clear(); resetMarks();
+      for (const o2 of shells.values()) scene.remove(o2.m);
+      shells.clear();
+    }
     buildGrid(w);
     // tanks
     alive.clear();
@@ -512,37 +747,55 @@ export async function createView(host: HTMLElement, opts: { post?: boolean } = {
     }
     for (const id of tanks.keys()) if (!alive.has(id)) dropTank(id); // (deleting while walking a Map is fine)
 
-    // shells: new ones flash at the muzzle, a turned-around velocity means a bounce
-    live.clear();
+    // shells: new ones flash at the muzzle, a turned-around velocity means a bounce; every shell glows a little, fast ones have a flame
+    live.clear(); nFlame = 0;
     for (const s of w.shells) {
       live.add(s.id);
       let o2 = shells.get(s.id);
-      const x = SX(s.x), z = SZ(s.y);
+      const x = SX(s.x), z = SZ(s.y), ang = Math.atan2(s.vy, s.vx), fast = Math.hypot(s.vx, s.vy) > SHELL.fast;
       if (!o2) {
-        o2 = { m: new THREE.Mesh(s.rocket ? rocketGeo : shellGeo, shellMat), vx: s.vx, vy: s.vy, puff: 0 };
-        o2.m.castShadow = true; scene.add(o2.m); shells.set(s.id, o2);
-        muzzle(x, z, Math.atan2(s.vy, s.vx));
+        const m = new THREE.Mesh(s.rocket ? rocketGeo : shellGeo, shellMat), ol = new THREE.Mesh(s.rocket ? rocketGeo : shellGeo, outlineMat);
+        ol.scale.setScalar(SHELL.outlineScale); m.add(ol);
+        o2 = { m, vx: s.vx, vy: s.vy, puff: 0, fast, rocket: s.rocket };
+        m.castShadow = true; scene.add(m); shells.set(s.id, o2);
+        muzzle(x, z, ang);
         tanks.get(s.owner)?.model.fire();
       } else if (Math.sign(o2.vx) !== Math.sign(s.vx) || Math.sign(o2.vy) !== Math.sign(s.vy)) sparks(x, z);
       o2.vx = s.vx; o2.vy = s.vy;
       o2.m.position.set(x, gun.height, z);
-      o2.m.rotation.y = -Math.atan2(s.vy, s.vx);
-      // no trail: the shell itself is the thing to see. Rockets only drop one tiny smoke dot every now and then.
+      o2.m.rotation.y = -ang;
+      const G = fast ? GLOW.fast : GLOW.shell;
+      halos.add(x, gun.height, z, G.halo, fast ? lampCol.fast : lampCol.shell, fast ? 0.8 : 0.45);
+      spot(x, z, G.spot, fast ? lampCol.fast : lampCol.shell, G.strength);
+      if (fast && nFlame < FL.pool) {
+        const len = (s.rocket ? SHELL.rocketLength : SHELL.length) * 0.5 - 0.04, fl = 0.85 + 0.3 * Math.sin(clock * 55 + s.id * 1.7);
+        flames.setMatrixAt(nFlame, M.compose(V.set(x - Math.cos(ang) * len, gun.height, z - Math.sin(ang) * len), Q.setFromAxisAngle(UP, -ang), S2.set(FL.length * fl, 1, FL.width)));
+        flames.setColorAt(nFlame++, C.setRGB(FL.strength, FL.strength, FL.strength));
+      }
+      // rockets only drop one tiny smoke dot every now and then
       if (s.rocket && dt > 0 && (o2.puff += dt) >= FX.rocketPuff.gap) {
         o2.puff = 0;
-        smoke.spawn(x - Math.cos(Math.atan2(s.vy, s.vx)) * 0.2, gun.height, z - Math.sin(Math.atan2(s.vy, s.vx)) * 0.2, 0, 0.1, 0, 0.6, FX.rocketPuff.size, FX.rocketPuff.size * 3, '#9a9086', '#e2dacd', 0.5, -0.05, 1.2);
+        smoke.spawn(x - Math.cos(ang) * 0.2, gun.height, z - Math.sin(ang) * 0.2, 0, 0.1, 0, 0.6, FX.rocketPuff.size, FX.rocketPuff.size * 3, '#9a9086', '#e2dacd', 0.5, -0.05, 1.2);
       }
     }
-    for (const [id, o2] of shells) if (!live.has(id)) { scene.remove(o2.m); shells.delete(id); }
+    if (nFlame || shownFlames) { flames.count = nFlame; flames.instanceMatrix.needsUpdate = true; flames.instanceColor!.needsUpdate = true; }
+    shownFlames = nFlame;
+    // a shell that is gone (hit, popped, shot down) flies apart
+    for (const [id, o2] of shells) if (!live.has(id)) { shellBreak(o2.m.position.x, o2.m.position.y, o2.m.position.z, o2.vx, o2.vy, o2.rocket); scene.remove(o2.m); shells.delete(id); }
 
-    // mines with a blinking lamp, faster before they go off
-    w.mines.forEach((m, i) => {
-      const mo = mineObj(i);
+    // mines: the lamp blinks (a hot, quicker and redder blink in the last seconds of the fuse), with halo and floor spot
+    for (let i = 0; i < w.mines.length; i++) {
+      const m = w.mines[i], mo = mineObj(i), GM = GLOW.mine;
       mo.g.visible = true;
       mo.g.position.set(SX(m.x), 0, SZ(m.y));
-      const on = m.t > 7.5 ? Math.sin(m.t * 22) > 0 : Math.sin(m.t * 6) > 0.4;
-      mo.lamp.emissiveIntensity = on ? 3 : 0.1;
-    });
+      const armed = m.t > 0.6, hot = m.t > GM.hotAfter, on = armed && (hot ? Math.sin(m.t * (22 + (m.t - GM.hotAfter) * 8)) > 0 : Math.sin(m.t * 6) > 0.4);
+      mo.lamp.material = on ? (hot ? mineMats.hot : mineMats.on) : mineMats.off;
+      const pulse = 1 + GM.pulse * Math.sin(m.t * (hot ? 30 : 8));
+      mo.g.scale.set(1, pulse, 1); mo.lamp.scale.setScalar(on ? 1.2 : 1);
+      const c = hot ? lampCol.hot : lampCol.mine;
+      halos.add(SX(m.x), 0.34, SZ(m.y), on ? GM.halo * pulse : GM.halo * 0.35, c, on ? 0.9 : armed ? 0.14 : 0.08);
+      if (on) spot(SX(m.x), SZ(m.y), GM.spot * (hot ? 1.3 : 1) * pulse, c, GM.strength);
+    }
     for (let i = w.mines.length; i < mines.length; i++) mines[i].g.visible = false;
 
     // explosions: start the particles once per boom
@@ -551,9 +804,10 @@ export async function createView(host: HTMLElement, opts: { post?: boolean } = {
       const k = `${Math.round(b.x)}:${Math.round(b.y)}:${b.big ? 1 : 0}`;
       if (seenBooms.has(k)) continue;
       seenBooms.set(k, clock + 1);
-      burst(SX(b.x), SZ(b.y), b.big);
+      burst(SX(b.x), SZ(b.y), b.big, !b.big && goneAt.has(Math.floor(b.y / T) * COLS + Math.floor(b.x / T)));
     }
     for (const [k, until] of seenBooms) if (until < clock) seenBooms.delete(k);
+    for (const [k, until] of goneAt) if (until < clock) goneAt.delete(k);
 
     // tread prints fade into the wood
     if (spins.length && spins[spins.length - 1].t > w.t) { spins.length = 0; spinAt.clear(); } // a new world
@@ -616,7 +870,8 @@ export async function createView(host: HTMLElement, opts: { post?: boolean } = {
       } else aimLine.visible = false;
     }
 
-    glow.update(dt); smoke.update(dt); updateWaves(dt); updateChunks(dt);
+    glow.update(dt); smoke.update(dt); updateWaves(dt); updateChunks(dt); updateBalls(dt); fragNose.update(dt); fragBody.update(dt); updateFlashes(dt);
+    halos.flush(); flushSpots();
     gainU.value = bloomOn ? POST.glowGain : 1;
     if (composer) composer.render(dt); else renderer.render(scene, camera);
   }
@@ -625,7 +880,6 @@ export async function createView(host: HTMLElement, opts: { post?: boolean } = {
     ro.disconnect();
     for (const id of [...tanks.keys()]) dropTank(id);
     kit.dispose();
-    for (const m of mines) m.lamp.dispose();
     disposables.forEach((d) => d.dispose());
     arena.dispose();
     passes.forEach((p) => p.dispose());
@@ -646,7 +900,7 @@ export async function tankPictures(kinds: Kind[], px = 128): Promise<Record<stri
   document.body.appendChild(host);
   const out: Record<string, string> = {};
   try {
-    const view = await createView(host, { post: false });
+    const view = await createView(host, { post: false, lite: true });
     for (const k of kinds) {
       const letter = Object.entries(KIND_OF).find(([, v]) => v === k)?.[0] ?? 'b';
       const w = newWorld(0, [], [], Math.random, Array.from({ length: ROWS }, (_, y) => (y === 6 ? '.........' + letter + '..........' : '....................')));

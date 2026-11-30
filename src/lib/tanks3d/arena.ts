@@ -13,6 +13,8 @@ type RoundedBox = typeof import('three/examples/jsm/geometries/RoundedBoxGeometr
 export type Arena = {
   /** Half width/depth of everything that should fit on screen (tray included), and its lowest point. */
   halfW: number; halfD: number; bottom: number; top: number;
+  /** Lowest point the camera fit must keep on screen (a little of the tray's depth, not its whole underside). */
+  low: number;
   /** A mid tone of the play field. */
   floorMid: THREE_NS.Color;
   /** Called by the camera fit: the table fades into the background beyond the diorama. */
@@ -33,7 +35,7 @@ function cornerBlock(THREE: THREE, w: number, h: number, cut: number, b: number)
   return g;
 }
 
-export function buildArena(THREE: THREE, RoundedBoxGeometry: RoundedBox, RoomEnvironment: typeof RoomEnvClass, scene: THREE_NS.Scene, renderer: THREE_NS.WebGLRenderer): Arena {
+export function buildArena(THREE: THREE, RoundedBoxGeometry: RoundedBox, RoomEnvironment: typeof RoomEnvClass, scene: THREE_NS.Scene, renderer: THREE_NS.WebGLRenderer, lite = false): Arena {
   const owned: { dispose(): void }[] = [];
   const keep = <X extends { dispose(): void }>(x: X) => (owned.push(x), x);
   const sz = ARENA.size, L = ARENA.light, F = FRAME;
@@ -48,7 +50,7 @@ export function buildArena(THREE: THREE, RoundedBoxGeometry: RoundedBox, RoomEnv
 
   // ---------- renderer, environment and surroundings ----------
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = THREE.PCFShadowMap; // crisper edges than the soft variant
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = L.exposure;
   scene.background = new THREE.Color(ARENA.background);
@@ -79,7 +81,7 @@ export function buildArena(THREE: THREE, RoundedBoxGeometry: RoundedBox, RoomEnv
   const tw = trayW + 2 * reach, td = trayD + 2 * reach;
   const tableMat = keep(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, normalScale: new THREE.Vector2(0.7, 0.7) }));
   {
-    const maps = woodMaps(THREE, { ...T, roughness: T.roughness }, { size: T.texels, seed: 3, rings: 0.45, tile: false });
+    const maps = woodMaps(THREE, { ...T, roughness: T.roughness }, { size: lite ? ARENA.lite.tableTexels : T.texels, seed: 3, rings: 0.45, tile: false });
     tableMat.map = keep(maps.map); tableMat.normalMap = keep(maps.normal); tableMat.roughnessMap = keep(maps.rough);
     tableMat.map.wrapS = tableMat.map.wrapT = THREE.ClampToEdgeWrapping;
   }
@@ -117,11 +119,26 @@ export function buildArena(THREE: THREE, RoundedBoxGeometry: RoundedBox, RoomEnv
   }
 
   // ---------- play field: pale birch, barely visible joints ----------
-  const { map, normal, rough } = floorBoards(THREE, COLS, ROWS);
+  const { map, normal, rough } = floorBoards(THREE, COLS, ROWS, lite ? ARENA.lite.floorTexel : undefined);
   keep(map); keep(normal); keep(rough);
   const mat = keep(maskByHoles(THREE, new THREE.MeshStandardMaterial({ map, normalMap: normal, roughnessMap: rough, normalScale: new THREE.Vector2(WOOD.floorNormal, WOOD.floorNormal), roughness: 1 })));
   const floor = add(new THREE.PlaneGeometry(COLS, ROWS), mat, false, true);
   floor.rotation.x = -Math.PI / 2;
+  { // the frame's inner shadow: the field's rim is darkened, so the field looks sunk into the box
+    const k = 16, w = COLS * k, h = ROWS * k, rs = ARENA.rimShadow, cv = document.createElement('canvas');
+    cv.width = w; cv.height = h;
+    const c = cv.getContext('2d')!, img = c.createImageData(w, h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const d = Math.min(x + 0.5, y + 0.5, w - x - 0.5, h - y - 0.5) / k, a = Math.max(0, 1 - d / rs.width), j = (y * w + x) * 4;
+      img.data[j] = 14; img.data[j + 1] = 7; img.data[j + 2] = 2; img.data[j + 3] = a * a * rs.strength * 255;
+    }
+    c.putImageData(img, 0, 0);
+    const tex = keep(new THREE.CanvasTexture(cv));
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const rim = new THREE.Mesh(keep(new THREE.PlaneGeometry(COLS, ROWS)), keep(maskByHoles(THREE, new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }))));
+    rim.rotation.x = -Math.PI / 2; rim.position.y = 0.003; rim.renderOrder = 1;
+    scene.add(rim);
+  }
   // a thin slab under the field so its edge never shows a gap against the frame
   const under = add(new THREE.BoxGeometry(COLS + 0.2, 0.06, ROWS + 0.2), maskByHoles(THREE, std(WOOD.floorDark, 0.9)), false, true);
   under.position.y = -0.031;
@@ -179,7 +196,9 @@ export function buildArena(THREE: THREE, RoundedBoxGeometry: RoundedBox, RoomEnv
   key.position.set(...L.keyPosition);
   key.castShadow = true;
   const Sh = ARENA.shadow, sreach = Math.max(trayW, trayD) / 2 + 1.5;
-  key.shadow.mapSize.set(Sh.mapSize, Sh.mapSize);
+  const ms = lite ? Sh.liteMapSize : Sh.mapSize;
+  key.shadow.mapSize.set(ms, ms);
+  key.shadow.radius = Sh.radius;
   Object.assign(key.shadow.camera, { left: -sreach, right: sreach, top: sreach, bottom: -sreach, near: 4, far: key.position.length() + sreach * 2 });
   key.shadow.camera.updateProjectionMatrix();
   key.shadow.bias = Sh.bias;
@@ -193,7 +212,7 @@ export function buildArena(THREE: THREE, RoundedBoxGeometry: RoundedBox, RoomEnv
 
   const floorMid = new THREE.Color(WOOD.floorLight).lerp(new THREE.Color(WOOD.floorDark), 0.35);
   return {
-    halfW: trayW / 2 + 0.15, halfD: trayD / 2 + 0.15, bottom: trayBottom, top: F.height + 0.25, floorMid,
+    halfW: trayW / 2 - 0.02, halfD: trayD / 2 - 0.02, bottom: trayBottom, low: -0.7, top: F.height + 0.2, floorMid,
     setDistance(d: number) { fog.near = d * 1.25; fog.far = d * 2.8; },
     dispose() { owned.forEach((o) => o.dispose()); key.shadow.map?.dispose(); },
   };

@@ -19,46 +19,54 @@ export const ARENA = {
 
   // ---------- sizes (in tiles; one tile = 40 arena pixels) ----------
   size: {
-    trayHeight: 1.1, // how deep the tray under the field goes (the holes' shafts live inside it)
-    trayOverhang: 0.24, // how far the tray sticks out beyond the frame blocks
+    trayHeight: 1.5, // how deep the tray under the field goes (the holes' shafts live inside it); thick = a heavy box with depth
+    trayOverhang: 0.2, // how far the tray sticks out beyond the frame blocks
     trayBevel: 0.12, // rounding of the tray's edges
   },
 
   // ---------- light ----------
   light: {
     /** Sky/ground fill: a little extra ambient on top of the studio environment. */
-    sky: '#fff0d8', ground: '#3b2616', hemisphere: 0.1,
+    sky: '#ffe6c8', ground: '#2a190d', hemisphere: 0.05,
     /** Studio environment (RoomEnvironment) strength: reflections on paint and metal, soft fill everywhere. */
-    envIntensity: 0.25,
+    envIntensity: 0.14,
     /** Key light (the only one with shadows): warm, from the front left, high up. */
-    key: '#ffe2b8', keyIntensity: 1.2, keyPosition: [-9, 19, 11] as const,
+    key: '#ffe0b0', keyIntensity: 1.8, keyPosition: [-9, 19, 11] as const,
     /** Cool fill from the right so shadow sides are not dead. */
-    fill: '#a9c8ff', fillIntensity: 0.12, fillPosition: [11, 6, 5] as const,
+    fill: '#a9c8ff', fillIntensity: 0.05, fillPosition: [11, 6, 5] as const,
     /** Warm back light from behind: draws bright edges on the far side of the frame and blocks. */
-    back: '#ffb088', backIntensity: 0.4, backPosition: [3, 7, -15] as const,
+    back: '#ffb088', backIntensity: 0.35, backPosition: [3, 7, -15] as const,
     /** Overall brightness (tone mapping exposure, ACES filmic). */
-    exposure: 1.0,
+    exposure: 0.8,
   },
 
   // ---------- shadows ----------
   shadow: {
     mapSize: 2048, // sharper = higher; 2048 is plenty for the arena and cheap on integrated GPUs
-    bias: -0.0002, // against shadow acne on flat surfaces
-    normalBias: 0.022, // against acne on rounded surfaces (blocks, frame)
+    liteMapSize: 1024, // the light preview mode (createView lite: true)
+    bias: -0.0001, // against shadow acne on flat surfaces
+    normalBias: 0.012, // against acne on rounded surfaces (blocks, frame); small = crisp shadow edges
+    radius: 1.2, // blur of the shadow edge in texels (PCF); small = crisp
   },
+  /** Inner shadow of the frame on the field's rim, so the field looks sunk into the box: width (tiles) and darkness (0..1). */
+  rimShadow: { width: 0.7, strength: 0.6 },
+  /** Light preview mode: smaller textures (table pixels, floor pixels per tile). */
+  lite: { tableTexels: 256, floorTexel: 32 },
 
   // ---------- camera ----------
   /** How steeply the camera looks down (90 = straight down) and its lens. */
   cameraTilt: 55,
   cameraFov: 30,
+  /** Camera fit: how much of the half screen (width, height) the arena may fill; closer to 1 = less margin around the field. */
+  fit: { x: 0.992, y: 0.985 },
 };
 
 /** The frame of natural-wood building blocks around the field: a tall inner row and a lower outer step, both of blocks
  *  1-2 tiles long with a hair of space between them; the corners are cut diagonally. Palettes: WOOD.frame.
  *  Kept lower than the solid blocks (BLOCK) so the near edge does not hide the bottom row of the field. */
 export const FRAME = {
-  width: 0.72, height: 0.95, heightVar: 0.06, // inner row: depth (towards the field), height above the field, random lower by up to this much
-  stepWidth: 0.4, stepHeight: 0.5, // outer, lower row for depth
+  width: 0.72, height: 1.05, heightVar: 0.05, // inner row: depth (towards the field), height above the field, random lower by up to this much
+  stepWidth: 0.42, stepHeight: 0.62, // outer, lower row for depth
   bevel: 0.055, gap: 0.03, // rounded edge of every block and the gap between neighbours
   cornerCut: 0.34, // diagonal cut of the corner blocks, as a fraction of their width
   /** Tones the blocks are tinted with (picked at random per block): maple, beech, pale ash. */
@@ -89,7 +97,7 @@ export type WoodPalette = {
 };
 export const WOOD = {
   // floor: warm satin maple boards one tile wide, staggered joints; the joints are barely there
-  floorLight: '#ecd3a5', floorDark: '#e0bd86', seam: '#c29a5c',
+  floorLight: '#c48a4c', floorDark: '#a56c34', seam: '#74491f',
   /** 0 = no visible grain, 1 = strong grain. */
   grain: 0.45,
   /** Width of the seams between boards in texture pixels, how much of the seam colour shows (0..1), how deep it is pressed in, shade beside it. */
@@ -149,27 +157,64 @@ export const FX = {
   /** One blast: size (tiles) of the short bright flash, small fire puffs, sparks, smoke clouds, flying dots, thrown 3D pieces.
    *  `big` = a tank or mine, `small` = a carton bursting. */
   blast: {
-    big: { flash: 1.0, fire: 3, sparks: 10, smoke: 6, dots: 4, chunks: 8 },
-    small: { flash: 0.55, fire: 0, sparks: 5, smoke: 3, dots: 2, chunks: 6 },
+    big: { flash: 1.0, fire: 0, sparks: 7, smoke: 4, dots: 0, chunks: 5 }, // the fireball and the halo come from FX.fireball / GLOW.blast
+    small: { flash: 0.55, fire: 0, sparks: 4, smoke: 3, dots: 3, chunks: 4 },
   },
   /** Height of the smoke clouds' rise (1 = default). */
   column: 1.1,
   /** Muzzle: size of the one small flash and number of smoke puffs. */
-  muzzle: { flash: 0.42, smoke: 2 },
+  muzzle: { flash: 0.36, smoke: 2 },
   /** A shell bouncing: size of the flash and number of sparks. */
-  bounce: { flash: 0.5, sparks: 4 },
+  bounce: { flash: 0.4, sparks: 3 },
   /** Rockets only: one tiny smoke dot every `gap` seconds (shells leave no trail). */
   rocketPuff: { gap: 0.14, size: 0.12 },
   /** 3D pieces thrown out by explosions (pool size, size in tiles, colours = carton scraps). */
   chunks: { pool: 48, size: 0.17, colors: CARTON.chunks },
+  /** Light preview mode (createView lite: true): smaller particle pools and fewer tread prints. */
+  lite: { glow: 160, smoke: 100, tracks: 500, chunks: 16 },
+  /** The fireball of a big blast: pool, lifetime (s), reach (tiles) and colour at the start / middle / end; the dark smoke ring that follows it: lifetime, reach, colour, opacity. */
+  fireball: { pool: 4, life: 0.4, radius: 1.05, colors: ['#fff6c0', '#ffa426', '#c22a0a'], ring: { life: 0.9, radius: 1.7, color: '#241a14', opacity: 0.4 } },
+  /** A shell that is destroyed or pops flies apart: pool (noses, casings), lifetime (s), launch speed, fall acceleration, spin (rad/s). Few particles on top (sparks). */
+  frags: { noses: 8, bodies: 16, life: 1.0, speed: 2.2, gravity: 11, spin: 18, sparks: 2 },
 };
 
 /** The shells: a toy grenade (brass body, dark band, pointed nose) and the rocket (red with white band and nose); sizes in tiles, roughly
  *  x2 the old pill so they read at a glance. They cast their own shadow on the floor. */
 export const SHELL = {
-  radius: 0.1, length: 0.34, body: '#e8b23c', band: '#3a2a1c', nose: '#f6d27a',
-  rocketRadius: 0.088, rocketLength: 0.5, rocketBody: '#d8342b', rocketBand: '#ffffff', rocketNose: '#ffffff',
-  roughness: 0.35, metalness: 0.2, glow: '#5a3500', // a little self light so they stay bright in shade
+  radius: 0.12, length: 0.4, body: '#ffd24a', band: '#2a1c10', nose: '#fff0b0',
+  rocketRadius: 0.1, rocketLength: 0.56, rocketBody: '#ff3a2e', rocketBand: '#ffffff', rocketNose: '#ffffff',
+  roughness: 0.35, metalness: 0.2, glow: '#7a4a00', // self light so they stay bright in shade against the darker floor
+  /** Dark contour around every shell (inverted hull): colour and how much bigger than the shell. */
+  outline: '#150c06', outlineScale: 1.22,
+  /** Speed (arena px/s) above which a shell counts as fast (rockets): it gets a flame and a bigger halo. */
+  fast: 250,
+  /** The flame behind a fast shell: length, width (tiles), colour and strength (0..1). */
+  flame: { length: 1.35, width: 0.36, color: '#ffa03a', strength: 1.0, pool: 16 },
+};
+
+/** Fake bloom and dynamic light without post processing: soft additive halo sprites and flat warm light spots on the floor, from small
+ *  pools (no lights are added, so no shader recompiles). Each entry: halo size and floor spot size (tiles), lifetime (s), colour and
+ *  strength of the spot (0..1). */
+export const GLOW = {
+  pools: { halos: 96, spots: 72 },
+  muzzle: { halo: 1.1, spot: 2.6, life: 0.14, color: '#ffcf7a', strength: 0.85 },
+  bounce: { halo: 0.8, spot: 1.7, life: 0.14, color: '#fff1c0', strength: 0.75 },
+  pop: { halo: 1.1, spot: 2.2, life: 0.18, color: '#ffb85a', strength: 0.8 },
+  /** the explosion core: halo grows to `halo` tiles, floor flash `spot` tiles; `small` = a carton bursting */
+  blast: { halo: 3.4, spot: 6.0, life: 0.6, color: '#ffb060', strength: 1.0 },
+  small: { halo: 1.4, spot: 2.8, life: 0.3, color: '#ffc880', strength: 0.55 },
+  /** under every shell (dim) and under a fast one (stronger, orange) */
+  shell: { halo: 0.5, spot: 1.0, color: '#ffd27a', strength: 0.2 },
+  fast: { halo: 1.1, spot: 1.9, color: '#ff9a3a', strength: 0.5 },
+  /** the lamp of a mine: orange blinking, red and quicker in the last `hotAfter` seconds of the fuse */
+  mine: { halo: 0.6, spot: 1.2, color: '#ff8a2a', hot: '#ff2a18', strength: 0.4, hotAfter: 7.5, pulse: 0.05 },
+};
+
+/** What a destroyed cardboard box leaves on the floor for good: a sooty impact stain, flat torn pieces and small scraps. `cells` = how many
+ *  boxes are remembered (the oldest marks are reused), per box: plates, scraps, plate length (tiles, min/max), scatter radius (tiles). */
+export const CARTON_MARKS = {
+  cells: 64, plates: 6, scraps: 5, plateSize: [0.26, 0.5] as const, scrapSize: [0.07, 0.16] as const, radius: 0.55,
+  soot: { size: 1.5, strength: 0.9, color: '#0c0704' },
 };
 
 /** Tread prints on the floor: seconds until gone, darkness (0..1) and its tint per colour channel (more blue
