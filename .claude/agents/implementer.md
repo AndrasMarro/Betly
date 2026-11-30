@@ -17,7 +17,7 @@ Regeln:
 
 - Neue oder geänderte Logik bekommt einen Test, der fehlschlägt, wenn die Logik bricht. Bestehende Tests nicht aufweichen; muss eine Grenze sich ändern, im Bericht sagen, warum.
 
-Danach immer prüfen und das Ergebnis melden (Node 22 nötig, der Pfad steht im Auftrag):
+Danach immer prüfen und das Ergebnis melden (Node 22 nötig: vorher `export PATH=$HOME/.local/opt/node22/bin:$PATH`):
 `npx svelte-check --threshold warning`, `npm test`, `npm run build`.
 
 Antwort: geänderte Dateien, ein Satz pro Änderung, Ergebnis der Checks (bei Fehlern die relevante Zeile).

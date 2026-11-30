@@ -145,7 +145,7 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGeome
         for (let i = 0; i < 14; i++) { const x = 8 + rnd() * 48, y = 6 + rnd() * 36, r = 3 + rnd() * 6, h = c.createRadialGradient(x, y, 0, x, y, r); h.addColorStop(0, 'rgba(255,255,255,.55)'); h.addColorStop(1, 'rgba(255,255,255,0)'); c.fillStyle = h; c.fillRect(0, 0, 64, 48); }
       }, false)),
     })),
-    flap: keep(new THREE.MeshStandardMaterial({ color: WOUND.flap.color, roughness: 0.45, metalness: 0.7 })),
+    flap: keep(new THREE.MeshStandardMaterial({ color: WOUND.flap.color, roughness: WOUND.flap.roughness, metalness: WOUND.flap.metalness })),
   };
   // brushed steel for the plates: fine light/dark streaks along the long side and a lighter rim (made once, when the first boss is built)
   let armorTex: THREE_NS.CanvasTexture | null = null;
@@ -343,7 +343,7 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGeome
       add(G.bossBumper, hazard, xs + 0.02, 0.32, 0); add(G.bossBumper, hazard, -xs - 0.03, 0.3, 0); // warning stripes front and rear
       add(G.bossBustle, shade, -R * 1.0, 0.045 + 0.11, 0, turret);
       if (boss) { // the flare lamp on the turret roof: dark glass that glows pale when the flare is ready
-        lampMat = new THREE.MeshStandardMaterial({ color: '#3a3a36', emissive: FLARE.lamp.color, emissiveIntensity: 0, roughness: 0.25 });
+        lampMat = new THREE.MeshStandardMaterial({ color: FLARE.lamp.glass, emissive: FLARE.lamp.color, emissiveIntensity: 0, roughness: FLARE.lamp.glassRough });
         mats.push(lampMat);
         add(G.lampBase, gun, FLARE.lamp.at[0], topY + 0.03, FLARE.lamp.at[1], turret);
         add(G.flareLamp, lampMat, FLARE.lamp.at[0], topY + 0.045, FLARE.lamp.at[1], turret);
@@ -507,9 +507,9 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGeome
           const bit = (geo: THREE_NS.BufferGeometry, mat: THREE_NS.Material, parent: THREE_NS.Object3D, x: number, y: number, z: number, ry: number, k: number) => {
             const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.y = ry; m.scale.setScalar(k); parent.add(m); woundBits.push(m); return m;
           };
-          for (const [parent, x, y, z, ry, k] of [[turret, 0.02, 0.045 + K.turretHeight + 0.034, 0.03, 0.5, 0.8], [root, -0.35, top + 0.014, 0.1, -0.3, 0.7]] as const) bit(G.scorch, W.scorch, parent, x, y, z, ry, k).renderOrder = 2;
-          const f = bit(G.flap, W.flap, root, WOUND.flap.at[0], top + 0.03, WOUND.flap.at[1], 0.5, 1);
-          f.rotation.set(0.35, 0.5, WOUND.flap.tilt); f.castShadow = true;
+          for (const sp of WOUND.scorch.spots) bit(G.scorch, W.scorch, sp.on === 'turret' ? turret : root, sp.at[0], (sp.on === 'turret' ? 0.045 + K.turretHeight : top) + sp.lift, sp.at[1], sp.turn, sp.scale).renderOrder = 2;
+          const FL = WOUND.flap, f = bit(G.flap, W.flap, root, FL.at[0], top + FL.lift, FL.at[1], FL.turn, 1);
+          f.rotation.set(FL.lean, FL.turn, FL.tilt); f.castShadow = true;
         }
         for (const m of woundBits) m.visible = on;
       },

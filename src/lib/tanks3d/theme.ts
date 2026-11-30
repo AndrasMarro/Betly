@@ -309,12 +309,12 @@ export const BOSS = {
  *  Trigger: a dome and a floor ring expand to FLARE_R (`pool` pulses at once, `life` s in all, `expand` = share of it until full size, `color`), `dome` = height as a share of the radius,
  *  rim sharpness (`power`) and brightness, `ring` = ring width (share of the radius) and peak opacity, `flash` = size factor of the halo flash at the boss, `sparks` = glowing sparks thrown out
  *  (count, speed range tiles/s, life range s, size), `catch` = sparks of a shell destroyed inside the pulse. `lamp` = the ready indicator on the boss's turret: lit when the flare is ready
- *  and from `warm` seconds before that (fading in), blinking slowly at `pulse` rad/s; `strength` = glow of the lamp, `halo` / `haloAlpha` = its soft halo (tiles, opacity), `at` = place on the turret roof (model units: x, z). */
+ *  and from `warm` seconds before that (fading in), blinking slowly at `pulse` rad/s; `strength` = glow of the lamp, `halo` / `haloAlpha` = its soft halo (tiles, opacity), `at` = place on the turret roof (model units: x, z), `glass` / `glassRough` = colour and roughness of the unlit lamp glass. */
 export const FLARE = {
   pool: 3, life: 0.5, expand: 0.55, color: '#fff4d6',
   dome: { height: 0.4, power: 2.4, strength: 0.9 }, ring: { width: 0.07, opacity: 0.85 },
   flash: 1.5, sparks: { count: 26, speed: [3.2, 7] as const, life: [0.35, 0.7] as const, size: 0.1 }, catch: { count: 5, flash: 0.9 },
-  lamp: { color: '#fff1c8', strength: 1.5, warm: 1.4, pulse: 3.2, halo: 0.34, haloAlpha: 0.5, at: [0.07, 0] as const },
+  lamp: { color: '#fff1c8', strength: 1.5, warm: 1.4, pulse: 3.2, halo: 0.34, haloAlpha: 0.5, at: [0.07, 0] as const, glass: '#3a3a36', glassRough: 0.25 },
 };
 
 /** The boss ramming a tank (game event 'ram'; the boss loses an hp, the victim is hit): seen as the boss losing hp with another tank right at it. A hard flash at the contact,
@@ -324,10 +324,16 @@ export const RAM = { flash: 1.5, sparks: 10, dust: 7, dustSize: [0.15, 0.5] as c
 
 /** What a tank with more than one hit point (sapper, ...) shows once it has lost some (game: Tank.hp < hpMax): a dark scorch on the deck, a torn flap of plating sticking up, and a
  *  thin plume of smoke every `gap` s (grey, size range, rise speed, life s, opacity), a spark now and then (`embers`, chance per puff). A fresh hit throws `sparks` spark lines, `puffs` puffs of
- *  smoke and a flash of `flash` size. `scorch` = deck patch (model units: length, width, x, z), `flap` = plating (length, thickness, width), where it sits on the rear deck (x, z) and how steeply it is bent up (`tilt`, rad). */
+ *  smoke and a flash of `flash` size. `scorch` = patch size (model units: length, width) and `spots` = where the patches lie (`on` turret or hull deck, `at` x / z in model units, `lift` above that surface, `turn` rad around the vertical, `scale`); `flap` = plating (length, thickness, width) with its `metal` look (roughness, metalness), where it sits on the rear deck (x, z), `lift` above the deck, `turn` (rad), `lean` (rad, leaning forwards/back) and how steeply it is bent up (`tilt`, rad). */
 export const WOUND = {
-  scorch: { size: [0.4, 0.3] as const, at: [-0.2, 0.14] as const, opacity: 0.9, color: '#080504' },
-  flap: { size: [0.2, 0.014, 0.13] as const, at: [-0.3, 0.19] as const, tilt: 0.7, color: '#6a7079' },
+  scorch: {
+    size: [0.4, 0.3] as const, opacity: 0.9, color: '#080504',
+    spots: [
+      { on: 'turret', at: [0.02, 0.03] as const, lift: 0.034, turn: 0.5, scale: 0.8 },
+      { on: 'deck', at: [-0.35, 0.1] as const, lift: 0.014, turn: -0.3, scale: 0.7 },
+    ] as readonly { on: 'turret' | 'deck'; at: readonly [number, number]; lift: number; turn: number; scale: number }[],
+  },
+  flap: { size: [0.2, 0.014, 0.13] as const, at: [-0.3, 0.19] as const, lift: 0.03, turn: 0.5, lean: 0.35, tilt: 0.7, color: '#6a7079', roughness: 0.45, metalness: 0.7 },
   smoke: { gap: 0.12, size: [0.16, 0.75] as const, rise: 0.9, life: 1.4, alpha: 0.7, from: '#1e1c1b', to: '#7e776e' },
   embers: 0.3, sparks: 12, puffs: 5, flash: 1.3,
 };

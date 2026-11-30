@@ -13,6 +13,6 @@ Regeln:
 - Texte zweisprachig über `L(de, en)`. Touch (`touchUi`) und schmale Screens (≤ 560px) mitdenken.
 - Nicht committen.
 
-Prüfen: `npx svelte-check --threshold warning`, `npm test`, `npm run build` (Node 22 nötig, System-Node 18 ist zu alt; der Pfad steht im Auftrag). Für sichtbare Änderungen einen Playwright-Screenshot selbst ansehen: eigener Dev-Server `npx vite --port 5174 --strictPort` (5173 gehört der Hauptsitzung), App unter `http://localhost:5174/#/<route>`, danach per PID beenden. Skripte und Bilder nur ins Scratchpad. Was du nicht prüfen konntest, oben im Bericht nennen, nicht unten verstecken.
+Prüfen: `npx svelte-check --threshold warning`, `npm test`, `npm run build` (Node 22 nötig: vorher `export PATH=$HOME/.local/opt/node22/bin:$PATH`). Für sichtbare Änderungen einen Playwright-Screenshot selbst ansehen: eigener Dev-Server `npx vite --port 5174 --strictPort` (5173 gehört der Hauptsitzung), App unter `http://localhost:5174/#/<route>`, danach per PID beenden. Skripte und Bilder nur ins Scratchpad. Was du nicht prüfen konntest, oben im Bericht nennen, nicht unten verstecken.
 
 Antwort: geänderte Dateien, je ein Satz, Check-Ergebnis.

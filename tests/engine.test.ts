@@ -1200,6 +1200,42 @@ import * as TK from '../src/games/tanks.ts';
       quiet(b2); b2.hp = 1; me2.x = b2.x - 30; me2.y = b2.y; TK.step(w2, 1 / 60, {}, () => 0.5);
       assert(!me2.alive && w2.events.includes('ram') && b2.alive && b2.hp === 1, 'a normal tank dies, ramming never takes the last boss hp');
     }
+    { // boss lunge: ramming run at a near foe without a line of fire, then a cooldown; nothing without a near foe
+      const setup = (map: Record<number, string>) => {
+        const w = TK.newWorld(0, ['me'], [], () => 0.01, rows(map));
+        const b = w.tanks.find((t) => t.kind === 'boss')!; quiet(b);
+        return { w, b, me: w.tanks.find((t) => t.pid === 'me')! };
+      };
+      const walled = { 4: '...#................', 5: '..P#.B..............', 6: '...#................', 7: '...#................' };
+      const { w, b, me } = setup(walled);
+      me.x = 100; me.y = 5 * TK.T + 20; b.x = 220; b.y = 5 * TK.T + 20;
+      const d = () => Math.hypot(me.x - b.x, me.y - b.y);
+      const hold = () => { me.x = 100; me.y = 5 * TK.T + 20; me.vx = me.vy = 0; };
+      while (w.t < 1.4) { hold(); TK.step(w, 1 / 60, {}, () => 0.01); }
+      assert(!(b.lunge! > 0), 'no lunge during the round-start lock');
+      let started = false, d0 = 0;
+      for (let i = 0; i < 120 && !started; i++) { hold(); TK.step(w, 1 / 60, {}, () => 0.01); started = (b.lunge ?? 0) > 0; }
+      assert(started && !b.aimOk && d() < 150, 'lunge starts: near foe, no line of fire');
+      assert(Math.abs(b.lungeCd! - 7) < 0.2, 'lunge cooldown set');
+      d0 = d(); const x0 = b.x;
+      for (let i = 0; i < 20; i++) { hold(); TK.step(w, 1 / 60, {}, () => 0.01); }
+      assert(b.x < x0 - 5 && d() < d0 - 5, 'boss drives at the foe during the lunge');
+      let starts = 0, prev = b.lunge ?? 0;
+      for (let i = 0; i < 60 * 6; i++) { hold(); TK.step(w, 1 / 60, {}, () => 0.01); const l = b.lunge ?? 0; if (l > prev + 0.5) starts++; prev = l; }
+      assert.equal(starts, 0, 'no second lunge during the cooldown');
+      assert(b.lungeCd! > 0 && b.lungeCd! < 1.5, 'cooldown is running down');
+      const far = setup({ 5: '..P#......B.........', 4: '...#................', 6: '...#................' });
+      far.me.x = 100; far.me.y = far.b.y = 5 * TK.T + 20; far.b.x = 420;
+      for (let i = 0; i < 60 * 6; i++) { far.me.x = 100; far.me.y = 5 * TK.T + 20; TK.step(far.w, 1 / 60, {}, () => 0.01); assert(!(far.b.lunge! > 0), 'no lunge without a near foe'); }
+      // just past the 150 px reach, still behind the wall: no lunge (pins the threshold, not only 120 vs 320)
+      const edge = setup(walled);
+      for (let i = 0; i < 60 * 6; i++) { edge.me.x = 100; edge.me.y = edge.b.y = 5 * TK.T + 20; edge.b.x = 100 + 165; edge.b.vx = edge.b.vy = 0; TK.step(edge.w, 1 / 60, {}, () => 0.01); assert(!(edge.b.lunge! > 0), 'no lunge just beyond the reach'); }
+      // near with a clear line of fire: the boss shoots instead of ramming
+      const open = setup({ 5: '..P..B..............' });
+      let sawAim = false;
+      for (let i = 0; i < 60 * 6; i++) { open.me.x = 100; open.me.y = open.b.y = 5 * TK.T + 20; open.b.x = 220; open.b.vx = open.b.vy = 0; TK.step(open.w, 1 / 60, {}, () => 0.01); sawAim ||= !!open.b.aimOk; assert(!(open.b.lunge! > 0), 'no lunge with a line of fire'); }
+      assert(sawAim, 'the open case really has a line of fire');
+    }
     { // flare: AI reacts to two shells, destroys them, then rests; a human triggers it with alt
       const w = TK.newWorld(0, ['me'], [], () => 0.5, rows({ 6: '..P.B...............', 12: '..................P.' }));
       const b = w.tanks.find((t) => t.kind === 'boss')!; quiet(b); w.tanks.find((t) => t.pid === 'me')!.y = 12 * TK.T;
@@ -1232,6 +1268,40 @@ import * as TK from '../src/games/tanks.ts';
       const f = w.tanks.find((t) => t.kind === 'scout')!; quiet(f);
       shell(w, f.x - 170, f.y, 200, 0);
       for (let i = 0; i < 90; i++) { TK.step(w, 1 / 60, {}, () => 0.5); assert(f.alive, 'scout dodged (tick ' + i + ')'); }
+      { // hold time: a second shell from another side does not flip a running sprint for 0.4 s; the flip count over a barrage stays low
+        const sprint = (holdOn: boolean) => {
+          const h = TK.newWorld(0, ['me'], [], () => 0.5, rows({ 6: '..........f.........', 12: '..P.................' }));
+          const sc = h.tanks.find((t) => t.kind === 'scout')!; quiet(sc);
+          shell(h, sc.x - 170, sc.y, 200, 0);
+          const tick = () => { if (!holdOn) sc.dodgeT = 0; TK.step(h, 1 / 60, {}, () => 0.5); };
+          tick();
+          const vx0 = sc.vx, vy0 = sc.vy; // sidestep from a shell flying along x
+          shell(h, sc.x, sc.y - 170, 0, 200);
+          let same = true;
+          for (let i = 0; i < 20; i++) { tick(); if (Math.sign(sc.vx) !== Math.sign(vx0) || Math.sign(sc.vy) !== Math.sign(vy0)) same = false; }
+          return { same, moved: Math.abs(vx0) + Math.abs(vy0) > 1 };
+        };
+        const on = sprint(true), off = sprint(false);
+        assert(on.moved && on.same, 'scout keeps its sprint direction for 0.4 s');
+        assert(!off.same, 'control: without the hold time a second shell changes direction');
+        const barrage = (holdOn: boolean) => {
+          const h = TK.newWorld(0, ['me'], [], () => 0.5, rows({ 6: '..........f.........', 12: '..P.................' }));
+          const sc = h.tanks.find((t) => t.kind === 'scout')!; quiet(sc);
+          let last = 0, n = 0;
+          for (let i = 0; i < 600; i++) {
+            if (i % 12 === 0) { const k = (i / 12) % 4; if (k === 0) shell(h, sc.x - 120, sc.y, 200, 0); else if (k === 1) shell(h, sc.x, sc.y - 120, 0, 200); else if (k === 2) shell(h, sc.x + 120, sc.y, -200, 0); else shell(h, sc.x, sc.y + 120, 0, -200); }
+            if (!holdOn) sc.dodgeT = 0;
+            sc.hp = 99; TK.step(h, 1 / 60, {}, () => 0.5);
+            const v = Math.sign(sc.vx) * 1 + Math.sign(sc.vy) * 3;
+            if (v && last && v !== last) n++;
+            if (v) last = v;
+          }
+          return n;
+        };
+        const nOn = barrage(true), nOff = barrage(false);
+        assert(nOn < 30, 'scout does not zigzag under a barrage (' + nOn + ' flips)');
+        assert(nOff > nOn * 2, 'control: without the hold time it flips far more (' + nOff + ')');
+      }
       const run = (dodge: boolean) => {
         const h = TK.newWorld(0, ['me'], [], () => 0.5, rows({ 2: '...........r........', 12: '..................P.' }));
         const hu = h.tanks.find((t) => t.kind === 'hunter')!; quiet(hu);
