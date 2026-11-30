@@ -18,7 +18,7 @@
   import { createView, tankPictures, type View3D } from '../lib/tanks3d';
   import { wallet, settle, stake as takeStake, fmt, settings } from '../lib/state.svelte';
   import { sfx, treads } from '../lib/sfx';
-  import { bgm, startBgm, stopBgm, setBgmLevel, duckBgm, alignBeat, beatMs, countMs, siren, COUNT_BEATS } from '../lib/tanks3d/bgm.svelte';
+  import { bgm, startBgm, stopBgm, setBgmLevel, setBgmSilent, dipBgm, bgmCounts, duckBgm, alignBeat, beatMs, countMs, siren, COUNT_BEATS } from '../lib/tanks3d/bgm.svelte';
 
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
   const saved = (() => { try { return JSON.parse(localStorage.getItem('betly:tanks') || '{}'); } catch { return {}; } })();
@@ -125,7 +125,7 @@
   let warned = '';
   let lastBeat = -1;
   const beat = $derived(share.phase === 'count' ? Math.floor((clock - phaseAt) / beatMs()) : -1);
-  $effect(() => { if (beat >= 0 && beat !== lastBeat) { lastBeat = beat; untrack(() => { sfx('drill'); if (beat === COUNT_BEATS - 1) setTimeout(() => sfx('drill'), beatMs() / 2); }); } if (beat < 0) lastBeat = -1; });
+  $effect(() => { if (beat >= 0 && beat !== lastBeat) { lastBeat = beat; untrack(() => { if (bgmCounts()) return; /* the march drums the count itself */ sfx('drill'); if (beat === COUNT_BEATS - 1) setTimeout(() => sfx('drill'), beatMs() / 2); }); } if (beat < 0) lastBeat = -1; });
   let goAt = $state(0);
   const WARN_MS = 2000;
   function onPhase() {
@@ -230,7 +230,10 @@
   // soundtrack: runs for as long as this page is open (missions, pauses and full screen never restart it)
   // the HUD button works even when the music is off in the settings: a click turns it on for this game only
   let bgmForced = $state(false);
-  const bgmOn = $derived(((settings.music && settings.sound) || bgmForced) && !bgm.muted);
+  const bgmOn = $derived(settings.sound && ((settings.music) || bgmForced) && !bgm.muted);
+  let bgmOpen = $state(false);
+  // sound off, music off (and not switched on here) or muted: the soundtrack is silent at once, not just faded
+  $effect(() => setBgmSilent(!settings.sound || !(settings.music || bgmForced)));
   $effect(() => { if ((settings.music && settings.sound) || bgmForced) { startBgm(); return stopBgm; } });
   /** short dip of the soundtrack under a jingle, then back to normal (or to the pause level) */
   function duckFor(ms: number) { duckBgm(true); setTimeout(() => duckBgm(paused), ms); }
@@ -349,6 +352,7 @@
   function sound(e: string) {
     const map: Record<string, string> = { fire: 'pop', rocket: 'pump', bounce: 'bounce', pop: 'tick', boom: 'boom', kill: 'boom', mine: 'chip', armor: 'bounce' };
     if (map[e]) sfx(map[e] as any);
+    if (e === 'fire' || e === 'rocket' || e === 'boom' || e === 'kill' || e === 'mine') dipBgm();
   }
   let myMoving = false;
   function loop(ts: number) {
@@ -386,7 +390,7 @@
     const r = (v: number) => Math.round(v * 10) / 10;
     const out: any = {
       t: r(w.t), sh: r(w.shake), tanks: w.tanks.filter((t) => t.alive).map((t) => [t.id, t.kind, t.team, r(t.x), r(t.y), r(t.body * 100) / 100, r(t.turret * 100) / 100, r(t.key), Math.round(t.seen * 10) / 10, t.pid ?? '', t.paint ?? '', t.side ?? -1, t.hp ?? -1]),
-      shells: w.shells.map((s) => [r(s.x), r(s.y), r(s.vx), r(s.vy), s.rocket ? 1 : 0, s.team]), mines: w.mines.map((m) => [r(m.x), r(m.y), r(m.t)]),
+      shells: w.shells.map((s) => [r(s.x), r(s.y), r(s.vx), r(s.vy), s.rocket ? 1 : 0, s.team, s.heavy ? 1 : 0]), mines: w.mines.map((m) => [r(m.x), r(m.y), r(m.t)]),
       booms: w.booms.map((b) => [r(b.x), r(b.y), r(b.t), b.big ? 1 : 0]), scorch: w.scorch.slice(-30).map((s) => [r(s.x), r(s.y), s.r]),
       debris: w.debris.slice(-160).map((d) => [r(d.x), r(d.y), r(d.a), r(d.s), d.k]), ev,
     };
@@ -413,7 +417,7 @@
     if (gTracks.length > 900) gTracks.splice(0, gTracks.length - 900);
     return (guestW = {
       mission: share.mission, grid: gridCopy.map((r) => r.split('')), tanks, events: [], dirty: false, seq: 0, t: snap.t, tracks: gTracks, shake: snap.sh ?? 0, flag: null,
-      shells: snap.shells.map((s: any[], i: number) => ({ id: i, x: s[0] + s[2] * (k * 0.05), y: s[1] + s[3] * (k * 0.05), vx: s[2], vy: s[3], rocket: !!s[4], team: s[5], b: 0, owner: 0, age: 1 })),
+      shells: snap.shells.map((s: any[], i: number) => ({ id: i, x: s[0] + s[2] * (k * 0.05), y: s[1] + s[3] * (k * 0.05), vx: s[2], vy: s[3], rocket: !!s[4], team: s[5], heavy: !!s[6], b: 0, owner: 0, age: 1 })),
       mines: snap.mines.map((m: any[], i: number) => ({ id: i, x: m[0], y: m[1], t: m[2], owner: 0, team: 'e' })),
       booms: snap.booms.map((b: any[]) => ({ x: b[0], y: b[1], t: b[2], big: !!b[3] })), scorch: snap.scorch.map((s: any[]) => ({ x: s[0], y: s[1], r: s[2] })),
       debris: (snap.debris ?? []).map((d: any[]) => ({ x: d[0], y: d[1], a: d[2], s: d[3], k: d[4] })),
@@ -504,18 +508,30 @@
     return {
       ...e, boss: e.k === 'boss', open: best + 1 >= e.from,
       speed: sp.speed / 130, fire: Math.min(1, rate / 1.6), hits: e.k === 'boss' ? `${bossHp(0)}-${bossHp(99)}` : '1',
-      chips: [sp.bounce ? [L('Abpraller', 'Bounces'), '×' + sp.bounce] : [L('Abpraller', 'Bounces'), L('keine', 'none')], sp.rocket ? [L('Rakete', 'Rocket'), '✓'] : null, sp.mines ? [L('Minen', 'Mines'), '×' + sp.mines] : null, sp.stealth ? [L('Tarnung', 'Stealth'), '✓'] : null].filter(Boolean) as string[][],
+      chips: [['bounce', L('Abpraller', 'Bounces'), sp.bounce ? '×' + sp.bounce : '0'], ['hit', L('Treffer', 'Hits'), e.k === 'boss' ? `${bossHp(0)}-${bossHp(99)}` : '1'], sp.mines ? ['mine', L('Minen', 'Mines'), '×' + sp.mines] : null, sp.rocket ? ['rocket', L('Rakete', 'Rocket'), '✓'] : null, sp.stealth ? ['stealth', L('Tarnung', 'Stealth'), '✓'] : null].filter(Boolean) as string[][],
     };
   }));
   let rosterOpen = $state(false);
   // the encyclopedia shows the 3D models, rendered once as large pictures; a quiet skeleton shows until they are there,
   // drawings only come in when WebGL is missing
   let pics = $state<Record<string, string>>({});
+  /** Locked entries: everything that differs from the flat picture background becomes a dark shape */
+  async function silhouette(src: string) {
+    const im = new Image(); im.src = src; await im.decode();
+    const c = document.createElement('canvas'); c.width = im.width; c.height = im.height;
+    const g = c.getContext('2d')!; g.drawImage(im, 0, 0);
+    const d = g.getImageData(0, 0, c.width, c.height), px = d.data, [r0, g0, b0] = [px[0], px[1], px[2]];
+    for (let i = 0; i < px.length; i += 4) {
+      const diff = Math.abs(px[i] - r0) + Math.abs(px[i + 1] - g0) + Math.abs(px[i + 2] - b0);
+      px[i] = 74; px[i + 1] = 60; px[i + 2] = 46; px[i + 3] = Math.min(1, Math.max(0, (diff - 75) / 35)) * 170;
+    }
+    g.putImageData(d, 0, 0); return c.toDataURL();
+  }
   let picsState = $state<'idle' | 'loading' | 'done'>('idle');
   $effect(() => {
     if (rosterOpen && picsState === 'idle') untrack(() => {
       picsState = 'loading';
-      tankPictures(roster.map((r) => r.k), 256).then((p) => { pics = p; picsState = 'done'; }).catch(() => (picsState = 'done'));
+      tankPictures(roster.map((r) => r.k), 256).then(async (p) => { for (const r of roster) if (!r.open && p[r.k]) p[r.k] = await silhouette(p[r.k]); pics = p; picsState = 'done'; }).catch(() => (picsState = 'done'));
     });
   });
   function modal(d: HTMLDialogElement) {
@@ -605,10 +621,13 @@
         {#if flat}<canvas class="flat" bind:this={canvas}></canvas>{/if}
 
         <div class="hud">
-          <div class="bgmctl" title={L('Musik', 'Music')}>
-            <input type="range" min="0" max="1" step="0.05" bind:value={bgm.volume} aria-label={L('Musik-Lautstärke', 'Music volume')} oninput={() => { bgm.muted = false; bgmForced = true; }} />
-            <button onclick={() => { if (bgmOn) bgm.muted = true; else { bgm.muted = false; bgmForced = true; } }} aria-label={bgmOn ? L('Musik aus', 'Music off') : L('Musik an', 'Music on')} aria-pressed={bgmOn}>
-                <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M9 18V6l10-2v12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /><circle cx="6.5" cy="18" r="2.5" fill="currentColor" /><circle cx="16.5" cy="16" r="2.5" fill="currentColor" />{#if !bgmOn}<path d="M3 3l18 18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" />{/if}</svg>
+          <div class="bgmctl" class:open={bgmOpen} title={L('Musik', 'Music')}>
+            <input type="range" min="0" max="1" step="0.05" bind:value={bgm.volume} aria-label={L('Musik-Lautstärke', 'Music volume')} aria-valuetext="{Math.round(bgm.volume * 100)} %" oninput={() => { bgm.muted = false; bgmForced = true; }} />
+            <button class="vol" onclick={() => (bgmOpen = !bgmOpen)} aria-label={L('Lautstärke-Regler', 'Volume slider')} aria-expanded={bgmOpen} title={L('Lautstärke', 'Volume')}>
+              <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z" fill="currentColor" /><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg>
+            </button>
+            <button onclick={() => { if (bgmOn) bgm.muted = true; else { bgm.muted = false; bgmForced = true; } }} aria-label={bgmOn ? L('Musik pausieren', 'Pause music') : L('Musik abspielen', 'Play music')} title={bgmOn ? L('Musik pausieren', 'Pause music') : L('Musik abspielen', 'Play music')} aria-pressed={bgmOn}>
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">{#if bgmOn}<path d="M8 5v14M16 5v14" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" />{:else}<path d="M7 4.5v15l12-7.5z" fill="currentColor" />{/if}</svg>
             </button>
           </div>
           <FullscreenButton target={stage} />
@@ -702,14 +721,15 @@
 {#if rosterOpen}
   <dialog class="roster" use:modal onclose={() => (rosterOpen = false)} aria-labelledby="enc-h">
     <header><h2 id="enc-h">{L('Die Gegner', 'The enemies')}</h2><button class="x" onclick={() => (rosterOpen = false)} aria-label={L('Schliessen', 'Close')}>×</button></header>
-    <div class="enc">
-      {#each roster as e, i (e.k)}
+    {#each [roster.filter((e) => !e.boss), roster.filter((e) => e.boss)] as group}<div class="enc">
+      {#each group as e, i (e.k)}
         {@const lang = settings.lang === 'de' ? e.de : e.en}
         <article class="ec" class:boss={e.boss} class:locked={!e.open} style="--i:{i}">
           <div class="pic">
             {#if pics[e.k]}<img src={pics[e.k]} alt={e.open ? NAMES[e.k][settings.lang === 'de' ? 0 : 1] : ''} />
             {:else if picsState === 'done'}<canvas use:rosterArt={e.k}></canvas>
             {:else}<span class="skel" aria-hidden="true"></span>{/if}
+            {#if !e.open}<span class="q" aria-hidden="true">?</span>{/if}
           </div>
           <div class="body">
             <h3>{e.open ? NAMES[e.k][settings.lang === 'de' ? 0 : 1] : '???'}{#if e.boss}<span class="tag">{L('Boss', 'Boss')}</span>{/if}<em class="mono">{L('ab Mission', 'from mission')} {e.from}</em></h3>
@@ -720,12 +740,12 @@
                 <span>{L('Tempo', 'Speed')}<i class="bar" style="--v:{e.speed}"></i></span>
                 <span>{L('Feuerrate', 'Fire rate')}<i class="bar" style="--v:{e.fire}"></i></span>
               </div>
-              <div class="chips">{#each e.chips as [a, b]}<span class="stat">{a} <b>{b}</b></span>{/each}<span class="stat hp">{L('Treffer', 'Hits')} <b>{e.hits}</b></span></div>
+              <div class="chips">{#each e.chips as [k, a, b]}<span class="stat" class:hp={k === 'hit'} title="{a}: {b}" aria-label="{a}: {b}"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">{#if k === 'bounce'}<path d="M2 3l5 8 2-4 5 6" /><circle cx="7" cy="12.5" r="1" fill="currentColor" stroke="none" />{:else if k === 'hit'}<circle cx="8" cy="8" r="5.5" /><circle cx="8" cy="8" r="2" fill="currentColor" />{:else if k === 'mine'}<circle cx="8" cy="9" r="3.6" fill="currentColor" /><path d="M8 3.5V2M3.5 4.5l1 1M12.5 4.5l-1 1M2 9h1.5M12.5 9H14" />{:else if k === 'rocket'}<path d="M3 13l3-1M8 2c3 1.5 4 5 3 8l-3 2-3-3c-1-3 0-6 3-7z" /><circle cx="8.4" cy="6.4" r="1" fill="currentColor" stroke="none" />{:else}<path d="M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z" stroke-dasharray="2 1.6" /><circle cx="8" cy="8" r="1.6" />{/if}</svg><b>{b}</b></span>{/each}</div>
             {:else}<p class="muted2">{L(`Noch nicht getroffen. Erreiche Mission ${e.from}.`, `Not met yet. Reach mission ${e.from}.`)}</p>{/if}
           </div>
         </article>
       {/each}
-    </div>
+    </div>{/each}
   </dialog>
 {/if}
 
@@ -785,8 +805,9 @@
   .bgmctl button[aria-pressed='false'] { opacity: 0.6; }
   /* the level slider only shows while the pointer or focus is on the music button */
   .bgmctl input { width: 0; opacity: 0; accent-color: #f2b544; transition: width 0.25s var(--ease-snap), opacity 0.2s; }
-  .bgmctl:hover input, .bgmctl:focus-within input { width: 84px; opacity: 1; }
-  @media (hover: none) { .bgmctl input { display: none; } }
+  .bgmctl:hover input, .bgmctl:focus-within input, .bgmctl.open input { width: 84px; opacity: 1; }
+  .bgmctl button.vol { width: 28px; height: 34px; border-radius: 10px; }
+  .bgmctl button.vol[aria-expanded='true'] { border-color: #f6cf86; }
   .infobar { position: absolute; left: 50%; bottom: 6px; translate: -50% 0; width: max-content; max-width: calc(100% - 16px); display: flex; flex-wrap: nowrap; justify-content: center; align-items: center; height: 28px; box-sizing: border-box; padding: 0 12px; border: 1px solid rgba(255,228,184,.22); border-radius: 9px; background: rgba(32,20,12,.72); backdrop-filter: blur(8px); color: #fff3df; font-weight: 600; font-size: 0.82rem; box-shadow: 0 4px 12px rgba(0,0,0,.3), inset 0 1px 0 rgba(246,207,134,.35); pointer-events: none; z-index: 2; }
   .infobar > span { display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; }
   .infobar > span + span::before { content: '·'; margin: 0 8px; opacity: .6; font-weight: 700; }
@@ -858,11 +879,16 @@
   .roster header { position: sticky; top: 0; z-index: 1; background: rgba(32,20,12,.97); }
   .enc { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; padding: 8px 20px 22px; }
   .ec { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; border-radius: 16px; overflow: hidden; background: linear-gradient(180deg, #f6e3bd, #ecd29a); color: #2a180b; box-shadow: 0 8px 18px -10px rgba(0,0,0,.6); animation: rise 0.45s var(--spring-snappy) calc(var(--i) * 40ms) backwards; }
-  .ec .pic { position: relative; aspect-ratio: 4 / 3; background: radial-gradient(ellipse at 50% 40%, #34425f, #1a2236 80%); display: grid; place-items: center; }
-  .ec .pic img, .ec .pic canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
-  .ec.locked .pic img { filter: brightness(0) opacity(.55); }
-  .ec .skel { width: 52%; aspect-ratio: 1; border-radius: 18px; background: rgba(255,255,255,.07); animation: pulse 1.4s ease-in-out infinite; }
-  .ec .body { display: grid; gap: 8px; padding: 12px 14px 14px; }
+  .enc { grid-auto-rows: 1fr; }
+  .ec { grid-template-rows: auto 1fr; }
+  .ec .pic { position: relative; aspect-ratio: 4 / 3; background: #d7cdbc; display: grid; place-items: center; }
+  .ec .pic img, .ec .pic canvas { position: absolute; inset: 9%; width: 82%; height: 82%; object-fit: contain; display: block; }
+  .ec .skel { width: 52%; aspect-ratio: 1; border-radius: 18px; background: rgba(42,24,11,.1); animation: pulse 1.4s ease-in-out infinite; }
+  .ec .q { position: absolute; right: 10px; top: 10px; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: #2a180b; color: #f6e3bd; font-weight: 800; font-size: 0.9rem; }
+  .ec .body { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px 14px; }
+  .ec .chips { margin-top: auto; }
+  .stat { display: inline-flex; align-items: center; gap: 4px; }
+  .stat svg { flex: none; }
   .ec h3 { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; font-size: 1.05rem; letter-spacing: -0.02em; }
   .ec h3 em { margin-left: auto; font-style: normal; font-size: 0.68rem; font-weight: 600; color: #8a6a3a; }
   .ec .tag { font-size: 0.62rem; padding: 2px 7px; border-radius: 999px; background: #c8381f; color: #fff; text-transform: uppercase; letter-spacing: .06em; }
@@ -878,8 +904,8 @@
   .stat { font-size: 0.68rem; padding: 3px 8px; border-radius: 999px; background: rgba(42,24,11,.1); color: #4a3a28; }
   .stat b { color: #2a180b; margin-left: 2px; }
   .stat.hp { background: rgba(200,56,31,.15); }
-  .ec.boss { grid-column: 1 / -1; grid-template-columns: minmax(0, 0.55fr) minmax(0, 1.45fr); background: linear-gradient(180deg, #f3d3b6, #e7b88f); box-shadow: 0 0 0 2px #c8381f, 0 14px 30px -12px rgba(200,56,31,.6); }
-  .ec.boss .pic { aspect-ratio: 1; background: radial-gradient(ellipse at 50% 40%, #5a3a3a, #1d1418 80%); }
+  .ec.boss { grid-column: 1 / -1; grid-template-rows: auto; grid-template-columns: minmax(0, 0.55fr) minmax(0, 1.45fr); background: linear-gradient(180deg, #f3d3b6, #e7b88f); box-shadow: 0 0 0 2px #c8381f, 0 14px 30px -12px rgba(200,56,31,.6); }
+  .ec.boss .pic { aspect-ratio: 1; max-height: 300px; background: #d7cdbc; }
   .ec.boss .body { align-content: center; padding: 18px 20px; }
   .ec.boss h3 { font-size: 1.4rem; }
   @media (max-width: 640px) { .enc { grid-template-columns: 1fr; padding: 8px 12px 18px; } .ec.boss { grid-template-columns: 1fr; } .ec.boss .pic { aspect-ratio: 4 / 3; } }

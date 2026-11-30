@@ -31,7 +31,12 @@ export function setVolumes(fx: number, music: number) {
 }
 
 function ac() {
-  ctx ??= new AudioContext();
+  if (!ctx) {
+    ctx = new AudioContext();
+    // a hidden tab is silent: the whole context sleeps (menu music, soundtrack, effects) and wakes up when it is back
+    document.addEventListener('visibilitychange', () => { if (document.hidden) ctx?.suspend(); else if (settings.sound) ctx?.resume().catch(() => {}); });
+  }
+  if (document.hidden) return ctx;
   if (ctx.state === 'suspended') ctx.resume();
   return ctx;
 }

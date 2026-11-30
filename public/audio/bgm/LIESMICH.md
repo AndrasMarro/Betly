@@ -28,18 +28,24 @@ Ein Eintrag in `playlist.json` ist entweder ein Dateiname oder ein Objekt mit `g
 | Name | Standard | Wirkung |
 | --- | --- | --- |
 | `folder` | `audio/bgm/` | Ordner in `public/` mit Stücken und `playlist.json` |
-| `level` | 0.75 | Gesamtlautstärke der Musik (0..1) |
+| `level` | 0.4 | Gesamtlautstärke der Musik (0..1), bewusst deutlich unter den Effekten |
 | `ducked` | 0.35 | Anteil der Lautstärke während der Pause |
 | `crossfade` | 1.5 | Sekunden Überblendung zwischen eigenen Stücken |
-| `tempo` | 116 | Marsch: Schläge pro Minute (100 bis 120 marschtypisch); der Countdown tickt im selben Takt (4 Schläge) |
-| `lead` | `trumpet` | Marsch: Melodie-Instrument (`trumpet`, `marimba`, `xylophone`, `glockenspiel`, `square`) |
+| `dip` | 0.55 | Anteil der Lautstärke, der bei Schüssen und Explosionen kurz übrig bleibt (1 = kein Ducking) |
+| `dipMs` | 260 | Dauer dieses Absenkens in Millisekunden |
+| `tempo` | 104 | Marsch: Schläge pro Minute (100 bis 120 marschtypisch); der Countdown läuft im selben Takt (4 Schläge) |
+| `lead` | `horn` | Marsch: Melodie-Instrument (`horn` = tiefe Hörner mit Posaune, `trumpet`, `marimba`, `xylophone`, `glockenspiel`, `square`) |
 | `bass` | `brass` | Marsch: `brass` = Tuba/Posaune, `oompah` = alter weicher Bass |
 | `snare` | `military` | Marsch: `military` = straff mit Rimshot, Flams, Drags; `soft` = alte Snare |
-| `harmony` | true | Marsch: zweite Trompete eine Terz tiefer auf langen Tönen |
+| `harmony` | true | Marsch: zweite Stimme eine Terz tiefer auf langen Tönen |
 | `octave` | 0 | Marsch: Melodie um Oktaven verschieben (-1 = tiefer) |
 | `swing` | 0 | Marsch: 0..0.3, jede zweite Sechzehntel später |
 | `rolls` | true | Marsch: Trommelwirbel in Takt 8 |
 | `ghostNotes` | true | Marsch: leise Zwischenschläge der Snare |
-| `mix` | alle 1 | Marsch: Faktor je Stimme (`lead`, `bass`, `chords`, `snare`, `kick`, `cymbal`) |
+| `mix` | alle 1 | Marsch: Faktor je Stimme (`lead`, `bass`, `chords`, `snare`, `kick`, `cymbal`, `toms`) |
 
-Der Countdown vor jeder Runde richtet den eingebauten Marsch so aus, dass ein Schlag auf seinen Start fällt (`alignBeat`). Bei eigenen Stücken tickt er nur im Tempo von `tempo`.
+Der Marsch ist eine eigene Komposition in c-Moll (A B A', 24 Takte): tiefe Hörner, Posaune und Tuba, grosse Trommel, Taiko-Toms und Snare mit Wirbeln.
+
+Der Countdown vor jeder Runde (`alignBeat`): vier Trommelschläge mit Crescendo und Wirbel, ein Becken auf „Los“, dann beginnt der Marsch neu auf dem Schlag danach. Bei eigenen Stücken tickt er nur im Tempo von `tempo`.
+
+Stumm ist die Musik sofort (ohne Ausblenden), wenn Ton aus, Musik aus oder der HUD-Knopf auf Pause steht oder der Tab versteckt ist (dann schläft auch der AudioContext).

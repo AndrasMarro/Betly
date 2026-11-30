@@ -4,7 +4,7 @@
 // Pure game logic: the page feeds inputs, calls step() and draws the world (lib/tankDraw.ts).
 import { PLAYER_PAINTS } from '../lib/tanks3d/theme.ts';
 export const T = 40, COLS = 20, ROWS = 14, AW = COLS * T, AH = ROWS * T;
-export const TANK_R = 15, SHELL_R = 4, MINE_R = 9, BLAST = 66;
+export const TANK_R = 15, SHELL_R = 4, SHELL_R_HEAVY = 7, MINE_R = 9, BLAST = 66;
 /** The boss tank: bigger body (collision radius in px) and how many hits it takes. */
 export const BOSS_R = 23, BOSS_HP = 6;
 
@@ -27,7 +27,7 @@ export const SPEC: Record<Kind, Spec> = {
   commander: { speed: 96, turn: 3.6, cd: [0.35, 0.8], max: 4, bounce: 1, shell: 195, mines: 2, mineCd: 5, aim: 'lead', move: 'chase', dodge: true },
   phantom: { speed: 78, turn: 2.8, cd: [0.9, 1.8], max: 2, bounce: 1, shell: 190, aim: 'lead', move: 'chase', dodge: true, stealth: true },
   /** Boss of every fifth mission: big, slow, heavily armoured (BOSS_HP hits), fires bursts of shells and lays mines. */
-  boss: { speed: 38, turn: 1.4, cd: [0.35, 1.6], max: 4, bounce: 1, shell: 175, mines: 3, mineCd: 7, aim: 'lead', move: 'chase', noise: 0.08 },
+  boss: { speed: 38, turn: 1.4, cd: [0.35, 1.6], max: 4, bounce: 1, shell: 160, mines: 3, mineCd: 7, aim: 'lead', move: 'chase', noise: 0.08 },
   /** Versus opponent (not in the campaign): a quick, dodging hunter that also lays a few mines. */
   bot: { speed: 82, turn: 3, cd: [0.6, 1.2], max: 3, bounce: 1, shell: 190, mines: 2, mineCd: 6, aim: 'lead', move: 'chase', dodge: true },
   shadow: { speed: 128, turn: 4.2, cd: [0.5, 1.1], max: 3, bounce: 0, shell: 340, rocket: true, mines: 2, mineCd: 4, aim: 'lead', move: 'chase', dodge: true },
@@ -52,10 +52,11 @@ export type Tank = {
   hp?: number;
 };
 /** Collision radius of a tank in px (the boss is bigger). */
+export const shellR = (s: { heavy?: boolean }) => (s.heavy ? SHELL_R_HEAVY : SHELL_R);
 export const radiusOf = (t: { kind: Kind }) => (t.kind === 'boss' ? BOSS_R : TANK_R);
 /** Hits the boss of the nth boss mission takes (index of the boss mission, 0 = mission 5): one more every time, at most 9. */
 export const bossHp = (bossNo: number) => Math.min(9, BOSS_HP + Math.max(0, bossNo));
-export type Shell = { id: number; x: number; y: number; vx: number; vy: number; b: number; owner: number; team: Team; rocket: boolean; age: number; side?: number };
+export type Shell = { id: number; x: number; y: number; vx: number; vy: number; b: number; owner: number; team: Team; rocket: boolean; age: number; side?: number; heavy?: boolean };
 export type Mine = { id: number; x: number; y: number; owner: number; team: Team; t: number; side?: number };
 export type Boom = { x: number; y: number; t: number; big: boolean };
 export type Mark = { x: number; y: number; a: number; t: number };
@@ -179,9 +180,15 @@ const cell = (w: World, x: number, y: number) => { const gx = Math.floor(x / T),
 export const hard = (w: World, x: number, y: number) => { const c = cell(w, x, y); return c === '#' || c === 'c'; };
 /** Blocks tanks: also holes. */
 const blocked = (w: World, x: number, y: number) => { const c = cell(w, x, y); return c === '#' || c === 'c' || c === 'o'; };
-function tankFits(w: World, x: number, y: number, rad = TANK_R) {
+/** Circle (radius rad-1) against the blocked cells: exact distance to each cell rectangle, not corner samples. */
+function tankFits(w: World, x: number, y: number, rad: number) {
   const r = rad - 1;
-  return !blocked(w, x - r, y - r) && !blocked(w, x + r, y - r) && !blocked(w, x - r, y + r) && !blocked(w, x + r, y + r) && !blocked(w, x, y);
+  for (let gy = Math.floor((y - r) / T); gy <= Math.floor((y + r) / T); gy++) for (let gx = Math.floor((x - r) / T); gx <= Math.floor((x + r) / T); gx++) {
+    if (!blocked(w, gx * T + 1, gy * T + 1)) continue;
+    const dx = x - Math.max(gx * T, Math.min(x, gx * T + T)), dy = y - Math.max(gy * T, Math.min(y, gy * T + T));
+    if (dx * dx + dy * dy < r * r) return false;
+  }
+  return true;
 }
 const ang = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 const turnTo = (a: number, b: number, max: number) => { const d = ang(b - a); return Math.abs(d) <= max ? b : a + Math.sign(d) * max; };
@@ -220,7 +227,7 @@ function fire(w: World, t: Tank) {
   if (t.cool > 0 || w.shells.filter((x) => x.owner === t.id).length >= s.max) return false;
   const m = muzzle(t);
   if (hard(w, m.x, m.y)) return false; // barrel in a wall
-  w.shells.push({ id: w.seq++, x: m.x, y: m.y, vx: Math.cos(t.turret) * s.shell, vy: Math.sin(t.turret) * s.shell, b: s.bounce, owner: t.id, team: t.team, rocket: !!s.rocket, age: 0, side: t.side });
+  w.shells.push({ id: w.seq++, x: m.x, y: m.y, vx: Math.cos(t.turret) * s.shell, vy: Math.sin(t.turret) * s.shell, b: s.bounce, owner: t.id, team: t.team, rocket: !!s.rocket, age: 0, side: t.side, heavy: t.kind === 'boss' });
   t.cool = s.cd[0] + Math.random() * (s.cd[1] - s.cd[0]);
   w.events.push(s.rocket ? 'rocket' : 'fire');
   return true;
@@ -432,9 +439,9 @@ export function step(w: World, dt: number, inputs: Record<string, Input>, rnd = 
       if (hard(w, s.x, s.y + sy)) { if (s.b-- <= 0) { dead.add(s.id); w.booms.push({ x: s.x, y: s.y, t: 0, big: false }); w.events.push('pop'); break; } s.vy = -s.vy; w.events.push('bounce'); } else s.y += sy;
       for (const t of w.tanks) {
         if (!t.alive || (t.id === s.owner && s.age < 0.25)) continue;
-        if ((t.x - s.x) ** 2 + (t.y - s.y) ** 2 < (radiusOf(t) + SHELL_R) ** 2) { if (t.kind !== 'boss' || s.team === 'p' || w.versus) hit(w, t, 1, s.x, s.y); dead.add(s.id); break; } // the boss shrugs off its escort's shells
+        if ((t.x - s.x) ** 2 + (t.y - s.y) ** 2 < (radiusOf(t) + shellR(s)) ** 2) { if (t.kind !== 'boss' || s.team === 'p' || w.versus) hit(w, t, 1, s.x, s.y); dead.add(s.id); break; } // the boss shrugs off its escort's shells
       }
-      for (const m of w.mines) if ((m.x - s.x) ** 2 + (m.y - s.y) ** 2 < (MINE_R + SHELL_R) ** 2) { dead.add(s.id); m.t = 1e9; }
+      for (const m of w.mines) if ((m.x - s.x) ** 2 + (m.y - s.y) ** 2 < (MINE_R + shellR(s)) ** 2) { dead.add(s.id); m.t = 1e9; }
     }
     // a tank with stealth shows itself for a moment when it fires
     if (s.age < dt * 1.5) { const o = w.tanks.find((t) => t.id === s.owner); if (o) o.seen = 1; }
@@ -442,7 +449,7 @@ export function step(w: World, dt: number, inputs: Record<string, Input>, rnd = 
   // shells shoot each other down
   for (const a of w.shells) for (const b of w.shells) {
     if (a.id >= b.id || dead.has(a.id) || dead.has(b.id)) continue;
-    if ((a.x - b.x) ** 2 + (a.y - b.y) ** 2 < (SHELL_R * 2 + 2) ** 2) { dead.add(a.id); dead.add(b.id); w.booms.push({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, t: 0, big: false }); w.events.push('pop'); }
+    if ((a.x - b.x) ** 2 + (a.y - b.y) ** 2 < (shellR(a) + shellR(b) + 2) ** 2) { dead.add(a.id); dead.add(b.id); w.booms.push({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, t: 0, big: false }); w.events.push('pop'); }
   }
   w.shells = w.shells.filter((s) => !dead.has(s.id));
   // mines: armed after a moment, go off when an enemy rolls close, when shot or when the fuse runs out (10 s)

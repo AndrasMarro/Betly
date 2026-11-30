@@ -941,6 +941,25 @@ import * as TK from '../src/games/tanks.ts';
   TK.freezeWorld(fw); fw.events = [];
   for (let i = 0; i < 30; i++) TK.step(fw, 1 / 60, {});
   assert(fw.shells.length === 0 && fw.mines.length === 0 && !fw.events.includes('boom'), 'no shell or mine survives the freeze');
+  // boss circle vs block cells: never overlaps a crate, even pressed against it
+  const cw = TK.newWorld(0, [], [], Math.random, row('B')), cb = cw.tanks.find((t) => t.kind === 'boss')!;
+  cw.grid[6] = cw.grid[6].slice(0, 10) + 'c' + cw.grid[6].slice(11); cw.grid[5] = cw.grid[5].slice(0, 10) + 'c' + cw.grid[5].slice(11);
+  cb.cool = 1e9; cb.mineCool = 1e9;
+  const bx0 = 10 * TK.T, bx1 = bx0 + TK.T;
+  for (let i = 0; i < 600; i++) {
+    TK.step(cw, 1 / 60, {});
+    for (const gy of [5, 6]) { const dx = cb.x - Math.max(bx0, Math.min(cb.x, bx1)), dy = cb.y - Math.max(gy * TK.T, Math.min(cb.y, (gy + 1) * TK.T)); assert(dx * dx + dy * dy >= (TK.BOSS_R - 1) ** 2 - 1e-6, 'boss never overlaps a block'); }
+  }
+  // boss shells are heavy with a bigger radius; others are not
+  const hw = TK.newWorld(0, ['me'], [], Math.random, row('B')), hb = hw.tanks.find((t) => t.kind === 'boss')!;
+  hb.cool = 0; hb.turret = Math.PI; hb.mineCool = 1e9;
+  for (let i = 0; i < 600 && !hw.shells.length; i++) TK.step(hw, 1 / 60, {});
+  assert(hw.shells.length > 0 && hw.shells.every((x) => x.heavy === true), 'boss shells are heavy');
+  assert(TK.SHELL_R_HEAVY > TK.SHELL_R && TK.shellR({ heavy: true }) === TK.SHELL_R_HEAVY && TK.shellR({}) === TK.SHELL_R, 'heavy radius is bigger');
+  // a heavy shell hits a player tank at the bigger radius
+  const pw = TK.newWorld(0, ['me']), pt = pw.tanks.find((t) => t.pid === 'me')!;
+  pw.shells.push({ id: 901, x: pt.x - (TK.TANK_R + TK.SHELL_R + 1.5), y: pt.y, vx: 0.001, vy: 0, b: 0, owner: -9, team: 'e', rocket: false, age: 1, heavy: true }); TK.step(pw, 1 / 600, {});
+  assert(!pt.alive, 'heavy shell reaches further than a normal one');
   console.log('boss checks passed');
 }
 

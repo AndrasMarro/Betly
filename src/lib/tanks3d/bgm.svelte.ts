@@ -1,9 +1,9 @@
 // Background music for Cardboard Tanks. Plays the tracks listed in public/audio/bgm/playlist.json; when that list is
-// empty (or nothing loads) it plays a built-in military march made with Web Audio: tuba line, a tight snare with
-// flams, drags and rolls, a deep bass drum and a trumpet lead. Form A B A' with a cymbal swell and a crash at every change,
-// a busier snare, a walking bass and a brass answer in B, a descant in A', and a little human jitter in timing and strength.
+// empty (or nothing loads) it plays a built-in military march made with Web Audio, in C minor: tuba and trombone line,
+// a slow, solemn horn melody, a big bass drum, taiko-like toms, a tight snare with flams, drags and rolls. Form A B A' with
+// a cymbal swell and a crash at every change, a walking bass and a brass answer in B, and a little human jitter.
 // It runs for as long as the tanks page is open: mission changes, pauses and full screen never restart it.
-// Tuning the built-in march: edit MUSIC below. Instrument = MUSIC.lead ('trumpet' | 'marimba' | 'xylophone' |
+// Tuning the built-in march: edit MUSIC below. Instrument = MUSIC.lead ('horn' | 'trumpet' | 'marimba' | 'xylophone' |
 // 'glockenspiel' | 'square'), speed = MUSIC.tempo (takes effect at the next start), balance = MUSIC.mix (one factor per voice),
 // feel = rolls / ghostNotes / swing / octave. The melody itself lives in A and B further down.
 // Everything goes through the music stage of the site's settings (sfx.musicOut), so the music slider and the
@@ -18,7 +18,7 @@ export const MUSIC = {
   /** Folder (inside public/) with your own tracks and playlist.json. */
   folder: 'audio/bgm/',
   /** Loudness of the soundtrack before the HUD level and the settings slider (0..1). */
-  level: 0.75,
+  level: 0.4,
   /** Level while the game is paused (share of the normal level). */
   ducked: 0.35,
   /** Seconds of overlap when one of your tracks hands over to the next. */
@@ -26,15 +26,18 @@ export const MUSIC = {
 
   // ---- Built-in march ----
   /** Beats per minute (a march is 100-120). The tank countdown ticks on these beats too. */
-  tempo: 116,
+  tempo: 104,
   /** Lead-Instrument des Marschs (alles per Web Audio synthetisiert, keine Samples). */
-  lead: 'trumpet' as 'trumpet' | 'marimba' | 'xylophone' | 'glockenspiel' | 'square',
+  lead: 'horn' as 'horn' | 'trumpet' | 'marimba' | 'xylophone' | 'glockenspiel' | 'square',
   /** Bass: 'brass' = Tuba/Posaune (Sägezahn, gefiltert), 'oompah' = der alte weiche Dreieck-Bass. */
   bass: 'brass' as 'brass' | 'oompah',
   /** Snare: 'military' = straff und kurz mit Rimshot, 'soft' = die alte weiche Snare. */
   snare: 'military' as 'military' | 'soft',
   /** Zweite Trompete eine Terz tiefer auf langen Melodietönen (Harmonie). */
   harmony: true,
+  /** Dip of the music (share of the level left) under shots and explosions, and how long it lasts (ms). 1 = no dip. */
+  dip: 0.55,
+  dipMs: 260,
   /** Transposition des Leads in Oktaven (z. B. -1 eine Oktave tiefer). */
   octave: 0,
   /** Swing 0..0.3: jede zweite Sechzehntel kommt um swing * Sechzehntel später. */
@@ -44,12 +47,12 @@ export const MUSIC = {
   /** Leise Zwischenschläge der Snare. */
   ghostNotes: true,
   /** Lautstärkefaktoren je Stimme (1 = Standard, 0 = stumm). */
-  mix: { lead: 1, bass: 1, chords: 1, snare: 1, kick: 1, cymbal: 1 },
+  mix: { lead: 1, bass: 1, chords: 1, snare: 1, kick: 1, cymbal: 1, toms: 1 },
 };
 
-/** A two-tone alarm siren (about 2 s) for the boss warning. Plays through the music stage, but regardless of the HUD music button. */
+/** A two-tone alarm siren (about 2 s) for the boss warning. Plays through the music stage; silent when sound is off, the HUD music is muted or the tab is hidden. */
 export function siren(sec = 2) {
-  if (!settings.sound) return;
+  if (!settings.sound || bgm.muted || document.hidden) return;
   const { ctx, out } = musicOut(), at = ctx.currentTime + 0.02;
   const o = ctx.createOscillator(), lp = ctx.createBiquadFilter(), g = ctx.createGain();
   o.type = 'sawtooth'; lp.type = 'lowpass'; lp.frequency.value = 1400;
@@ -65,20 +68,25 @@ export const COUNT_BEATS = 4;
 export const beatMs = () => 60000 / MUSIC.tempo;
 export const countMs = () => COUNT_BEATS * beatMs();
 let aligner: ((atMs: number) => void) | null = null;
-/** Shift the built-in march so that a beat falls on the moment `atMs` (performance.now() time) and then every beat
- *  after it. Own tracks are not touched (the countdown just ticks with the tempo). */
+/** Count-in of the built-in march: four drum beats starting at `atMs` (performance.now() time), then the song starts over
+ *  on the next beat. Own tracks are not touched (the countdown just ticks with the tempo). */
 export function alignBeat(atMs: number) { aligner?.(atMs); }
+/** True while the march is audible and plays its own count-in (the page then skips its tick sounds). */
+export const bgmCounts = () => !!aligner && !!master && !silent && !hidden && level > 0;
 
 const saved = (() => { try { return JSON.parse(localStorage.getItem('betly:bgm') ?? '{}'); } catch { return {}; } })();
 /** UI state: the HUD button shows and changes this; the page applies it with an $effect. */
-export const bgm = $state({ muted: !!saved.muted, volume: typeof saved.volume === 'number' ? saved.volume : 0.8, source: '' as '' | 'tracks' | 'march' });
+export const bgm = $state({ muted: !!saved.muted, volume: typeof saved.volume === 'number' ? saved.volume : 0.6, source: '' as '' | 'tracks' | 'march' });
 
 let master: GainNode | null = null, stopper: (() => void) | null = null, waiting: (() => void) | null = null;
-let level = 1, duck = 1;
+let level = 1, duck = 1, dipV = 1, dipTimer = 0, silent = false, hidden = typeof document !== 'undefined' && document.hidden;
 
+/** Silent = sound off / music off / muted / tab hidden: gain drops to 0 right away (no fade), the rest fades. */
 function applyLevel() {
   if (!master) return;
-  master.gain.setTargetAtTime(MUSIC.level * level * duck, master.context.currentTime, 0.25);
+  const g = master.gain, now = master.context.currentTime;
+  if (silent || hidden || level === 0) { g.cancelScheduledValues(now); g.setValueAtTime(0, now); return; }
+  g.setTargetAtTime(MUSIC.level * level * duck * dipV, now, dipV < 1 ? 0.02 : 0.25);
 }
 /** The HUD level (0 = silent). Saved for the next visit. */
 export function setBgmLevel(muted: boolean, volume: number) {
@@ -86,11 +94,20 @@ export function setBgmLevel(muted: boolean, volume: number) {
   applyLevel();
   try { localStorage.setItem('betly:bgm', JSON.stringify({ muted, volume })); } catch { /* private mode */ }
 }
+/** Hard mute from outside the HUD (sound switch off, music switch off): not saved. */
+export function setBgmSilent(on: boolean) { silent = on; applyLevel(); }
 /** Quieter while paused, full again when the game goes on. */
 export function duckBgm(on: boolean) {
   duck = on ? MUSIC.ducked : 1;
   applyLevel();
 }
+/** A short dip under a shot or an explosion so that the effects stay on top. */
+export function dipBgm() {
+  dipV = MUSIC.dip; applyLevel();
+  clearTimeout(dipTimer);
+  dipTimer = window.setTimeout(() => { dipV = 1; applyLevel(); }, MUSIC.dipMs);
+}
+if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { hidden = document.hidden; applyLevel(); });
 
 /** Start the soundtrack (once; calling again does nothing). The music is built right away; a suspended AudioContext
  *  (browsers allow sound only after a click or key) is resumed by the first interaction, then the march just plays. */
@@ -129,7 +146,7 @@ function begin() {
   stopper = () => {
     alive = false;
     inner?.();
-    m.gain.setTargetAtTime(0, ctx.currentTime, 0.3);
+    m.gain.cancelScheduledValues(ctx.currentTime); m.gain.setTargetAtTime(0, ctx.currentTime, 0.15);
     setTimeout(() => m.disconnect(), 2000);
     if (master === m) master = null;
     bgm.source = '';
@@ -184,23 +201,25 @@ function playTracks(ctx: AudioContext, dest: AudioNode, list: { file: string; ga
   return () => { alive = false; clearTimeout(timer); current?.src.stop(ctx.currentTime + 1); };
 }
 
-// ---------- the built-in toy march ----------
-// 2/4 time, sixteenth-note grid (8 steps a bar). Melody: "note:length in sixteenths", '-' is a rest.
-// Form A B A' (24 bars, about 25 s at 116 bpm), then it starts over.
-type Bar = [chord: 'C' | 'F' | 'G', melody: string];
+// ---------- the built-in march ----------
+// 2/4 time, sixteenth-note grid (8 steps a bar). Melody: "note:length in sixteenths", '-' is a rest, '#' = sharp (D#4 = Eb4).
+// C minor, slow and solemn. Form A B A' (24 bars, about 28 s at 104 bpm), then it starts over.
+type Bar = [chord: keyof typeof CHORD, melody: string];
 const A: Bar[] = [
-  ['C', 'G4:3 G4:1 C5:2 E5:2'], ['C', 'G5:4 E5:2 C5:2'], ['G', 'D5:3 D5:1 E5:2 F5:2'], ['C', 'E5:4 C5:4'],
-  ['F', 'A5:3 G5:1 F5:2 E5:2'], ['G', 'D5:2 E5:2 F5:2 D5:2'], ['G', 'G5:3 F5:1 E5:2 D5:2'], ['C', 'C5:4 -:2 G4:2'],
+  ['Cm', 'G4:6 D#4:2'], ['Cm', 'G4:4 C5:4'], ['Ab', 'G#4:6 G4:2'], ['Bb', 'F4:4 A#4:4'],
+  ['Cm', 'G4:6 D#4:2'], ['Fm', 'G#4:4 C5:4'], ['G', 'B4:4 D5:2 B4:2'], ['Cm', 'C5:6 -:2'],
 ];
 const B: Bar[] = [
-  ['C', 'E5:2 E5:2 F5:2 G5:2'], ['F', 'A5:4 G5:4'], ['G', 'F5:2 F5:2 E5:2 D5:2'], ['C', 'E5:4 C5:4'],
-  ['G', 'D5:2 D5:2 E5:2 F5:2'], ['C', 'G5:3 A5:1 G5:2 E5:2'], ['F', 'F5:2 E5:2 D5:2 C5:2'], ['G', 'D5:4 -:2 G4:2'],
+  ['Fm', 'C5:6 C5:2'], ['Ab', 'D#5:4 C5:4'], ['Bb', 'D5:6 C5:2'], ['G', 'B4:8'],
+  ['Cm', 'C5:4 D#5:2 D5:2'], ['Ab', 'C5:4 G#4:4'], ['G', 'G4:4 B4:4'], ['G', 'D5:6 -:2'],
 ];
-const SONG: Bar[] = [...A, ...B, ...A.slice(0, 7), ['C', 'C5:2 G4:2 C5:4']];
+const SONG: Bar[] = [...A, ...B, ...A.slice(0, 7), ['Cm', 'C5:8']];
 const CHORD = {
-  C: { root: 36, fifth: 43, pah: [60, 64, 67] },
-  F: { root: 41, fifth: 36, pah: [60, 65, 69] },
-  G: { root: 43, fifth: 38, pah: [59, 62, 67] },
+  Cm: { root: 36, fifth: 43, pah: [60, 63, 67] },
+  Ab: { root: 32, fifth: 39, pah: [60, 63, 68] },
+  Bb: { root: 34, fifth: 41, pah: [58, 62, 65] },
+  G: { root: 31, fifth: 38, pah: [59, 62, 67] },
+  Fm: { root: 41, fifth: 36, pah: [60, 65, 68] },
 };
 const NOTE: Record<string, number> = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
 const midi = (n: string) => 12 * (Number(n.slice(-1)) + 1) + NOTE[n[0]] + (n[1] === '#' ? 1 : 0);
@@ -291,16 +310,23 @@ function march(ctx: AudioContext, dest: AudioNode) {
     tone(235, at, 'triangle', peak * 0.7, 0.001, 0.045);
     if (accent) tone(1750, at, 'square', peak * 0.18, 0.001, 0.014, 4000); // rimshot
   };
-  const kick = (at: number, v = 1) => {
+  const kick = (at: number, v = 1) => { // big bass drum: low thump, long body
     const mx = MUSIC.mix.kick * v * vel(0.08); at += jit(3);
-    const o = tone(88, at, 'sine', 0.62 * mx, 0.002, 0.24);
-    o.frequency.setValueAtTime(88, at); o.frequency.exponentialRampToValueAtTime(36, at + 0.16);
-    hiss(at, 0.07 * mx, 0.02, 'bandpass', 2400, 2); // beater click
+    const o = tone(72, at, 'sine', 0.8 * mx, 0.003, 0.42);
+    o.frequency.setValueAtTime(72, at); o.frequency.exponentialRampToValueAtTime(30, at + 0.2);
+    hiss(at, 0.05 * mx, 0.025, 'bandpass', 1800, 2); // beater click
+  };
+  /** Taiko-like tom: pitch drops from f*1.5 to f, dull skin noise on top. */
+  const tom = (f: number, at: number, v = 1) => {
+    const mx = MUSIC.mix.toms * v * vel(0.1); at += jit(3);
+    const o = tone(f * 1.5, at, 'sine', 0.5 * mx, 0.003, 0.4);
+    o.frequency.setValueAtTime(f * 1.5, at); o.frequency.exponentialRampToValueAtTime(f, at + 0.12);
+    hiss(at, 0.05 * mx, 0.06, 'lowpass', 600);
   };
 
   const sixteenth = 60 / MUSIC.tempo / 4, total = SONG.length * 8;
   let step = 0, next = ctx.currentTime + 0.1, alive = true;
-  const SCALE = new Set([0, 2, 4, 5, 7, 9, 11]);
+  const SCALE = new Set([0, 2, 3, 5, 7, 8, 10, 11]); // C minor with the leading tone
   const trumpet = (m: number, at: number, len: number, v: number) => {
     const opt = { cut: 1100, open: 3.2, attack: 0.03, vib: 7 };
     at += jit(4); v *= vel(0.1);
@@ -309,6 +335,18 @@ function march(ctx: AudioContext, dest: AudioNode) {
       let h = m - 3;
       while (!SCALE.has(((h % 12) + 12) % 12)) h--;
       horn(hz(h) * 2 ** MUSIC.octave, at, len * 0.9, 0.028 * v, { ...opt, cut: 900 });
+    }
+  };
+  /** The main voice: horns, slow and warm, a trombone an octave below and a horn a third under on long notes. */
+  const hornLead = (m: number, at: number, len: number, v: number) => {
+    at += jit(5); v *= vel(0.1);
+    const f = hz(m) * 2 ** MUSIC.octave, l = Math.max(0.1, len * 0.95);
+    horn(f, at, l, 0.06 * v, { cut: 900, open: 2.6, attack: 0.07, vib: 6, rel: 0.12 });
+    horn(f / 2, at, l, 0.05 * v, { cut: 520, open: 2.2, attack: 0.08, vib: 5, rel: 0.12 });
+    if (MUSIC.harmony && len >= 4 * sixteenth) {
+      let h = m - 3;
+      while (!SCALE.has(((h % 12) + 12) % 12)) h--;
+      horn(hz(h) * 2 ** MUSIC.octave, at, l, 0.03 * v, { cut: 760, open: 2.4, attack: 0.08, vib: 5, rel: 0.12 });
     }
   };
   const mallet = (f: number, at: number, len: number, v: number) => {
@@ -348,40 +386,36 @@ function march(ctx: AudioContext, dest: AudioNode) {
       if (pos === 4) tone(hz(ch.fifth), at, 'triangle', 0.17 * mx.bass, 0.01, 0.2, 700);
       if (pos === 2 || pos === 6) for (const n of ch.pah) tone(hz(n), at, 'square', 0.014 * mx.chords, 0.004, 0.09, 1600);
     }
-    // drums: deep bass drum on both beats, rimshot snare on the offbeats, flams and drags, a roll into every eighth bar
-    if (pos === 0) kick(at, 1);
-    if (pos === 4) kick(at, 0.8);
+    // drums: big bass drum on both beats, rimshot snare on the offbeats, flams and drags, toms in B and A', a roll into every eighth bar
+    if (pos === 0) kick(at, 1.1);
+    if (pos === 4) kick(at, 0.9);
     if (pos === 2 || pos === 6) {
       if (MUSIC.snare === 'military' && (bar % 4 === 1 || bar % 4 === 3) && pos === 6) snare(at - 0.028, 0.05); // flam
-      snare(at, 0.15, true);
+      snare(at, 0.13, true);
     }
-    if (MUSIC.ghostNotes && part === 1) { // B is busier: extra ghost notes and a ruff before the offbeat
-      if (pos === 1 || pos === 5) snare(at, 0.03);
-      if (pos === 2 && bar % 2 === 0) { snare(at - 0.035, 0.035); snare(at - 0.018, 0.04); }
-      hiss(at, 0.012 * mx.cymbal, 0.03, 'highpass', 9000); // closed hat on every sixteenth
-    }
+    if (part > 0 && (pos === 3 || pos === 7)) tom(pos === 3 ? 96 : 78, at, 0.7);
+    if (part > 0 && bar % 4 === 3 && pos >= 5) tom([110, 92, 76][pos - 5], at, 0.9); // a falling run of toms at the phrase end
+    if (MUSIC.ghostNotes && part === 1 && (pos === 1 || pos === 5)) snare(at, 0.03);
     if (MUSIC.ghostNotes && (pos === 3 || pos === 7)) {
       if (MUSIC.snare === 'military' && pos === 7 && bar % 4 === 3 && section !== 7) { snare(at - 0.05, 0.04); snare(at - 0.025, 0.05); } // drag into the next bar
-      snare(at, 0.045);
+      snare(at, 0.04);
     }
     if (MUSIC.snare === 'military' && section === 0 && pos === 0) snare(at - 0.03, 0.06); // flam on the downbeat of a phrase
     if (MUSIC.rolls && section === 7 && pos >= 4) for (let r = 0; r < 3; r++) snare(at + (r * sixteenth) / 3, 0.06 + (pos - 4) * 0.025 + r * 0.008); // closed roll, getting louder
     if (section === 0 && pos === 0) { // crash at every new phrase, a bigger one with a drum hit when the part changes
-      hiss(at, 0.09 * mx.cymbal * (bar % 8 === 0 && bar > 0 ? 1.4 : 1), 1.3, 'highpass', 6500);
-      if (bar > 0) { kick(at, 1.2); snare(at, 0.18, true); }
+      hiss(at, 0.07 * mx.cymbal * (bar % 8 === 0 && bar > 0 ? 1.4 : 1), 1.5, 'highpass', 6500);
+      if (bar > 0) { kick(at, 1.2); snare(at, 0.16, true); }
     }
     if (section === 7 && pos === 0) swell(at, 8 * sixteenth, 0.05 * mx.cymbal); // the last bar before a change builds up
     if (MUSIC.bass === 'brass' && part > 0 && bar % 4 === 3 && pos >= 5) { // brass answer to the held note: a broken chord, up
       const n = ch.pah[pos - 5] ?? ch.pah[2] + 12;
-      horn(hz(n), at + jit(4), 0.08, 0.034 * mx.chords, { cut: 1300, open: 2.4, attack: 0.015, rel: 0.04 });
+      horn(hz(n), at + jit(4), 0.08, 0.03 * mx.chords, { cut: 1100, open: 2.2, attack: 0.015, rel: 0.04 });
     }
-    // lead: trumpet by default (see MUSIC.lead)
+    // lead: horns by default (see MUSIC.lead)
     const lead = LEAD.get(s);
     if (lead) {
-      if (MUSIC.lead === 'trumpet') {
-        trumpet(lead[0], at, lead[1] * sixteenth, mx.lead);
-        if (part === 2 && lead[1] >= 4) horn(hz(lead[0] + 12) * 2 ** MUSIC.octave, at, lead[1] * sixteenth * 0.9, 0.018 * mx.lead, { cut: 1800, open: 2.5, attack: 0.04, vib: 6 }); // descant in A'
-      }
+      if (MUSIC.lead === 'horn') hornLead(lead[0], at, lead[1] * sixteenth, mx.lead);
+      else if (MUSIC.lead === 'trumpet') trumpet(lead[0], at, lead[1] * sixteenth, mx.lead);
       else mallet(hz(lead[0]) * 2 ** MUSIC.octave, at, lead[1] * sixteenth, mx.lead);
     }
   };
@@ -396,13 +430,21 @@ function march(ctx: AudioContext, dest: AudioNode) {
   };
   const id = setInterval(tick, 60);
   tick();
-  // the next steps not yet scheduled move forward until a beat falls on atMs (never backwards: no doubled hits)
+  // Countdown: the song starts over on the beat after four count-in beats (drums getting louder, a crash on "Go"),
+  // the first beat falls on atMs (performance.now() time). Nothing else is scheduled in between.
   const mine = (atMs: number) => {
-    const t0 = ctx.currentTime + (atMs - performance.now()) / 1000, beat = sixteenth * 4;
-    const beatAt = next + ((4 - (step % 4)) % 4) * sixteenth;
-    let d = (t0 - beatAt) % beat;
-    if (d < 0) d += beat;
-    next += d;
+    const now = ctx.currentTime, beat = sixteenth * 4, t0 = Math.max(ctx.currentTime + 0.03, now + (atMs - performance.now()) / 1000);
+    for (let k = 0; k < COUNT_BEATS; k++) {
+      const at = t0 + k * beat, v = 0.55 + 0.15 * k;
+      tom(80 + k * 6, at, v);
+      if (k >= 2) { snare(at + beat / 2, 0.06 + 0.03 * k); kick(at, v); }
+      if (k === COUNT_BEATS - 1) for (let r = 1; r < 4; r++) snare(at + (beat * r) / 4, 0.08 + r * 0.04); // roll into "Go"
+    }
+    const go = t0 + COUNT_BEATS * beat;
+    kick(go, 1.3); tom(60, go, 1.1); snare(go, 0.18, true);
+    hiss(go, 0.1 * MUSIC.mix.cymbal, 1.6, 'highpass', 6500);
+    horn(hz(CHORD.Cm.root + 12), go, 0.5, 0.1 * MUSIC.mix.bass, { cut: 420, open: 2.6, attack: 0.02, rel: 0.1 });
+    step = 0; next = go;
   };
   aligner = mine;
   return () => { alive = false; clearInterval(id); if (aligner === mine) aligner = null; setTimeout(() => bus.disconnect(), 2500); };

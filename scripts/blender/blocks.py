@@ -149,7 +149,7 @@ def paint(bm, p):
     cand = [q.index for q in bm.verts if q.co.z > h * 0.6 and q.co.z < h - 1e-4 + 1e-3 and (abs(q.co.x) > hx - b - 1e-4 or abs(q.co.y) > hy - b - 1e-4)]
     bm.verts.ensure_lookup_table()
     if p.get('wear', True) and cand:
-        for i in rng.choice(cand, size=min(len(cand), p.get('nicks', 3)), replace=False):
+        for i in rng.choice(cand, size=min(len(cand), p.get('nicks', 0)), replace=False):
             kerb.add(int(i))
     tone = p.get('tone', 1.0)
     vcol = {}
@@ -159,8 +159,10 @@ def paint(bm, p):
         if diag:
             hits += int((x - y) / m.sqrt(2) > diag - 1e-4)
         edge = hits >= 2
-        wear = 0.9 + 0.1 * rng.random()
-        c = (EDGE * wear if edge else FLAT) * tone
+        wear = 0.93 + 0.07 * rng.random()
+        # sanfte, grossflächige Variation (multiplikativ, +-5 %), keine Punkte
+        mott = 1.0 + 0.05 * m.sin(2.1 * x + 3.7 * y + 1.3 * z + off[0] * 7) * m.cos(1.7 * y - 2.3 * z + off[1] * 5)
+        c = (EDGE * wear if edge else FLAT) * tone * mott
         lz = z
         ao = p.get('ao', 0.5) + (1 - p.get('ao', 0.5)) * smooth(lz / 0.3)
         c *= ao
@@ -168,7 +170,7 @@ def paint(bm, p):
         if g:
             dz = abs(z - (h - g[0]))
             if dz < g[1] / 2 + 1e-4 and not edge:
-                c *= 0.55 if dz < 1e-4 else 0.8
+                c *= 0.7 if dz < 1e-4 else 0.88
         for hx0, hy0 in p.get('holes', ()):  # Dübelloch: Wand und Grund dunkel
             r = p['hole_size'][0]
             if m.hypot(x - hx0, y - hy0) < r + 1e-3 and z < h - 1e-4:
@@ -177,7 +179,7 @@ def paint(bm, p):
             c *= 0.4
         if p.get('chipcol'):
             cx, cy, rad = p['chipcol']
-            c *= 1 - 0.55 * smooth(1 - m.hypot(x - cx, y - cy) / rad) * smooth((z - (h - 0.16)) / 0.16)
+            c *= 1 - 0.3 * smooth(1 - m.hypot(x - cx, y - cy) / rad) * smooth((z - (h - 0.16)) / 0.16)
         vcol[q.index] = c
     for f in bm.faces:
         n = f.normal
@@ -297,8 +299,6 @@ def layers(specs, rots, uv0):
 
 # ---------- Klötze ----------
 a = layers([(0.98, 0.68), (0.94, 0.59)], [0.0, 0.03], 0.0)
-a.append(dict(dowel=True, r=0.09, h=0.05, z0=0.68 + GAP + 0.59, rot=0.03, uvoff=(0.6, 0.1)))
-a[-1]['z0'] = 0.68 + GAP + 0.59 - 0.002
 b = layers([(0.98, 0.42), (0.95, 0.42), (0.97, 0.40)], [0.0, 0.03, -0.014], 0.31)
 b[-1].update(chip=(0.485, -0.485, 0.13, 0.065), chipcol=(0.485, -0.485, 0.13), segs=3)
 for pcs in (b,):
@@ -315,9 +315,9 @@ objs = [build('block_a', a, M_BLOCK), build('block_b', b, M_BLOCK), build('block
 # ---------- Rahmen ----------
 FR = dict(bevel=0.055, segs=3, groove=(0.08, 0.03, 0.02), rows=(), hole_size=(0.05, 0.035), ao=0.5)
 objs += [
-    build('frame_1', [dict(FR, sx=1.0, sy=0.72, h=1.05, holes=[(-0.25, 0.0), (0.25, 0.0)], uvoff=(0.12, 0.0))], M_FRAME),
-    build('frame_2', [dict(FR, sx=2.0, sy=0.72, h=1.05, holes=[(-0.5, 0.0), (0.5, 0.0)], uvoff=(0.41, 0.2))], M_FRAME),
-    build('frame_corner', [dict(FR, sx=0.72, sy=0.72, h=1.05, cut=0.245, holes=[(0.0, 0.18), (-0.18, 0.0)], uvoff=(0.66, 0.4))], M_FRAME),
+    build('frame_1', [dict(FR, sx=1.0, sy=0.72, h=1.05, uvoff=(0.12, 0.0))], M_FRAME),
+    build('frame_2', [dict(FR, sx=2.0, sy=0.72, h=1.05, uvoff=(0.41, 0.2))], M_FRAME),
+    build('frame_corner', [dict(FR, sx=0.72, sy=0.72, h=1.05, cut=0.245, uvoff=(0.66, 0.4))], M_FRAME),
 ]
 
 # ---------- Export ----------

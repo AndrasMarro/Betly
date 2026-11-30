@@ -70,19 +70,22 @@ export const FRAME = {
   width: 0.72, height: 1.05, heightVar: 0.05, // inner row: depth (towards the field), height above the field (as modelled in blocks.glb), random lower by up to this much
   stepWidth: 0.42, stepHeight: 0.62, // outer, lower row for depth
   /** Tones the blocks are tinted with (picked at random per block): maple, beech, pale ash. */
-  tones: ['#e9c48f', '#d7a669', '#f0d3a2'],
+  tones: ['#e9c48f', '#dbb07a', '#f0d3a2'],
   seed: 7,
 };
 
 /** The camera in the lobby/selection: a very slow sideways breath (tiles, radians per second). 0 = completely still. */
 export const IDLE_BREATH = { amount: 0.12, speed: 0.12 };
 
-/** Holes in the floor: real shafts cut into the mat (stencil), with a bevelled wooden edge. Blocks and floor take their look from WOOD. */
+/** Holes in the floor: real shafts cut into the mat (stencil). The edge is a sawn cut through the board: a thin dark chamfer into the shaft and,
+ *  on the floor around it, a ragged darkened ring (worn, dirty end grain; `ragged` = how uneven the outer edge is, 0..1, `soil` = how dark it is, 0..1).
+ *  Blocks and floor take their look from WOOD. */
 export const HOLES = {
   radius: 0.4, // opening, in tiles
   depth: 0.72, // how deep the shaft goes under the mat
-  rim: '#e7c590', rimRoughness: 0.45, // bevelled edge in light wood
-  rimWidth: 0.085, rimHeight: 0.055, // how far it reaches over the opening's edge outwards, and how high it stands
+  rim: '#5b3a20', rimRoughness: 0.85, // the cut edge: dark brown wood, matt
+  rimWidth: 0.035, rimHeight: 0.006, // how far the chamfer reaches over the opening's edge outwards, and how high it stands (almost flush with the floor)
+  ring: { width: 0.2, ragged: 0.6, soil: 0.62, color: '#2a170a' }, // the darkened, uneven ring on the floor around the opening (width in tiles)
   wallTop: '#7a5230', wallBottom: '#0c0705', // shaft wall: warm wood at the top fading to near black
   ground: '#070403', // bottom of the shaft
 };
@@ -103,10 +106,10 @@ export const WOOD = {
   relief: 0.5, floorNormal: 0.8,
   /** Floor planks per texture height (the photo shows 8 planks); with it one plank is about one tile wide. */
   floorPlanks: 8,
-  /** Solid blocks: oak tinted towards cherry (clearly different from the yellow-brown cartons), normal map strength. */
-  blockTint: '#c48a6c', blockNormal: 0.6,
+  /** Solid blocks: oak tinted towards walnut-brown (clearly different from the yellow-brown cartons and the pale frame), normal map strength. */
+  blockTint: '#b48b6e', blockNormal: 0.6,
   /** The tray under the field: maple tinted darker, and the edge length (tiles) of one texture repeat on it. */
-  trayTint: '#9a6a48', trayTile: 1.5,
+  trayTint: '#8a6444', trayTile: 1.5,
 };
 
 /** The solid wooden blocks ('#' in the game, cannot be destroyed): three hand-stacked variants from blocks.glb (1.3 high, footprint 0.98 of a tile, bevels and
@@ -200,6 +203,20 @@ export const SHELL = {
   trail: { points: 18, spacing: 0.06, fastSpacing: 0.13, width: 0.06, rocketWidth: 0.12, alpha: 0.42, fastAlpha: 0.65, color: '#b9b3a9', hot: '#ffd9a0', pool: 24 },
   /** Height (tiles) of the shells fired by the boss: its barrel is higher. */
   bossHeight: 1.0,
+  /** The boss's heavy shell (the game's SHELL_R_HEAVY = 7 px = 0.175 tiles hit circle): a fat dark-steel grenade with a brass driving band and a blunt nose, no glow.
+   *  `radius`/`length`/`ogive` as above, `body`/`band`/`nose` colours, `outlineScale`. `trail` = the dark smoke ribbon behind it (width, opacity, spacing between points, colour at the
+   *  shell and at the far end) and `puff` = the dark smoke puffs on top of it (one every `gap` s, size, growth, opacity, life, colours). `muzzle` = the big flash and smoke at the gun
+   *  (size factor of the flash/halo, smoke puffs, fire puffs), `bounce` = a hit on a wall (flash size factor, dust puffs, size range, opacity, colours from/to, chips, sparks, scratch size factor),
+   *  `frag` = size factor of the pieces it breaks into, `kick` = small camera jolt (tiles) at the muzzle and on a bounce, fading within `kickLife` s. */
+  heavy: {
+    radius: 0.125, length: 0.66, ogive: 0.42, body: '#343941', band: '#cfa64e', nose: '#767e8a',
+    outlineScale: 1.1,
+    trail: { width: 0.2, alpha: 0.72, spacing: 0.11, color: '#2d2926', far: '#6a625a' },
+    puff: { gap: 0.08, size: 0.3, grow: 3.4, alpha: 0.5, life: 1.2, from: '#2a2522', to: '#7a7068' },
+    muzzle: { flash: 2.1, smoke: 6, fire: 3 },
+    bounce: { flash: 2.2, dust: 12, dustSize: [0.4, 0.95] as const, dustAlpha: 0.9, dustColors: ['#3d3228', '#8f8270'] as const, chips: 8, sparks: 16, scuff: 2.1 },
+    frag: 1.9, kick: 0.09, kickLife: 0.22,
+  },
 };
 
 /** Fake bloom and dynamic light without post processing: soft additive halo sprites and flat warm light spots on the floor, from small
@@ -243,8 +260,12 @@ export const BOSS = { flash: { life: 0.22, strength: 0.8 }, sparks: 9, plates: 6
 export const PICTURE = { span: 1.75, body: 0.62, turret: 0.2, background: '#d8d3ca', lift: 0.3 };
 
 /** Tread prints on the floor: seconds until gone, darkness (0..1) and its tint per colour channel (more blue
- *  taken away than red = a warm brown print). Gentle: a slightly darkened trace that fades slowly. */
-export const TRACKS = { fade: 22, strength: 0.2, tint: [0.7, 1, 1.4] as const };
+ *  taken away than red = a warm brown print). Gentle: a slightly darkened trace that fades slowly.
+ *  Each print is a strip laid exactly between two neighbouring track points of one belt (no gaps, no overlap, so curves stay clean):
+ *  `link` = largest distance in tiles at which two marks count as one drive, `linkAge` = largest time between them (s), `len` = length (tiles) of a mark
+ *  that stands alone. `spin` = strength of the prints left by turning on the spot (share of `strength`), `spinTurn` = turn (rad) between two such prints,
+ *  `spinWait` = how long (s) a tank must hardly have moved before it counts as turning on the spot, `bossWide` = extra width of the boss's belts (on top of its size). */
+export const TRACKS = { fade: 22, strength: 0.2, tint: [0.7, 1, 1.4] as const, link: 0.36, linkAge: 0.8, len: 0.225, spin: 0.55, spinTurn: 0.2, spinWait: 0.12, bossWide: 1.12 };
 
 /** The aim help: clean dots on the floor from the barrel to the cross hair (in the colour of the player's paint), evenly spaced and anchored at the barrel,
  *  fading in at the start and out before the ring. `spacing`/`dot` in tiles, `alpha` peak opacity, `fade` = dots fading in / out, `max` = longest line in dots.

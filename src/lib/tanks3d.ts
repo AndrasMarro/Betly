@@ -154,8 +154,24 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
   const rimProfile = [[HR + rw, -0.02], [HR + rw, rh - rb], [HR + rw - rb, rh], [HR + 0.012 + rb, rh], [HR + 0.012, rh - rb], [HR + 0.012, -0.02]].map(([x, y]) => new THREE.Vector2(x, y));
   const holeRims = new THREE.InstancedMesh(keep(new THREE.LatheGeometry(rimProfile, 40)), keep(new THREE.MeshStandardMaterial({ color: HOLES.rim, roughness: HOLES.rimRoughness })), HN);
   holeRims.castShadow = true; holeRims.receiveShadow = true; shaftWall.receiveShadow = true;
-  for (const m of [cutter, shaftWall, shaftGround, holeRims]) m.frustumCulled = false;
-  scene.add(cutter, ...blocks, ...boxes, shaftWall, shaftGround, holeRims);
+  // the dirty, uneven ring on the floor around the opening: darkened end grain with a jagged outer edge (a texture painted once, every hole is turned a little differently)
+  const HRG = HOLES.ring, ringR = HR + HRG.width;
+  const holeRingTex = keep(canvasTex(THREE, 128, 128, (c) => {
+    const img = c.createImageData(128, 128), col = new THREE.Color(HRG.color), phase = [0, 1, 2, 3].map(() => Math.random() * 6.28), spike = Float32Array.from({ length: 360 }, () => Math.random());
+    for (let y = 0; y < 128; y++) for (let x = 0; x < 128; x++) {
+      const dx = (x + 0.5) / 64 - 1, dy = (y + 0.5) / 64 - 1, r = Math.hypot(dx, dy) * ringR, a = Math.atan2(dy, dx), j = (y * 128 + x) * 4;
+      const n = 0.5 + 0.2 * Math.sin(a * 3 + phase[0]) + 0.15 * Math.sin(a * 7 + phase[1]) + 0.1 * Math.sin(a * 13 + phase[2]) + 0.25 * (spike[Math.floor(((a + Math.PI) / 6.2832) * 359.99)] - 0.5), // the outer edge: some waves and splinters
+        edge = HR + HRG.width * (1 - HRG.ragged * 0.6 + HRG.ragged * 0.6 * Math.min(1, Math.max(0, n))), u = r <= HR ? 0 : (r - HR) / (edge - HR);
+      const fine = 0.8 + 0.2 * Math.sin(a * 41 + phase[3] + r * 20); // fine grain streaks across the ring
+      const al = r >= edge ? 0 : HRG.soil * (1 - u) ** 1.4 * fine;
+      img.data[j] = Math.round(col.r * 255); img.data[j + 1] = Math.round(col.g * 255); img.data[j + 2] = Math.round(col.b * 255); img.data[j + 3] = Math.round(al * 255);
+    }
+    c.putImageData(img, 0, 0);
+  }));
+  const holeRing = new THREE.InstancedMesh(keep(new THREE.PlaneGeometry(ringR * 2, ringR * 2).rotateX(-Math.PI / 2)), keep(maskByHoles(THREE, new THREE.MeshBasicMaterial({ map: holeRingTex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }))), HN);
+  holeRing.renderOrder = 1;
+  for (const m of [cutter, shaftWall, shaftGround, holeRims, holeRing]) m.frustumCulled = false;
+  scene.add(cutter, ...blocks, ...boxes, shaftWall, shaftGround, holeRims, holeRing);
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), V = new THREE.Vector3(), S1 = new THREE.Vector3(1, 1, 1), S2 = new THREE.Vector3(), C = new THREE.Color(), UP = new THREE.Vector3(0, 1, 0);
   const flat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
   let gridKey = '';
@@ -217,13 +233,14 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
         cutter.setMatrixAt(nh, M.compose(V.set(px, 0.01, pz), Q.identity(), S1));
         shaftWall.setMatrixAt(nh, M.compose(V.set(px, 0, pz), Q.identity(), S1));
         shaftGround.setMatrixAt(nh, M.compose(V.set(px, 0.01 - HD, pz), Q.identity(), S1));
-        holeRims.setMatrixAt(nh++, M.compose(V.set(px, 0, pz), Q.identity(), S1));
+        holeRims.setMatrixAt(nh, M.compose(V.set(px, 0, pz), Q.identity(), S1));
+        holeRing.setMatrixAt(nh++, M.compose(V.set(px, 0.005, pz), Q.setFromAxisAngle(UP, h * 1.3 + x), S1));
       }
     }
     blocks.forEach((m, i) => { m.count = nb[i]; m.visible = nb[i] > 0; }); // (an empty instanced mesh is not drawn at all)
     boxes.forEach((m, i) => { m.count = cnt[i]; m.visible = cnt[i] > 0; });
-    cutter.count = shaftWall.count = shaftGround.count = holeRims.count = nh;
-    for (const m of [...blocks, ...boxes, cutter, shaftWall, shaftGround, holeRims]) { m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; }
+    cutter.count = shaftWall.count = shaftGround.count = holeRims.count = holeRing.count = nh;
+    for (const m of [...blocks, ...boxes, cutter, shaftWall, shaftGround, holeRims, holeRing]) { m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; }
   }
   /** A blast or a bursting box near a crate that survives it: it gets one level worse (dented, then torn), at most once per `CARTON_DAMAGE.gap` seconds; its neighbours stop being part of one long / big box.
    *  (gx, gy) = where it went off in tiles (cell coordinates), `radius` in tiles. */
@@ -244,12 +261,25 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
   // tread prints: a lug pattern pressed into the wood. Subtractive blending darkens whatever floor lies below,
   // and a print fades by turning its instance colour towards black (= no change).
   const TRACK_MAX = lite ? FX.lite.tracks : 3200;
-  const trackGeoMark = keep(new THREE.PlaneGeometry(0.27, TANK.trackWidth * TANK.scale * 0.95));
+  // one print = a strip of the belt, laid between two neighbouring points of that belt (length and width in the instance scale, so the plane is 1 long)
+  const trackGeoMark = keep(new THREE.PlaneGeometry(1, TANK.trackWidth * TANK.scale * 0.95));
   const tracks = new THREE.InstancedMesh(trackGeoMark, keep(maskByHoles(THREE, new THREE.MeshBasicMaterial({ map: keep(treadPrint(THREE)), blending: THREE.SubtractiveBlending, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }))), TRACK_MAX);
   tracks.count = 0; tracks.renderOrder = 1;
   const trackOff = (TANK.trackGap / 2) * TANK.scale;
-  // the game leaves prints only while driving; turning on the spot leaves a few here as well (renderer only)
-  const spins: { x: number; y: number; a: number; t: number }[] = [], spinAt = new Map<number, { x: number; y: number; a: number }>();
+  // the game leaves prints only while driving; turning on the spot leaves a few here as well (renderer only): `pa` = the body angle of the print before
+  const spins: { x: number; y: number; a: number; pa: number; t: number; bk: number }[] = [], spinAt = new Map<number, { x: number; y: number; a: number; t: number }>();
+  // scratch for the drive prints (nothing is allocated per frame): per mark the two belt points (left x, z, right x, z), the mark before it in the same drive (-1 = none),
+  // whether another one follows, and its scale
+  const TM = 1024, trPt = new Float32Array(TM * 4), trPrev = new Int16Array(TM), trNext = new Uint8Array(TM), trScale = new Float32Array(TM);
+  let nTr = 0;
+  /** One strip from belt point a to b (scene units), `wk` = width scale, `k` = darkness. */
+  function emitTrack(ax: number, az: number, bx: number, bz: number, wk: number, k: number) {
+    const len = Math.hypot(bx - ax, bz - az);
+    if (len < 0.02 || len > 0.8 || nTr >= TRACK_MAX) return;
+    Q.setFromAxisAngle(UP, -Math.atan2(bz - az, bx - ax)).multiply(flat);
+    tracks.setMatrixAt(nTr, M.compose(V.set((ax + bx) / 2, 0.004, (az + bz) / 2), Q, S2.set(len, wk, 1)));
+    tracks.setColorAt(nTr++, C.setRGB(k * TRACKS.tint[0], k * TRACKS.tint[1], k * TRACKS.tint[2]));
+  }
   const scorchTex = keep(canvasTex(THREE, 64, 64, (c) => { const g = c.createRadialGradient(32, 32, 0, 32, 32, 32); g.addColorStop(0, 'rgba(30,22,14,.75)'); g.addColorStop(0.6, 'rgba(30,22,14,.35)'); g.addColorStop(1, 'rgba(30,22,14,0)'); c.fillStyle = g; c.fillRect(0, 0, 64, 64); }));
   const scorch = new THREE.InstancedMesh(keep(new THREE.PlaneGeometry(1, 1)), keep(maskByHoles(THREE, new THREE.MeshBasicMaterial({ map: scorchTex, transparent: true, depthWrite: false }))), 80);
   scorch.count = 0; scorch.renderOrder = 1;
@@ -288,6 +318,9 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
   const og = 1 - SHELL.ogive;
   // grenade: brass casing with a flat base, copper driving band, steel ogive nose
   const shellGeo = keep(projectile(SHELL.radius, SHELL.length, [[0, 0, 0], [0.74, 0, 0], [0.92, 0.03, 0], [1, 0.07, 0], [1, 0.36, 0], [1.07, 0.36 + e, 1], [1.07, 0.46, 1], [1, 0.46 + e, 2], [1, og, 2], ...ogive(SHELL.radius, SHELL.length, og, 2)], [SHELL.body, SHELL.band, SHELL.nose]));
+  // the boss's heavy shell: fat dark-steel grenade, brass band at the base and near the nose, blunt steel nose
+  const HV = SHELL.heavy, hog = 1 - HV.ogive;
+  const heavyGeo = keep(projectile(HV.radius, HV.length, [[0, 0, 0], [0.76, 0, 0], [0.94, 0.02, 0], [1, 0.045, 0], [1, 0.08, 0], [1.07, 0.08 + e, 1], [1.07, 0.17, 1], [1, 0.17 + e, 0], [1, 0.52, 0], [1.04, 0.52 + e, 1], [1.04, 0.56, 1], [1, 0.56 + e, 2], [1, hog, 2], ...ogive(HV.radius, HV.length, hog, 2, 9)], [HV.body, HV.band, HV.nose]));
   // rocket: slender red body, white band, steel nozzle and nose, four fins (thin swept plates, merged into the same geometry)
   const rocketGeo = keep((() => {
     const R = SHELL.rocketRadius, L = SHELL.rocketLength, F = SHELL.finSize, og2 = 0.56, x0 = -L / 2;
@@ -307,7 +340,7 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
   const shellMat = metal(SHELL.metalness), rocketMat = metal(SHELL.rocketMetalness);
   // dark contour: the same shape a little bigger, only its back faces drawn (inverted hull), so a shell never melts into the floor
   const outlineMat = keep(new THREE.MeshBasicMaterial({ color: SHELL.outline, side: THREE.BackSide, fog: false }));
-  const shells = new Map<number, { m: THREE_NS.Mesh; vx: number; vy: number; puff: number; fast: boolean; rocket: boolean; y: number; trail: Trail | null }>();
+  const shells = new Map<number, { m: THREE_NS.Mesh; vx: number; vy: number; puff: number; fast: boolean; rocket: boolean; heavy: boolean; y: number; trail: Trail | null }>();
   // mine: steel housing, yellow/black warning band, dome with trigger prongs, red fuse cap and a lamp; geometry and materials are shared by all mines
   const mineTex = keep(canvasTex(THREE, 128, 16, (c) => { c.fillStyle = '#f5d90a'; c.fillRect(0, 0, 128, 16); c.fillStyle = '#1f1d2b'; for (let x = -16; x < 128; x += 16) { c.beginPath(); c.moveTo(x, 16); c.lineTo(x + 8, 16); c.lineTo(x + 16, 0); c.lineTo(x + 8, 0); c.fill(); } }));
   mineTex.wrapS = THREE.RepeatWrapping; mineTex.repeat.set(2, 1);
@@ -647,12 +680,16 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
     const a = R() * 6.28;
     fragPlate.spawn(x + Math.cos(a) * 0.3, 0.9, z + Math.sin(a) * 0.3, Math.cos(a) * 2.2 + spread(1), 3 + R() * 2.5, Math.sin(a) * 2.2 + spread(1), 1, plateCol);
   }
-  const fragCol = { nose: new THREE.Color(SHELL.nose), body: new THREE.Color(SHELL.body), rNose: new THREE.Color(SHELL.rocketNose), rBody: new THREE.Color(SHELL.rocketBody) };
-  function shellBreak(x: number, y: number, z: number, vx: number, vy: number, rocket: boolean) {
-    const k = rocket ? SHELL.rocketRadius / SHELL.radius : 1, sp = FR.speed, ax = (vx / T) * 0.25, az = (vy / T) * 0.25;
-    fragNose.spawn(x, y, z, ax + spread(sp), 1.6 + R() * 2.4, az + spread(sp), k, rocket ? fragCol.rNose : fragCol.nose);
-    fragBody.spawn(x, y, z, ax + spread(sp), 1.2 + R() * 2.4, az + spread(sp), k, rocket ? fragCol.rBody : fragCol.body);
-    fragBody.spawn(x, y, z, ax + spread(sp), 1.2 + R() * 2.4, az + spread(sp), k * 0.65, rocket ? fragCol.rBody : fragCol.body);
+  const fragCol = { nose: new THREE.Color(SHELL.nose), body: new THREE.Color(SHELL.body), rNose: new THREE.Color(SHELL.rocketNose), rBody: new THREE.Color(SHELL.rocketBody), hNose: new THREE.Color(HV.nose), hBody: new THREE.Color(HV.body), hBand: new THREE.Color(HV.band) };
+  function shellBreak(x: number, y: number, z: number, vx: number, vy: number, rocket: boolean, heavy: boolean) {
+    const k = heavy ? HV.frag : rocket ? SHELL.rocketRadius / SHELL.radius : 1, sp = FR.speed * (heavy ? 1.3 : 1), ax = (vx / T) * 0.25, az = (vy / T) * 0.25;
+    fragNose.spawn(x, y, z, ax + spread(sp), 1.6 + R() * 2.4, az + spread(sp), k, heavy ? fragCol.hNose : rocket ? fragCol.rNose : fragCol.nose);
+    fragBody.spawn(x, y, z, ax + spread(sp), 1.2 + R() * 2.4, az + spread(sp), k, heavy ? fragCol.hBody : rocket ? fragCol.rBody : fragCol.body);
+    fragBody.spawn(x, y, z, ax + spread(sp), 1.2 + R() * 2.4, az + spread(sp), k * 0.65, heavy ? fragCol.hBand : rocket ? fragCol.rBody : fragCol.body);
+    if (heavy) { // a heavy shell going off: a flash and a puff of dark smoke
+      flash(x, y, z, F.pop, 1.8);
+      for (let i = 0; i < 4; i++) smoke.spawn(x + spread(0.2), y * 0.7, z + spread(0.2), spread(1.2), 0.3 + R() * 0.5, spread(1.2), 0.7 + R() * 0.4, 0.25, 0.8, HV.puff.from, HV.puff.to, 0.55, -0.2, 2);
+    }
   }
 
   // ---------- the flame behind a fast shell: one stretched additive quad, a clean tapering jet (wide and white-hot at the shell, narrow and red at the tail) ----------
@@ -682,15 +719,15 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
   const trailMesh = new THREE.Mesh(trailGeo, keep(new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, fog: false, side: THREE.DoubleSide })));
   trailMesh.frustumCulled = false; trailMesh.renderOrder = 5; scene.add(trailMesh);
   const freeTrails: Trail[] = Array.from({ length: TR.pool }, (_, slot) => ({ slot, hist: new Float32Array((TN - 1) * 2), n: 0 }));
-  const trailBase = new THREE.Color(TR.color), trailHot = new THREE.Color(TR.hot);
+  const trailBase = new THREE.Color(TR.color), trailHot = new THREE.Color(TR.hot), trailHeavy = new THREE.Color(HV.trail.color), trailHeavyFar = new THREE.Color(HV.trail.far);
   let trailDirty = false;
   const takeTrail = () => { const t = freeTrails.pop() ?? null; if (t) t.n = 0; return t; };
   function dropTrail(t: Trail) { trailCol.fill(0, t.slot * TN * 8, (t.slot + 1) * TN * 8); trailDirty = true; freeTrails.push(t); } // alpha 0: the ribbon is gone at once
   /** (hx, hz): the shell's base, (ux, uz): its direction; a new point is stored once it has moved `spacing` tiles. */
-  function writeTrail(t: Trail, hx: number, hz: number, y: number, ux: number, uz: number, fast: boolean, rocket: boolean) {
+  function writeTrail(t: Trail, hx: number, hz: number, y: number, ux: number, uz: number, fast: boolean, rocket: boolean, heavy: boolean) {
     const h = t.hist, tmp = trailTmp;
-    if (!t.n || Math.hypot(hx - h[0], hz - h[1]) > (fast ? TR.fastSpacing : TR.spacing)) { h.copyWithin(2, 0, (TN - 2) * 2); h[0] = hx; h[1] = hz; if (t.n < TN - 1) t.n++; }
-    const cnt = t.n + 1, W = (rocket ? TR.rocketWidth : TR.width) / 2, A = fast ? TR.fastAlpha : TR.alpha;
+    if (!t.n || Math.hypot(hx - h[0], hz - h[1]) > (heavy ? HV.trail.spacing : fast ? TR.fastSpacing : TR.spacing)) { h.copyWithin(2, 0, (TN - 2) * 2); h[0] = hx; h[1] = hz; if (t.n < TN - 1) t.n++; }
+    const cnt = t.n + 1, W = (heavy ? HV.trail.width : rocket ? TR.rocketWidth : TR.width) / 2, A = heavy ? HV.trail.alpha : fast ? TR.fastAlpha : TR.alpha, c0 = heavy ? trailHeavy : trailBase, c1 = heavy ? trailHeavyFar : trailHot; // heavy: dark near the shell, grey far behind
     tmp[0] = hx; tmp[1] = hz;
     for (let k = 0; k < t.n * 2; k++) tmp[2 + k] = h[k];
     let tx = ux, tz = uz;
@@ -698,8 +735,8 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
       const j = i < cnt ? i : cnt - 1, u = cnt > 1 ? j / (cnt - 1) : 1, vis = i < cnt && cnt > 1;
       const a = j > 0 ? j - 1 : 0, b = j < cnt - 1 ? j + 1 : cnt - 1, dx = tmp[a * 2] - tmp[b * 2], dz = tmp[a * 2 + 1] - tmp[b * 2 + 1], l = Math.hypot(dx, dz);
       if (l > 1e-5) { tx = dx / l; tz = dz / l; }
-      const w = vis ? W * (1 - u) : 0, al = vis ? A * (1 - u) ** 1.3 : 0, hot = fast ? Math.max(0, 1 - u * 3) : 0, o = (t.slot * TN + i) * 6, c = (t.slot * TN + i) * 8;
-      const px = tmp[j * 2], pz = tmp[j * 2 + 1], r = trailBase.r + (trailHot.r - trailBase.r) * hot, g = trailBase.g + (trailHot.g - trailBase.g) * hot, bl = trailBase.b + (trailHot.b - trailBase.b) * hot;
+      const w = vis ? W * (1 - u) : 0, al = vis ? A * (1 - u) ** 1.3 : 0, hot = heavy ? u : fast ? Math.max(0, 1 - u * 3) : 0, o = (t.slot * TN + i) * 6, c = (t.slot * TN + i) * 8;
+      const px = tmp[j * 2], pz = tmp[j * 2 + 1], r = c0.r + (c1.r - c0.r) * hot, g = c0.g + (c1.g - c0.g) * hot, bl = c0.b + (c1.b - c0.b) * hot;
       trailPos[o] = px - tz * w; trailPos[o + 1] = y; trailPos[o + 2] = pz + tx * w; trailPos[o + 3] = px + tz * w; trailPos[o + 4] = y; trailPos[o + 5] = pz - tx * w;
       trailCol[c] = trailCol[c + 4] = r; trailCol[c + 1] = trailCol[c + 5] = g; trailCol[c + 2] = trailCol[c + 6] = bl; trailCol[c + 3] = trailCol[c + 7] = al;
     }
@@ -790,8 +827,8 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
   const scuffMesh = keep(new THREE.InstancedMesh(keep(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2)), keep(maskByHoles(THREE, new THREE.MeshBasicMaterial({ map: scuffTex, transparent: true, opacity: SCUFF.opacity, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }))), SCUFF.max));
   scuffMesh.frustumCulled = false; scuffMesh.count = 0; scuffMesh.renderOrder = 1; scene.add(scuffMesh);
   let scuffN = 0;
-  function scuffAt(x: number, z: number, a: number) {
-    const slot = scuffN++ % SCUFF.max, l = between(SCUFF.size);
+  function scuffAt(x: number, z: number, a: number, k = 1) {
+    const slot = scuffN++ % SCUFF.max, l = between(SCUFF.size) * k;
     scuffMesh.setMatrixAt(slot, M.compose(V.set(x, 0.013 + (slot % 5) * 0.0002, z), Q.setFromAxisAngle(UP, -a + spread(0.5)), S2.set(l, 1, l * SCUFF.width)));
     scuffMesh.count = Math.min(scuffN, SCUFF.max); scuffMesh.instanceMatrix.needsUpdate = true;
   }
@@ -820,8 +857,22 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
   }
   /** A shell bounces off a wall. An ordinary one is dull: a small puff of dust, a few dark chips and a scratch left on the floor, no sparks.
    *  A fast one (rocket) flashes and throws real sparks (streaks with gravity, see sparkEmit). */
-  function bounce(x: number, y: number, z: number, a: number, fast: boolean) {
+  function bounce(x: number, y: number, z: number, a: number, fast: boolean, heavy = false) {
     const ux = Math.cos(a), uz = Math.sin(a), B = FX.bounce;
+    if (heavy) { // a heavy shell hits a wall hard: a big flash, a burst of sparks, a thick cloud of dust and chips, a deep scratch and a small jolt of the camera
+      const H2 = HV.bounce;
+      flash(x, y, z, F.bounce, H2.flash);
+      glow.spawn(x, y, z, 0, 0, 0, 0.12, B.flash * 1.8, B.flash * 2.6, '#ffffff', '#ffc060', 1);
+      for (let i = 0; i < many(H2.sparks); i++) { const s = between(SP.speed) * 1.25, k = 0.3 + R() * 0.7; sparkEmit(x, y, z, ux * s * k + spread(s * 0.6), between(SP.lift) * 1.2, uz * s * k + spread(s * 0.6)); }
+      for (let i = 0; i < H2.dust; i++) { // away from the wall (along the way out), fanned out sideways, so the wall does not hide it
+        const al = 0.3 + R() * 1.1, sd = spread(2.2);
+        smoke.spawn(x + ux * 0.18 + spread(0.1), y * 0.7, z + uz * 0.18 + spread(0.1), ux * al - uz * sd, 0.3 + R() * 0.5, uz * al + ux * sd, 0.5 + R() * 0.4, H2.dustSize[0], between(H2.dustSize), H2.dustColors[0], H2.dustColors[1], H2.dustAlpha, -0.2, 2.6);
+      }
+      for (let i = 0; i < H2.chips; i++) smoke.spawn(x + ux * 0.15, y * 0.8, z + uz * 0.15, ux * (0.8 + R() * 1.4) + spread(2.4), 1 + R() * 1.6, uz * (0.8 + R() * 1.4) + spread(2.4), 0.35 + R() * 0.3, 0.06, 0.04, B.chipColor, B.chipColor, 0.95, 9, 0.5);
+      scuffAt(x - ux * 0.05, z - uz * 0.05, a, H2.scuff);
+      kick = HV.kick;
+      return;
+    }
     if (fast) {
       flash(x, y, z, F.bounce);
       glow.spawn(x, y, z, 0, 0, 0, 0.09, B.flash, B.flash * 1.4, '#ffffff', '#ffd27a', 1);
@@ -835,8 +886,16 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
     for (let i = 0; i < B.chips; i++) smoke.spawn(x, y * 0.8, z, ux * 1.2 + spread(1.6), 0.8 + R() * 1.2, uz * 1.2 + spread(1.6), 0.3 + R() * 0.25, 0.045, 0.03, B.chipColor, B.chipColor, 0.9, 9, 0.6);
     scuffAt(x - ux * 0.05, z - uz * 0.05, a);
   }
-  function muzzle(x: number, y: number, z: number, a: number) {
+  function muzzle(x: number, y: number, z: number, a: number, heavy = false) {
     const ux = Math.cos(a), uz = Math.sin(a);
+    if (heavy) { // the boss's gun: a big flash with a few fire puffs thrown forward and a cloud of dark smoke
+      flash(x + ux * 0.2, y, z + uz * 0.2, F.muzzle, HV.muzzle.flash);
+      glow.spawn(x + ux * 0.1, y, z + uz * 0.1, ux * 0.8, 0, uz * 0.8, 0.11, FX.muzzle.flash * HV.muzzle.flash, FX.muzzle.flash * HV.muzzle.flash * 1.6, '#fffbe6', '#ff9a30', 1);
+      for (let i = 0; i < HV.muzzle.fire; i++) glow.spawn(x + ux * 0.15, y, z + uz * 0.15, ux * (2.2 + R() * 1.6) + spread(0.7), 0.1 + R() * 0.3, uz * (2.2 + R() * 1.6) + spread(0.7), 0.14 + R() * 0.1, 0.3, 0.12, '#ffd27a', '#ff6a1a', 0.9, 0, 3.5);
+      for (let i = 0; i < HV.muzzle.smoke; i++) smoke.spawn(x + ux * 0.2, y - 0.02, z + uz * 0.2, ux * (0.8 + R() * 0.8) + spread(0.7), 0.3 + R() * 0.3, uz * (0.8 + R() * 0.8) + spread(0.7), 0.8 + R() * 0.5, 0.3, 1.0, HV.puff.from, HV.puff.to, 0.6, -0.1, 1.8);
+      kick = HV.kick;
+      return;
+    }
     flash(x + ux * 0.1, y, z + uz * 0.1, F.muzzle);
     glow.spawn(x, y, z, ux * 0.5, 0, uz * 0.5, 0.08, FX.muzzle.flash, FX.muzzle.flash * 1.5, '#fffbe6', '#ffb347', 1);
     for (let i = 0; i < FX.muzzle.smoke; i++) smoke.spawn(x + ux * 0.1, y - 0.02, z + uz * 0.1, ux * 0.6 + spread(0.4), 0.35, uz * 0.6 + spread(0.4), 0.5 + R() * 0.3, 0.2, 0.6, '#cfc6b8', '#efe8dc', 0.5, -0.15, 2.4);
@@ -1003,16 +1062,18 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
   // ---------- one frame ----------
   // the game's tread marks know no tank: one laid right under the boss is drawn bigger (decided when first seen; an old mark of a rebuilt world stays small)
   const bigMark = new WeakMap<object, number>();
+  /** 0 = not known (an old mark of a rebuilt world; its drive decides). */
   function markScale(m: { x: number; y: number; t: number }, w: World) {
     let k = bigMark.get(m);
     if (k === undefined) {
-      if (w.t - m.t > 0.2) return 1;
+      if (w.t - m.t > 0.2) return 0;
       k = 1;
       for (const t of w.tanks) if (t.kind === 'boss' && t.alive && Math.hypot(t.x - m.x, t.y - m.y) < BOSS_R) { k = BS; break; }
       bigMark.set(m, k);
     }
     return k;
   }
+  let kick = 0; // the small camera jolt of a heavy shell (tiles, fades by itself)
   let last = performance.now(), clock = 0, lastWorldT = -1, started = false, lastMission = -1, lastT = 0;
   const alive = new Set<number>(), live = new Set<number>(); // reused every frame
   const paintKeyOf = (t: World['tanks'][number], p2: number) => t.paint ?? (t.id === p2 ? 'player2' : t.kind);
@@ -1027,7 +1088,8 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
     if (o.idle && !o.freeze) camera.position.x += Math.sin(clock * IDLE_BREATH.speed) * IDLE_BREATH.amount;
     const running = w.t !== lastWorldT;
     lastWorldT = w.t;
-    if (w.shake > 0 && running && !o.freeze) { const k = w.shake * 0.35; camera.position.x += spread(k); camera.position.y += spread(k); camera.position.z += spread(k); }
+    if (dt > 0) kick = Math.max(0, kick - (HV.kick / HV.kickLife) * dt);
+    if (((w.shake > 0 && running) || kick > 0) && !o.freeze) { const k = (running ? w.shake * 0.35 : 0) + kick; camera.position.x += spread(k); camera.position.y += spread(k); camera.position.z += spread(k); }
     camera.lookAt(target);
 
     // a new round: the first world, another mission, or the game time jumping back (a retry). Not by object identity: a guest builds a new World every frame.
@@ -1092,19 +1154,20 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
       let o2 = shells.get(s.id);
       const x = SX(s.x), z = SZ(s.y), ang = Math.atan2(s.vy, s.vx), fast = Math.hypot(s.vx, s.vy) > SHELL.fast, ux = Math.cos(ang), uz = Math.sin(ang);
       if (!o2) {
-        const y = tanks.get(s.owner)?.big ? SHELL.bossHeight : gun.height;
-        const m = new THREE.Mesh(s.rocket ? rocketGeo : shellGeo, s.rocket ? rocketMat : shellMat), ol = new THREE.Mesh(s.rocket ? rocketGeo : shellGeo, outlineMat);
-        ol.scale.setScalar(s.rocket ? SHELL.rocketOutlineScale : SHELL.outlineScale); m.add(ol);
-        o2 = { m, vx: s.vx, vy: s.vy, puff: 0, fast, rocket: s.rocket, y, trail: takeTrail() };
+        const heavy = s.heavy ?? !!tanks.get(s.owner)?.big, y = tanks.get(s.owner)?.big ? SHELL.bossHeight : gun.height; // (an older snapshot has no `heavy`: the boss's shells are the heavy ones)
+        const geo = heavy ? heavyGeo : s.rocket ? rocketGeo : shellGeo;
+        const m = new THREE.Mesh(geo, s.rocket ? rocketMat : shellMat), ol = new THREE.Mesh(geo, outlineMat);
+        ol.scale.setScalar(heavy ? HV.outlineScale : s.rocket ? SHELL.rocketOutlineScale : SHELL.outlineScale); m.add(ol);
+        o2 = { m, vx: s.vx, vy: s.vy, puff: 0, fast, rocket: s.rocket, heavy, y, trail: takeTrail() };
         m.castShadow = true; scene.add(m); shells.set(s.id, o2);
-        muzzle(x, y, z, ang);
+        muzzle(x, y, z, ang, heavy);
         tanks.get(s.owner)?.model.fire();
-      } else if (Math.sign(o2.vx) !== Math.sign(s.vx) || Math.sign(o2.vy) !== Math.sign(s.vy)) bounce(x, o2.y, z, ang, fast);
+      } else if (Math.sign(o2.vx) !== Math.sign(s.vx) || Math.sign(o2.vy) !== Math.sign(s.vy)) bounce(x, o2.y, z, ang, fast, o2.heavy);
       o2.vx = s.vx; o2.vy = s.vy;
       o2.m.position.set(x, o2.y, z);
       o2.m.rotation.y = -ang;
-      const half = (s.rocket ? SHELL.rocketLength : SHELL.length) * 0.5;
-      if (o2.trail) writeTrail(o2.trail, x - ux * half * 0.9, z - uz * half * 0.9, o2.y, ux, uz, fast, s.rocket);
+      const half = (o2.heavy ? HV.length : s.rocket ? SHELL.rocketLength : SHELL.length) * 0.5;
+      if (o2.trail) writeTrail(o2.trail, x - ux * half * 0.9, z - uz * half * 0.9, o2.y, ux, uz, fast, s.rocket, o2.heavy);
       if (fast) { // only the fast ones glow
         halos.add(x, o2.y, z, GLOW.fast.halo, lampCol.fast, 0.7);
         spot(x, z, GLOW.fast.spot, lampCol.fast, GLOW.fast.strength);
@@ -1114,7 +1177,11 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
           flames.setColorAt(nFlame++, C.setRGB(FL.strength, FL.strength, FL.strength));
         }
       }
-      // rockets also drop a soft smoke dot every now and then, on top of the streak
+      // heavy shells drag a thick dark smoke trail (puffs on top of the ribbon); rockets drop a soft smoke dot every now and then
+      if (o2.heavy && dt > 0 && (o2.puff += dt) >= HV.puff.gap) {
+        o2.puff = 0;
+        smoke.spawn(x - ux * 0.35 + spread(0.04), o2.y - 0.05, z - uz * 0.35 + spread(0.04), spread(0.12), 0.08, spread(0.12), HV.puff.life, HV.puff.size, HV.puff.size * HV.puff.grow, HV.puff.from, HV.puff.to, HV.puff.alpha, -0.08, 1.4);
+      }
       if (s.rocket && dt > 0 && (o2.puff += dt) >= FX.rocketPuff.gap) {
         o2.puff = 0;
         smoke.spawn(x - ux * 0.3, o2.y, z - uz * 0.3, 0, 0.1, 0, FX.rocketPuff.life, FX.rocketPuff.size, FX.rocketPuff.size * FX.rocketPuff.grow, '#9a9086', '#e2dacd', FX.rocketPuff.alpha, -0.05, 1.2);
@@ -1123,7 +1190,7 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
     if (nFlame || shownFlames) { flames.count = nFlame; flames.instanceMatrix.needsUpdate = true; flames.instanceColor!.needsUpdate = true; }
     shownFlames = nFlame;
     // a shell that is gone (hit, popped, shot down) flies apart and its streak with it; when frozen (a round ended) it just vanishes
-    for (const [id, o2] of shells) if (!live.has(id)) { if (!o.freeze) shellBreak(o2.m.position.x, o2.m.position.y, o2.m.position.z, o2.vx, o2.vy, o2.rocket); if (o2.trail) dropTrail(o2.trail); scene.remove(o2.m); shells.delete(id); }
+    for (const [id, o2] of shells) if (!live.has(id)) { if (!o.freeze) shellBreak(o2.m.position.x, o2.m.position.y, o2.m.position.z, o2.vx, o2.vy, o2.rocket, o2.heavy); if (o2.trail) dropTrail(o2.trail); scene.remove(o2.m); shells.delete(id); }
     if (freeTrails.length < TR.pool || trailDirty) { trailPosA.needsUpdate = trailColA.needsUpdate = true; trailDirty = false; }
 
     // mines: the lamp blinks (a hot, quicker and redder blink in the last seconds of the fuse), with halo and floor spot
@@ -1154,28 +1221,56 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
     for (const [k, until] of seenBooms) if (until < clock) seenBooms.delete(k);
     for (const [k, until] of goneAt) if (until < clock) goneAt.delete(k);
 
-    // tread prints fade into the wood
+    // tread prints fade into the wood. The marks of one drive (same tank: the nearest unclaimed earlier mark within `link`) are joined belt by belt: every print is the strip
+    // between two neighbouring belt points, so it follows the real path, and strips never overlap or leave gaps (the dark print is not stacked up in curves)
     for (const t of w.tanks) {
       if (!t.alive) continue;
       const s0 = spinAt.get(t.id);
-      if (!s0 || Math.hypot(t.x - s0.x, t.y - s0.y) > 6) spinAt.set(t.id, { x: t.x, y: t.y, a: t.body });
-      else if (Math.abs(Math.atan2(Math.sin(t.body - s0.a), Math.cos(t.body - s0.a))) > 0.22) {
-        spins.push({ x: t.x, y: t.y, a: t.body, t: w.t }); s0.a = t.body;
+      if (!s0 || Math.hypot(t.x - s0.x, t.y - s0.y) > 2.5) spinAt.set(t.id, { x: t.x, y: t.y, a: t.body, t: w.t });
+      else if (w.t - s0.t > TRACKS.spinWait && Math.abs(Math.atan2(Math.sin(t.body - s0.a), Math.cos(t.body - s0.a))) > TRACKS.spinTurn) { // hardly moved for a moment, but turning: on the spot
+        spins.push({ x: t.x, y: t.y, a: t.body, pa: s0.a, t: w.t, bk: tanks.get(t.id)?.big ? BS : 1 }); s0.a = t.body;
         if (spins.length > 420) spins.shift();
       }
     }
-    let n = 0;
-    for (const list of [w.tracks, spins]) for (const m of list) {
-      const age = (w.t - m.t) / TRACKS.fade;
-      if (age >= 1 || age < 0 || n > TRACK_MAX - 2) continue;
-      const ux = Math.cos(m.a), uz = Math.sin(m.a), k = TRACKS.strength * (1 - age) ** 1.4, bk = markScale(m, w), off = trackOff * bk;
-      Q.setFromAxisAngle(UP, -m.a).multiply(flat);
-      for (const side of [-1, 1]) {
-        tracks.setMatrixAt(n, M.compose(V.set(SX(m.x) - uz * off * side, 0.004, SZ(m.y) + ux * off * side), Q, S2.set(bk, bk, 1)));
-        tracks.setColorAt(n++, C.setRGB(k * TRACKS.tint[0], k * TRACKS.tint[1], k * TRACKS.tint[2]));
+    nTr = 0;
+    {
+      const marks = w.tracks, off0 = Math.max(0, marks.length - TM), nm = marks.length - off0, link2 = TRACKS.link * T;
+      for (let j = 0; j < nm; j++) { // pass 1: belt points, and the link to the mark before
+        const m = marks[off0 + j], ux = Math.cos(m.a), uz = Math.sin(m.a), x = SX(m.x), z = SZ(m.y);
+        let prev = -1, best = link2 * link2;
+        for (let i = j - 1; i >= 0 && i >= j - 24; i--) {
+          const m2 = marks[off0 + i], d = (m.x - m2.x) ** 2 + (m.y - m2.y) ** 2;
+          if (d < best && !trNext[i] && m.t - m2.t < TRACKS.linkAge) { best = d; prev = i; }
+        }
+        trPrev[j] = prev; trNext[j] = 0;
+        if (prev >= 0) trNext[prev] = 1;
+        const ms = markScale(m, w), bk = ms || (prev >= 0 ? trScale[prev] : 1), off = trackOff * bk;
+        trScale[j] = bk;
+        trPt[j * 4] = x + uz * off; trPt[j * 4 + 1] = z - ux * off; trPt[j * 4 + 2] = x - uz * off; trPt[j * 4 + 3] = z + ux * off;
+      }
+      for (let j = nm - 1; j >= 0; j--) { // pass 2 (newest first: a small budget keeps the fresh prints)
+        const m = marks[off0 + j], age = (w.t - m.t) / TRACKS.fade;
+        if (age >= 1 || age < 0) continue;
+        const k = TRACKS.strength * (1 - age) ** 1.4, bk = trScale[j], wk = bk > 1 ? bk * TRACKS.bossWide : 1, p = trPrev[j];
+        if (p >= 0) { // each belt joins the nearer belt point of the mark before (so a tank that reverses does not cross its own prints)
+          for (let side = 0; side < 2; side++) {
+            const bx = trPt[j * 4 + side * 2], bz = trPt[j * 4 + side * 2 + 1];
+            const dl = (bx - trPt[p * 4]) ** 2 + (bz - trPt[p * 4 + 1]) ** 2, dr = (bx - trPt[p * 4 + 2]) ** 2 + (bz - trPt[p * 4 + 3]) ** 2, q = dl <= dr ? 0 : 2;
+            emitTrack(trPt[p * 4 + q], trPt[p * 4 + q + 1], bx, bz, wk, k);
+          }
+        } else if (!trNext[j]) { // a mark on its own: one short strip along the body
+          const ux = Math.cos(m.a), uz = Math.sin(m.a), h = TRACKS.len / 2;
+          for (let side = 0; side < 2; side++) { const bx = trPt[j * 4 + side * 2], bz = trPt[j * 4 + side * 2 + 1]; emitTrack(bx - ux * h, bz - uz * h, bx + ux * h, bz + uz * h, wk, k); }
+        }
       }
     }
-    tracks.count = n; tracks.instanceMatrix.needsUpdate = true; if (tracks.instanceColor) tracks.instanceColor.needsUpdate = true;
+    for (const m of spins) { // turning on the spot: a short arc per belt between the two body angles, weaker
+      const age = (w.t - m.t) / TRACKS.fade;
+      if (age >= 1 || age < 0) continue;
+      const k = TRACKS.strength * TRACKS.spin * (1 - age) ** 1.4, x = SX(m.x), z = SZ(m.y), ca = Math.cos(m.a), sa = Math.sin(m.a), cp = Math.cos(m.pa), sp = Math.sin(m.pa), off = trackOff * m.bk;
+      for (let side = -1; side <= 1; side += 2) emitTrack(x - sp * off * side, z + cp * off * side, x - sa * off * side, z + ca * off * side, m.bk > 1 ? m.bk * TRACKS.bossWide : 1, k);
+    }
+    tracks.count = nTr; tracks.instanceMatrix.needsUpdate = true; if (tracks.instanceColor) tracks.instanceColor.needsUpdate = true;
     // scorch and scraps: only redo when their number changes
     if (scorch.count !== Math.min(80, w.scorch.length) || scraps.count !== Math.min(520, w.debris.length)) {
       const sc = w.scorch.slice(-80);
@@ -1262,7 +1357,7 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
     composer?.dispose();
     chunkMesh.dispose();
     for (const m of blastLights) scene.remove(m.l);
-    blocks.forEach((m) => m.dispose()); boxes.forEach((m) => m.dispose()); cutter.dispose(); shaftWall.dispose(); shaftGround.dispose(); holeRims.dispose(); tracks.dispose(); scorch.dispose(); scraps.dispose();
+    blocks.forEach((m) => m.dispose()); boxes.forEach((m) => m.dispose()); cutter.dispose(); shaftWall.dispose(); shaftGround.dispose(); holeRims.dispose(); holeRing.dispose(); tracks.dispose(); scorch.dispose(); scraps.dispose();
     renderer.dispose();
     renderer.forceContextLoss();
     cv.remove();
