@@ -2,10 +2,10 @@
 // Built once per view. Everything visible here comes from theme.ts; the play field is exactly COLS × ROWS tiles at y = 0,
 // so the game world (and aiming, which picks on that plane) lines up with it. Obstacles, tanks and effects live elsewhere.
 import type * as THREE_NS from 'three';
-import type { RoomEnvironment as RoomEnvClass } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { COLS, ROWS } from '../../games/tanks';
 import { ARENA, FRAME, WOOD } from './theme';
-import { floorBoards, maskByHoles, woodMaps } from './materials';
+import { maskByHoles, woodMaps } from './materials';
+import type { Assets, WoodSet } from './assets';
 
 type THREE = typeof THREE_NS;
 type RoundedBox = typeof import('three/examples/jsm/geometries/RoundedBoxGeometry.js').RoundedBoxGeometry;
@@ -35,7 +35,7 @@ function cornerBlock(THREE: THREE, w: number, h: number, cut: number, b: number)
   return g;
 }
 
-export function buildArena(THREE: THREE, RoundedBoxGeometry: RoundedBox, RoomEnvironment: typeof RoomEnvClass, scene: THREE_NS.Scene, renderer: THREE_NS.WebGLRenderer, lite = false): Arena {
+export function buildArena(THREE: THREE, RoundedBoxGeometry: RoundedBox, assets: Assets, scene: THREE_NS.Scene, renderer: THREE_NS.WebGLRenderer, lite = false): Arena {
   const owned: { dispose(): void }[] = [];
   const keep = <X extends { dispose(): void }>(x: X) => (owned.push(x), x);
   const sz = ARENA.size, L = ARENA.light, F = FRAME;
@@ -43,10 +43,9 @@ export function buildArena(THREE: THREE, RoundedBoxGeometry: RoundedBox, RoomEnv
   const add = (geo: THREE_NS.BufferGeometry, mat: THREE_NS.Material, cast = true, receive = true) => {
     const m = new THREE.Mesh(keep(geo), mat); m.castShadow = cast; m.receiveShadow = receive; scene.add(m); return m;
   };
-  const woodMat = (maps: ReturnType<typeof woodMaps>, normal: number) => {
-    keep(maps.map); keep(maps.normal); keep(maps.rough);
-    return keep(new THREE.MeshStandardMaterial({ color: 0xffffff, map: maps.map, normalMap: maps.normal, roughnessMap: maps.rough, normalScale: new THREE.Vector2(normal, normal), roughness: 1 }));
-  };
+  // the textures in `assets` are shared by all views: only the material is ours
+  const woodMat = (maps: WoodSet, normal: number, color: THREE_NS.ColorRepresentation = 0xffffff) =>
+    keep(new THREE.MeshStandardMaterial({ color, map: maps.map, normalMap: maps.normal, roughnessMap: maps.rough, normalScale: new THREE.Vector2(normal, normal), roughness: 1 }));
 
   // ---------- renderer, environment and surroundings ----------
   renderer.shadowMap.enabled = true;
@@ -56,12 +55,11 @@ export function buildArena(THREE: THREE, RoundedBoxGeometry: RoundedBox, RoomEnv
   scene.background = new THREE.Color(ARENA.background);
   const fog = new THREE.Fog(ARENA.background, 30, 80);
   scene.fog = fog;
-  { // a dim studio as image based light: soft reflections on lacquer and metal, gentle fill everywhere
-    const pmrem = new THREE.PMREMGenerator(renderer), room = new RoomEnvironment();
-    const envRT = keep(pmrem.fromScene(room, 0.04));
-    scene.environment = envRT.texture;
+  { // a photo studio as image based light: soft reflections on lacquer and metal, gentle fill everywhere
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    scene.environment = keep(pmrem.fromEquirectangular(assets.hdr)).texture;
     scene.environmentIntensity = L.envIntensity;
-    room.dispose(); pmrem.dispose();
+    pmrem.dispose();
   }
 
   // ---------- sizes ----------
@@ -72,7 +70,14 @@ export function buildArena(THREE: THREE, RoundedBoxGeometry: RoundedBox, RoomEnv
 
   // ---------- the tray the arena stands on ----------
   // tray, field and slab below are masked by the hole cutters (see maskByHoles) so the shafts can be seen through them
-  const trayMat = maskByHoles(THREE, woodMat(woodMaps(THREE, WOOD.tray, { size: 256, seed: 41, rings: 0.3, edge: 0.5 }), 0.8));
+  // maple, cloned so it can repeat on its own (the clones share the image); darker by tint
+  const trayMaps = Object.fromEntries(Object.entries(assets.wood.maple).map(([k, t]) => {
+    const c = keep(t.clone());
+    c.repeat.set(trayW / WOOD.trayTile, sz.trayHeight / WOOD.trayTile);
+    c.needsUpdate = true; // a clone is not uploaded until told so
+    return [k, c];
+  })) as WoodSet;
+  const trayMat = maskByHoles(THREE, woodMat(trayMaps, 0.8, WOOD.trayTint));
   const tray = add(new RoundedBoxGeometry(trayW, sz.trayHeight, trayD, 4, sz.trayBevel), trayMat);
   tray.position.y = trayTop - sz.trayHeight / 2;
 
@@ -118,10 +123,10 @@ export function buildArena(THREE: THREE, RoundedBoxGeometry: RoundedBox, RoomEnv
     scene.add(ao);
   }
 
-  // ---------- play field: pale birch, barely visible joints ----------
-  const { map, normal, rough } = floorBoards(THREE, COLS, ROWS, lite ? ARENA.lite.floorTexel : undefined);
-  keep(map); keep(normal); keep(rough);
-  const mat = keep(maskByHoles(THREE, new THREE.MeshStandardMaterial({ map, normalMap: normal, roughnessMap: rough, normalScale: new THREE.Vector2(WOOD.floorNormal, WOOD.floorNormal), roughness: 1 })));
+  // ---------- play field: laminate planks, about one tile wide ----------
+  const fl = assets.wood.floor;
+  for (const t of [fl.map, fl.normal, fl.rough]) t.repeat.set(COLS / WOOD.floorPlanks, ROWS / WOOD.floorPlanks);
+  const mat = maskByHoles(THREE, woodMat(fl, WOOD.floorNormal));
   const floor = add(new THREE.PlaneGeometry(COLS, ROWS), mat, false, true);
   floor.rotation.x = -Math.PI / 2;
   { // the frame's inner shadow: the field's rim is darkened, so the field looks sunk into the box
@@ -147,9 +152,8 @@ export function buildArena(THREE: THREE, RoundedBoxGeometry: RoundedBox, RoomEnv
   {
     let seed = F.seed;
     const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
-    const base = new THREE.Color(WOOD.frame.light).lerp(new THREE.Color(WOOD.frame.dark), 0.4);
     const tones = F.tones.map((c) => new THREE.Color(c));
-    const frameMat = woodMat(woodMaps(THREE, WOOD.frame, { size: 256, seed: 17, rings: 0.32, edge: WOOD.blockEdge }), 0.8);
+    const frameMat = woodMat(assets.wood.maple, 0.8);
     type Piece = { x: number; z: number; ry: number; sx: number; sy: number };
     const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), V = new THREE.Vector3(), Sc = new THREE.Vector3(), C = new THREE.Color(), UP = new THREE.Vector3(0, 1, 0);
     const place = (geo: THREE_NS.BufferGeometry, pieces: Piece[]) => {
@@ -159,7 +163,7 @@ export function buildArena(THREE: THREE, RoundedBoxGeometry: RoundedBox, RoomEnv
       pieces.forEach((p, i) => {
         im.setMatrixAt(i, M.compose(V.set(p.x, trayTop, p.z), Q.setFromAxisAngle(UP, p.ry), Sc.set(p.sx, p.sy, 1)));
         const t = tones[Math.floor(rnd() * tones.length)]; // a tone per block, nudged a little so no two are alike
-        im.setColorAt(i, C.setRGB(t.r / base.r, t.g / base.g, t.b / base.b).multiplyScalar(0.94 + rnd() * 0.12));
+        im.setColorAt(i, C.copy(t).multiplyScalar(0.94 + rnd() * 0.12));
       });
       scene.add(im);
     };
@@ -210,7 +214,7 @@ export function buildArena(THREE: THREE, RoundedBoxGeometry: RoundedBox, RoomEnv
   back.position.set(...L.backPosition);
   scene.add(fill, back);
 
-  const floorMid = new THREE.Color(WOOD.floorLight).lerp(new THREE.Color(WOOD.floorDark), 0.35);
+  const floorMid = new THREE.Color(WOOD.floorMid);
   return {
     halfW: trayW / 2 - 0.02, halfD: trayD / 2 - 0.02, bottom: trayBottom, low: -0.7, top: F.height + 0.2, floorMid,
     setDistance(d: number) { fog.near = d * 1.25; fog.far = d * 2.8; },

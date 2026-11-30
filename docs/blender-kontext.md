@@ -61,6 +61,12 @@ Die Grundfläche darf nie grösser als eine Kachel sein. Die Kollision rechnet i
 - Alles Geladene beim Aufräumen `dispose()`n. Vorschau-Renderer (`createView(host, { lite: true })`) für Anleitung und Gegnerliste dürfen nicht spürbar langsamer werden.
 - Neue Werte (Pfad, Skalierung, Versatz) in `theme.ts` eintragen, mit Kurzkommentar.
 
+## Vorhandene Assets und Skripte
+- `scripts/blender/fetch-polyhaven.sh`: lädt die Poly-Haven-Texturen (CC0) und das Studio-HDRI, rechnet sie aufs Web-Budget herunter (`src/assets/tanks/tex/`).
+- `scripts/blender/hdri.py`: HDRI auf 512×256 (`src/assets/tanks/studio.hdr`), ohne die Lichter zu beschneiden.
+- `scripts/blender/carton.py`: Karton mit gebackener Wellpappe und Packband → `src/assets/tanks/carton.glb`.
+- Ausführen per Blender-MCP oder `blender -b -P <skript>`. Laden im Spiel: `src/lib/tanks3d/assets.ts`.
+
 ## Vorgehen im lokalen Chat
 1. In Blender per MCP modellieren, Zwischenstände per Viewport-Screenshot prüfen. Besonders die Ansicht schräg von oben (55°) beurteilen.
 2. Masse gegen die Tabelle oben prüfen, vor allem Grundfläche ≤ 1 Kachel und Rohrhöhe 0.66.

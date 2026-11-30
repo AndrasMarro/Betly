@@ -1,11 +1,12 @@
 // Look of the tank diorama in one place: colours, materials, sizes and light. Change a value here and the
 // arena is rebuilt with it the next time the game opens; nothing in the game logic reads this file.
 //
-// The idea: a high-quality wooden toy box in a quiet studio. The play field is a pale, satin birch board; around
-// it runs a frame of chunky natural-wood building blocks (maple/beech, every block a slightly different tone) on a
-// dark solid wooden tray. The tray stands on a dark walnut table that fades into the dark, so all attention is on
-// the lit arena. Light is PBR: a warm key light with soft shadows plus a dim studio environment (RoomEnvironment),
-// optional ambient occlusion and bloom (both off by default: the plain renderer is much lighter for integrated GPUs).
+// The idea: a high-quality wooden toy box in a bright, warm studio. The play field is a laminate board; around it
+// runs a frame of chunky maple building blocks (every block a slightly different tone) on a darker maple tray. The tray
+// stands on a dark walnut table that fades into the dark, so all attention is on the lit arena. Floor, frame, blocks and
+// cartons use baked photo textures and a GLB (tanks3d/assets.ts); the table is painted procedurally. Light is PBR: a warm
+// key light with clear shadows plus a studio HDR as environment, optional ambient occlusion and bloom (both off by default:
+// the plain renderer is much lighter for integrated GPUs).
 
 export const ARENA = {
   // ---------- around the diorama ----------
@@ -27,17 +28,17 @@ export const ARENA = {
   // ---------- light ----------
   light: {
     /** Sky/ground fill: a little extra ambient on top of the studio environment. */
-    sky: '#ffe6c8', ground: '#2a190d', hemisphere: 0.05,
-    /** Studio environment (RoomEnvironment) strength: reflections on paint and metal, soft fill everywhere. */
-    envIntensity: 0.14,
+    sky: '#fff0d8', ground: '#4a301c', hemisphere: 0.06,
+    /** Studio environment (HDR) strength: reflections on paint and metal, soft fill everywhere. */
+    envIntensity: 0.26,
     /** Key light (the only one with shadows): warm, from the front left, high up. */
-    key: '#ffe0b0', keyIntensity: 1.8, keyPosition: [-9, 19, 11] as const,
+    key: '#ffe6bd', keyIntensity: 3.4, keyPosition: [-12, 15, 9] as const,
     /** Cool fill from the right so shadow sides are not dead. */
-    fill: '#a9c8ff', fillIntensity: 0.05, fillPosition: [11, 6, 5] as const,
+    fill: '#a9c8ff', fillIntensity: 0.12, fillPosition: [11, 6, 5] as const,
     /** Warm back light from behind: draws bright edges on the far side of the frame and blocks. */
     back: '#ffb088', backIntensity: 0.35, backPosition: [3, 7, -15] as const,
     /** Overall brightness (tone mapping exposure, ACES filmic). */
-    exposure: 0.8,
+    exposure: 0.95,
   },
 
   // ---------- shadows ----------
@@ -46,12 +47,12 @@ export const ARENA = {
     liteMapSize: 1024, // the light preview mode (createView lite: true)
     bias: -0.0001, // against shadow acne on flat surfaces
     normalBias: 0.012, // against acne on rounded surfaces (blocks, frame); small = crisp shadow edges
-    radius: 1.2, // blur of the shadow edge in texels (PCF); small = crisp
+    radius: 1, // blur of the shadow edge in texels (PCF); small = crisp
   },
   /** Inner shadow of the frame on the field's rim, so the field looks sunk into the box: width (tiles) and darkness (0..1). */
   rimShadow: { width: 0.7, strength: 0.6 },
-  /** Light preview mode: smaller textures (table pixels, floor pixels per tile). */
-  lite: { tableTexels: 256, floorTexel: 32 },
+  /** Light preview mode: smaller table texture (pixels). */
+  lite: { tableTexels: 256 },
 
   // ---------- camera ----------
   /** How steeply the camera looks down (90 = straight down) and its lens. */
@@ -62,7 +63,7 @@ export const ARENA = {
 };
 
 /** The frame of natural-wood building blocks around the field: a tall inner row and a lower outer step, both of blocks
- *  1-2 tiles long with a hair of space between them; the corners are cut diagonally. Palettes: WOOD.frame.
+ *  1-2 tiles long with a hair of space between them; the corners are cut diagonally. Maple texture times a tone per block.
  *  Kept lower than the solid blocks (BLOCK) so the near edge does not hide the bottom row of the field. */
 export const FRAME = {
   width: 0.72, height: 1.05, heightVar: 0.05, // inner row: depth (towards the field), height above the field, random lower by up to this much
@@ -88,32 +89,25 @@ export const HOLES = {
 };
 
 // ======================================================================================================
-// WOOD: the floor boards, the frame, the tray and the solid wooden blocks (cannot be destroyed). The destructible
-// blocks are cardboard boxes (CARTON below). All painted procedurally in tanks3d/materials.ts: colour, roughness and a normal map each.
+// WOOD: the floor, the tray and the solid wooden blocks (cannot be destroyed). The destructible blocks are cardboard
+// boxes (CARTON below). Floor, frame, tray and blocks use photo textures (tanks3d/assets.ts); only the table is painted
+// procedurally in tanks3d/materials.ts (colour, roughness and a normal map each).
 // ======================================================================================================
 export type WoodPalette = {
   /** the two tones the grain blends between, the lighter worn edge, and how strong the grain is (0..1) */
   light: string; dark: string; edge: string; grain: number; roughness: number;
 };
 export const WOOD = {
-  // floor: warm satin maple boards one tile wide, staggered joints; the joints are barely there
-  floorLight: '#c48a4c', floorDark: '#a56c34', seam: '#74491f',
-  /** 0 = no visible grain, 1 = strong grain. */
-  grain: 0.45,
-  /** Width of the seams between boards in texture pixels, how much of the seam colour shows (0..1), how deep it is pressed in, shade beside it. */
-  seamWidth: 1, seamMix: 0.1, seamDepth: 0.7, seamShade: 0.02,
-  floorRoughness: 0.5,
-  /** Texture pixels per tile of the floor. */
-  floorTexel: 64,
-  /** Depth of grain and seams (normal map strength). */
+  /** Floor: a mid tone of the laminate (used for the camera/ground tint) and the dark slab hidden under it. */
+  floorMid: '#a98058', floorDark: '#a56c34',
+  /** Depth of the grain on the procedural table (normal map strength) and of the floor's normal map. */
   relief: 0.5, floorNormal: 0.8,
-  // solid blocks: smooth reddish cherry-like wood (clearly different from the yellow-brown cartons), clear bevels with bright edge light
-  block: { light: '#b98760', dark: '#9d7050', edge: '#dcb88f', grain: 0.9, roughness: 0.48 } as WoodPalette,
-  blockEdge: 0.5, blockNormal: 0.6,
-  // the frame blocks: maple/beech; each instance is tinted with FRAME.tones
-  frame: { light: '#e9c48f', dark: '#d6a569', edge: '#f6dcae', grain: 0.8, roughness: 0.5 } as WoodPalette,
-  // the tray under the field: darker, richer wood
-  tray: { light: '#7d5231', dark: '#5b3920', edge: '#9a6b42', grain: 0.9, roughness: 0.55 } as WoodPalette,
+  /** Floor planks per texture height (the photo shows 8 planks); with it one plank is about one tile wide. */
+  floorPlanks: 8,
+  /** Solid blocks: oak tinted towards cherry (clearly different from the yellow-brown cartons), normal map strength. */
+  blockTint: '#c48a6c', blockNormal: 0.6,
+  /** The tray under the field: maple tinted darker, and the edge length (tiles) of one texture repeat on it. */
+  trayTint: '#9a6a48', trayTile: 1.5,
 };
 
 /** The solid wooden blocks ('#' in the game, cannot be destroyed): two stacked blocks with a groove between them, the upper one a
@@ -128,19 +122,12 @@ export const BLOCK = {
   shade: 0.04, // per block: darker by up to this (lightness), so rows of blocks do not look like one slab
 };
 
-/** The destructible blocks ('c' in the game): real cardboard boxes with a sharp little bevel, corrugated kraft paper, packing tape over
- *  the lid seam (tail runs down two sides) and a fold line near the top edge of every side. Painted in tanks3d/materials.ts (cartonMaps). */
+/** The destructible blocks ('c' in the game): cardboard boxes from a baked GLB (kraft paper, packing tape over the lid seam), see
+ *  scripts/blender and tanks3d/assets.ts. The GLB measures 0.94 × 1.2 tiles; the variation per box is set here. */
 export const CARTON = {
-  width: 0.94, height: 1.2, bevel: 0.03, // footprint (tiles, at most 1) and height: clearly taller than a tank
-  /** Kraft paper: two tones the fibre noise blends between, the lighter paper edge at the bevels and the dark fold lines/print. */
-  light: '#c8945a', dark: '#b98348', edge: '#dcb07a', crease: '#8c5f34', ink: '#6e4b28',
-  /** Corrugation: colour modulation (0..1), flute width in texture pixels, and relief of the flutes and the paper fibres (normal map). */
-  flute: 0.07, fluteWidth: 12, fluteRelief: 1.1, fibreRelief: 0.5,
-  roughness: 0.9, normal: 0.9,
-  /** Packing tape: colour, edge line, shine (low roughness), width as a share of the lid, length of the tail down the sides as a share of the side height. */
-  tape: '#dcbd8e', tapeEdge: '#b08a56', tapeRoughness: 0.3, tapeWidth: 0.24, tapeTail: 0.17,
-  /** Fold line (lid flap) distance from the top edge of a side, as a share of the side's height. */
-  creaseAt: 0.075,
+  width: 0.94, height: 1.2, // footprint (tiles, at most 1) and height: clearly taller than a tank (as modelled in the GLB)
+  /** Strength of the paper's normal map. */
+  normal: 0.9,
   /** Variation per box: random turn (radians), lightness spread, height spread (share). */
   yaw: 0.05, tint: 0.07, heightVar: 0.04,
   /** Pieces and scraps of a burst box. */

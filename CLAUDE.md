@@ -18,7 +18,8 @@ Spielgeld-Casino im Browser: Svelte 5 (Runes) + Vite + TypeScript, three.js r170
 ## Delegation
 - Opus (Hauptsitzung): Architektur, Plan, schwierige Entscheidungen, Review der Ergebnisse, Commit.
 - `scanner` (Haiku): Suchen, Fundstellen, Log- und Fehleranalyse. Zuerst ihn fragen, statt selbst viele Dateien zu lesen.
-- `world-3d` (Sonnet): Three.js-Szene, Materialien, Licht, Effekte, Blender-Skripte.
+- `world-3d` (Sonnet): Three.js-Szene, Materialien, Licht, Effekte, Einbau von GLB/Texturen.
+- `blender-artist` (Sonnet): Blender (MCP/bpy), Poly-Haven-Texturen/HDRIs, Web-Optimierung, GLB-Export nach `src/assets/tanks/`. Kontext: `docs/blender-kontext.md`.
 - `builder` (Sonnet): UI, Svelte-Seiten/Komponenten, CSS, Audio-Modul.
 - `implementer` (Sonnet): sonstige konkrete Code-/Config-Änderungen.
 - `verifier` (Haiku): Checks, Build, Browser-Screenshots.

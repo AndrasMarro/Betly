@@ -6,7 +6,8 @@ import type * as THREE_NS from 'three';
 import { T, COLS, ROWS, AW, AH, SPEC, KIND_OF, newWorld, type World, type Kind } from '../games/tanks';
 import { buildArena } from './tanks3d/arena';
 import { ARENA, HOLES, TANK, TANK_PAINT, IDLE_BREATH, WOOD, BLOCK, CARTON, CARTON_MARKS, SHELL, TRACKS, FX, GLOW, POST } from './tanks3d/theme';
-import { woodMaps, cartonMaps, treadPrint, maskByHoles } from './tanks3d/materials';
+import { treadPrint, maskByHoles } from './tanks3d/materials';
+import { loadAssets } from './tanks3d/assets';
 import { tankKit, gunGeometry, type TankModel } from './tanks3d/tank';
 
 type THREE = typeof THREE_NS;
@@ -38,11 +39,10 @@ let lib: Promise<{
   THREE: THREE;
   RoundedBoxGeometry: typeof import('three/examples/jsm/geometries/RoundedBoxGeometry.js').RoundedBoxGeometry;
   mergeGeometries: typeof import('three/examples/jsm/utils/BufferGeometryUtils.js').mergeGeometries;
-  RoomEnvironment: typeof import('three/examples/jsm/environments/RoomEnvironment.js').RoomEnvironment;
 }> | null = null;
 const load = () => (lib ??= Promise.all([
-  import('three'), import('three/examples/jsm/geometries/RoundedBoxGeometry.js'), import('three/examples/jsm/environments/RoomEnvironment.js'), import('three/examples/jsm/utils/BufferGeometryUtils.js'),
-]).then(([THREE, rb, env, bgu]) => ({ THREE, RoundedBoxGeometry: rb.RoundedBoxGeometry, mergeGeometries: bgu.mergeGeometries, RoomEnvironment: env.RoomEnvironment })));
+  import('three'), import('three/examples/jsm/geometries/RoundedBoxGeometry.js'), import('three/examples/jsm/utils/BufferGeometryUtils.js'),
+]).then(([THREE, rb, bgu]) => ({ THREE, RoundedBoxGeometry: rb.RoundedBoxGeometry, mergeGeometries: bgu.mergeGeometries })));
 // the post processing passes are only fetched when ambient occlusion or bloom is switched on (theme.ts: POST)
 const loadPost = () => Promise.all([
   import('three/examples/jsm/postprocessing/EffectComposer.js'), import('three/examples/jsm/postprocessing/RenderPass.js'), import('three/examples/jsm/postprocessing/GTAOPass.js'),
@@ -61,9 +61,10 @@ function canvasTex(THREE: THREE, w: number, h: number, paint: (c: CanvasRenderin
 }
 /** `post: false` renders plainly, without the composer (ambient occlusion, bloom): used for the small tank pictures.
  *  `lite: true` is the light preview mode (guide films, tank pictures): pixel ratio 1, smaller shadow map and textures, no composer, small particle pools.
- *  (The studio environment is still built once per view: a PMREM texture belongs to its GL context and cannot be shared between views.) */
+ *  (The studio environment is still built once per view: a PMREM texture belongs to its GL context and cannot be shared between views.
+ *  The loaded models and textures are shared, see tanks3d/assets.ts.) */
 export async function createView(host: HTMLElement, opts: { post?: boolean; lite?: boolean } = {}): Promise<View3D> {
-  const { THREE, RoundedBoxGeometry, mergeGeometries, RoomEnvironment } = await load();
+  const [{ THREE, RoundedBoxGeometry, mergeGeometries }, assets] = await Promise.all([load(), import('three').then(loadAssets)]);
   const lite = !!opts.lite;
   const post = POST.enabled && opts.post !== false && !lite;
   // the composer is only built when a pass is really on; otherwise the scene goes straight to the (anti-aliased) canvas
@@ -82,7 +83,7 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
   const keep = <X extends { dispose(): void }>(x: X) => (disposables.push(x), x);
 
   // ---------- the stage: table, base, rim, play mat, light and shadows (tanks3d/arena.ts) ----------
-  const arena = buildArena(THREE, RoundedBoxGeometry, RoomEnvironment, scene, renderer, lite);
+  const arena = buildArena(THREE, RoundedBoxGeometry, assets, scene, renderer, lite);
 
   // ---------- optional post processing: scene → ambient occlusion → bloom → tone mapping and colour space (OutputPass) ----------
   // the target needs a stencil buffer (hole cutters) and is multisampled, since the canvas itself is no longer anti-aliased
@@ -116,15 +117,14 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
     lo.dispose(); hi.dispose();
     return g;
   })());
-  const boxGeo = keep(new RoundedBoxGeometry(CARTON.width, CARTON.height, CARTON.width, 2, CARTON.bevel).translate(0, CARTON.height / 2, 0));
-  const blockMaps = woodMaps(THREE, WOOD.block, { size: 256, seed: 23, edge: WOOD.blockEdge }), cartonTex = cartonMaps(THREE);
-  for (const t of [...Object.values(blockMaps), ...Object.values(cartonTex).flatMap((m) => Object.values(m))]) keep(t);
-  // material colour stays white: the colour comes from the texture times a near-white tint per block
-  const wallMat = keep(new THREE.MeshStandardMaterial({ color: 0xffffff, map: blockMaps.map, roughnessMap: blockMaps.rough, normalMap: blockMaps.normal, normalScale: new THREE.Vector2(WOOD.blockNormal, WOOD.blockNormal), roughness: 1 }));
-  const cartonMat = (m: ReturnType<typeof cartonMaps>['top']) => keep(new THREE.MeshStandardMaterial({ color: 0xffffff, map: m.map, roughnessMap: m.rough, normalMap: m.normal, normalScale: new THREE.Vector2(CARTON.normal, CARTON.normal), roughness: 1 }));
-  const mSide = cartonMat(cartonTex.side), mTape = cartonMat(cartonTex.tape), mTop = cartonMat(cartonTex.top);
+  // the carton's geometry and the wood textures are shared by all views (tanks3d/assets.ts): only our materials are disposed.
+  // The carton's colour comes from its texture (material colour white) times a near-white tint per instance; the tape keeps its own colour.
+  const wood = assets.wood.oak;
+  const wallMat = keep(new THREE.MeshStandardMaterial({ color: WOOD.blockTint, map: wood.map, roughnessMap: wood.rough, normalMap: wood.normal, normalScale: new THREE.Vector2(WOOD.blockNormal, WOOD.blockNormal), roughness: 1 }));
+  const cartonMats = assets.carton.materials.map((m) => { const c = keep(m.clone()); c.normalScale.set(CARTON.normal, CARTON.normal); return c; });
+  const mSide = cartonMats[0];
   const walls = new THREE.InstancedMesh(wallGeo, wallMat, COLS * ROWS);
-  const boxes = new THREE.InstancedMesh(boxGeo, [mSide, mSide, mTop, mSide, mTape, mTape], COLS * ROWS); // box faces: +x, -x, +y, -y, +z, -z
+  const boxes = new THREE.InstancedMesh(assets.carton.geometry, cartonMats, COLS * ROWS); // groups: carton, tape
   walls.castShadow = walls.receiveShadow = boxes.castShadow = boxes.receiveShadow = true;
   // holes: a real shaft. An invisible "cutter" disc writes stencil 1 over the opening; the mat, its slab and the base
   // skip those pixels (maskByHoles), so the eye looks down a wooden shaft: wall (dark towards the bottom), floor, and a

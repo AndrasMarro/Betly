@@ -2,3 +2,4 @@ node_modules
 dist
 .playwright-mcp/
 *.blend1
+scripts/blender/.cache/
