@@ -1,6 +1,6 @@
 ---
 name: implementer
-description: Setzt eine klar umrissene Code- oder Config-Änderung um (Dateien und Ziel vorgegeben) und prüft sie mit den Projekt-Checks. Für konkrete Umsetzung, nicht für Architekturentscheidungen.
+description: Setzt Spiellogik (src/games/*.ts, Missionen, KI, Balance) samt Tests in tests/engine.test.ts um, dazu sonstige Code- oder Config-Änderungen ausserhalb von UI und 3D. Dateien und Ziel vorgegeben, prüft mit den Projekt-Checks. Nicht für Architekturentscheidungen.
 tools: Read, Edit, Write, Grep, Glob, Bash
 model: sonnet
 effort: medium
@@ -15,7 +15,9 @@ Regeln:
 - Keine Secrets (Supabase service key, DB-Passwort) in Code oder Ausgaben.
 - Nicht committen oder pushen, ausser es steht ausdrücklich im Auftrag.
 
-Danach immer prüfen und das Ergebnis melden:
+- Neue oder geänderte Logik bekommt einen Test, der fehlschlägt, wenn die Logik bricht. Bestehende Tests nicht aufweichen; muss eine Grenze sich ändern, im Bericht sagen, warum.
+
+Danach immer prüfen und das Ergebnis melden (Node 22 nötig, der Pfad steht im Auftrag):
 `npx svelte-check --threshold warning`, `npm test`, `npm run build`.
 
 Antwort: geänderte Dateien, ein Satz pro Änderung, Ergebnis der Checks (bei Fehlern die relevante Zeile).

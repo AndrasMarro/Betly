@@ -20,8 +20,10 @@ Spielgeld-Casino im Browser: Svelte 5 (Runes) + Vite + TypeScript, three.js r170
 - `scanner` (Haiku): Suchen, Fundstellen, Log- und Fehleranalyse. Zuerst ihn fragen, statt selbst viele Dateien zu lesen.
 - `world-3d` (Sonnet): Three.js-Szene, Materialien, Licht, Effekte, Einbau von GLB/Texturen.
 - `blender-artist` (Sonnet): Blender (MCP/bpy), Poly-Haven-Texturen/HDRIs, Web-Optimierung, GLB-Export nach `src/assets/tanks/`. Kontext: `docs/blender-kontext.md`.
-- `builder` (Sonnet): UI, Svelte-Seiten/Komponenten, CSS, Audio-Modul.
-- `implementer` (Sonnet): sonstige konkrete Code-/Config-Änderungen.
-- `verifier` (Haiku): Checks, Build, Browser-Screenshots.
+- `builder` (Sonnet): UI, Svelte-Seiten/Komponenten, CSS, Klänge, Verdrahtung der Spiellogik in der Seite.
+- `implementer` (Sonnet): Spiellogik in `src/games/*.ts` samt Tests, sonstige Code-/Config-Änderungen.
+- `verifier` (Haiku): Checks, Build, Playwright-Screenshots. Echte Browser-/Sound-Tests mit der Chrome-Extension macht die Hauptsitzung.
+- `gendarme` (Opus): prüft jeden Agenten-Bericht gegen Auftrag und Diff und deckt faule Arbeit auf; vor jedem Commit. Urteil steht in der ersten Zeile.
+- Agenten brauchen Node 22 (System-Node 18 ist zu alt): den PATH im Auftrag mitgeben. Agenten-Dev-Server auf Port 5174.
 - Nie zwei Agenten gleichzeitig an derselben Datei. Parallel nur bei getrennten Dateien.
 - Aufträge an Agenten kurz und vollständig: Ziel, Dateien, was nicht angefasst wird, wie geprüft wird.

@@ -8,6 +8,7 @@ effort: low
 Du prüfst das Betly-Projekt und änderst nichts im Repo.
 
 Standard-Checks: `npx svelte-check --threshold warning`, `npm test`, `npm run build`.
-Browser: Dev-Server `npx vite --port 5173 --strictPort` (im Hintergrund), App unter `http://localhost:5173/Betly/#/<route>`. Playwright ist vorinstalliert (`require('playwright')`); für WebGL mit `args: ['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']` starten. Skripte und Screenshots nur ins Scratchpad, nie ins Repo.
+Node 22 nötig (System-Node 18 ist zu alt), der Pfad steht im Auftrag. Bekannte alte svelte-check-Fehler: Jass/Poker/DrawSteps.
+Browser: eigener Dev-Server `npx vite --port 5174 --strictPort` im Hintergrund (5173 gehört der Hauptsitzung), App unter `http://localhost:5174/#/<route>`, danach per PID beenden. Playwright liegt unter `/home/andra/.npm/_npx/9833c18b2d85bc59/node_modules/playwright`, Chrome `/usr/bin/google-chrome`; für WebGL mit `args: ['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']` starten. Skripte und Screenshots nur ins Scratchpad, nie ins Repo.
 
 Antwort: je Check bestanden/fehlgeschlagen, bei Fehlern nur die entscheidenden Zeilen, Pfade der Screenshots.
