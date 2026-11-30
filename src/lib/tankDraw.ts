@@ -1,7 +1,7 @@
 // Drawing for Pappkameraden: everything is cardboard. The floor is the dark inside of a big box, walls are folded
 // kraft cardboard, breakable boxes are thin and perforated, holes are cut into the floor. Tanks are painted
 // cardboard with marker outlines. All on an 800 × 560 sheet; the caller sets the scale, so it stays sharp at any size.
-import { T, COLS, ROWS, AW, AH, MINE_R, SPEC, type World, type Tank, type Kind } from '../games/tanks';
+import { T, COLS, ROWS, AW, AH, MINE_R, TANK_R, SPEC, radiusOf, type World, type Tank, type Kind } from '../games/tanks';
 
 type Paint = { body: string; dark: string; trim: string; deco: 'star' | 'rust' | 'stripes' | 'dots' | 'hazard' | 'flames' | 'camo' | 'crown' | 'pearl' | 'eyes' | 'ring' };
 export const PAINT: Record<string, Paint> = {
@@ -22,6 +22,7 @@ export const PAINT: Record<string, Paint> = {
   commander: { body: '#8a5ad0', dark: '#4c2a7a', trim: '#f3d488', deco: 'crown' },
   phantom: { body: '#eef2f8', dark: '#aeb7c4', trim: '#ffffff', deco: 'pearl' },
   shadow: { body: '#2c2e35', dark: '#0b0c0f', trim: '#ff4d5a', deco: 'eyes' },
+  boss: { body: '#4f5848', dark: '#2b3028', trim: '#ffc81a', deco: 'hazard' },
 };
 const INK = '#1a130d';
 
@@ -112,6 +113,8 @@ export function drawTank(ctx: CanvasRenderingContext2D, t: Pick<Tank, 'x' | 'y' 
   ctx.save();
   ctx.globalAlpha = alpha;
   ctx.translate(t.x, t.y);
+  const big = radiusOf(t) / TANK_R; // the boss is a bigger tank
+  ctx.scale(big, big);
   ctx.fillStyle = 'rgba(0,0,0,.45)'; ctx.beginPath(); ctx.ellipse(4, 6, 21, 17, t.body, 0, 7); ctx.fill();
   ctx.rotate(t.body);
   ctx.lineJoin = 'round'; ctx.lineCap = 'round';
@@ -132,7 +135,7 @@ export function drawTank(ctx: CanvasRenderingContext2D, t: Pick<Tank, 'x' | 'y' 
   ctx.fillStyle = 'rgba(240,225,180,.8)'; ctx.fillRect(-16.5, -3, 6, 6);
   ctx.restore();
   // turret: a cardboard disc, barrel: a paper tube
-  ctx.save(); ctx.globalAlpha = alpha; ctx.translate(t.x, t.y); ctx.rotate(t.turret);
+  ctx.save(); ctx.globalAlpha = alpha; ctx.translate(t.x, t.y); ctx.scale(big, big); ctx.rotate(t.turret);
   ctx.lineJoin = 'round';
   const rocket = SPEC[t.kind]?.rocket, bw = rocket ? 8 : 6.5;
   ctx.fillStyle = '#d9b484'; ctx.beginPath(); ctx.roundRect(3, -bw / 2, 21, bw, 2); ctx.fill();

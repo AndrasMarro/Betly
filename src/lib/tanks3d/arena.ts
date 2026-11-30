@@ -22,18 +22,8 @@ export type Arena = {
   dispose(): void;
 };
 
-/** A block with a diagonally cut outer corner (towards +x, +z), bevelled all round, standing on y = 0. */
-function cornerBlock(THREE: THREE, w: number, h: number, cut: number, b: number) {
-  const a = w / 2 - b, c = cut - b * 0.4;
-  // shape y runs towards -z (the rotation below turns it); the cut corner is at +x, +z
-  const pts: [number, number][] = [[-a, a], [a, a], [a, -(a - c)], [a - c, -a], [-a, -a]];
-  const s = new THREE.Shape();
-  pts.forEach(([x, y], i) => (i ? s.lineTo(x, y) : s.moveTo(x, y)));
-  const g = new THREE.ExtrudeGeometry(s, { depth: h - 2 * b, bevelEnabled: true, bevelSize: b, bevelThickness: b, bevelSegments: 3 });
-  g.rotateX(-Math.PI / 2); // shape plane → floor plane, extrusion → up
-  g.translate(0, b, 0);
-  return g;
-}
+/** The frame pieces of blocks.glb are 0.72 deep and 1.05 high; the rows are scaled from that to FRAME.width/height and FRAME.stepWidth/stepHeight. */
+const GLB_FRAME = { depth: 0.72, height: 1.05 };
 
 export function buildArena(THREE: THREE, RoundedBoxGeometry: RoundedBox, assets: Assets, scene: THREE_NS.Scene, renderer: THREE_NS.WebGLRenderer, lite = false): Arena {
   const owned: { dispose(): void }[] = [];
@@ -154,14 +144,16 @@ export function buildArena(THREE: THREE, RoundedBoxGeometry: RoundedBox, assets:
     const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
     const tones = F.tones.map((c) => new THREE.Color(c));
     const frameMat = woodMat(assets.wood.maple, 0.8);
+    frameMat.vertexColors = true; // the baked wear and occlusion of the GLB multiplies the maple and the tone of each block
     type Piece = { x: number; z: number; ry: number; sx: number; sy: number };
     const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), V = new THREE.Vector3(), Sc = new THREE.Vector3(), C = new THREE.Color(), UP = new THREE.Vector3(0, 1, 0);
-    const place = (geo: THREE_NS.BufferGeometry, pieces: Piece[]) => {
+    /** `hs`, `ds`: the row's height and depth as a share of the GLB piece. The geometry is shared (assets.ts), only the instances are ours. */
+    const place = (geo: THREE_NS.BufferGeometry, pieces: Piece[], hs: number, ds: number) => {
       if (!pieces.length) return;
-      const im = keep(new THREE.InstancedMesh(keep(geo), frameMat, pieces.length));
+      const im = keep(new THREE.InstancedMesh(geo, frameMat, pieces.length));
       im.castShadow = im.receiveShadow = true;
       pieces.forEach((p, i) => {
-        im.setMatrixAt(i, M.compose(V.set(p.x, trayTop, p.z), Q.setFromAxisAngle(UP, p.ry), Sc.set(p.sx, p.sy, 1)));
+        im.setMatrixAt(i, M.compose(V.set(p.x, trayTop, p.z), Q.setFromAxisAngle(UP, p.ry), Sc.set(p.sx, p.sy * hs, ds)));
         const t = tones[Math.floor(rnd() * tones.length)]; // a tone per block, nudged a little so no two are alike
         im.setColorAt(i, C.copy(t).multiplyScalar(0.94 + rnd() * 0.12));
       });
@@ -183,9 +175,9 @@ export function buildArena(THREE: THREE, RoundedBoxGeometry: RoundedBox, assets:
       const row = { len1: [] as Piece[], len2: [] as Piece[] };
       side(innerW, centreZ, true, -1, row); side(innerW, centreZ, true, 1, row);
       side(innerD, centreX, false, -1, row); side(innerD, centreX, false, 1, row);
-      const box = (len: number) => new RoundedBoxGeometry(len - F.gap, height, width, 3, F.bevel).translate(0, height / 2, 0);
-      place(box(1), row.len1); place(box(2), row.len2);
-      place(cornerBlock(THREE, width, height, width * F.cornerCut, F.bevel), corners);
+      const hs = height / GLB_FRAME.height, ds = width / GLB_FRAME.depth;
+      place(assets.blocks.frame.one, row.len1, hs, ds); place(assets.blocks.frame.two, row.len2, hs, ds);
+      place(assets.blocks.frame.corner, corners.map((c) => ({ ...c, sx: ds })), hs, ds); // (the corner is as wide as it is deep)
     };
     const corner = (x: number, z: number): Piece => ({ x, z, ry: x > 0 ? (z > 0 ? 0 : Math.PI / 2) : z > 0 ? -Math.PI / 2 : Math.PI, sx: 1, sy: 1 - rnd() * F.heightVar });
     const cr = (cx: number, cz: number) => [corner(cx, cz), corner(-cx, cz), corner(cx, -cz), corner(-cx, -cz)];

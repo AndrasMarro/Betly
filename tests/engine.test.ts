@@ -893,6 +893,57 @@ import * as TK from '../src/games/tanks.ts';
   console.log('tanks checks passed', losses);
 }
 
+// Pappkameraden Boss: every fifth mission, the 20 hand-built missions all stay, bigger radius, hit points
+{
+  for (let k = 0; k < 20; k++) assert.deepEqual(TK.missionMap(TK.missionOfNormal(k)), TK.MISSIONS[k], `hand-built mission ${k + 1} is still there`);
+  for (const n of [4, 9, 14, 19, 24, 29, 44]) assert(TK.isBossMission(n) && TK.missionMap(n).join('').includes('B'), `mission ${n + 1} is a boss mission`);
+  for (let n = 0; n < 40; n++) assert(TK.isBossMission(n) === ((n + 1) % 5 === 0) && (TK.isBossMission(n) || TK.missionOfNormal(TK.normalOf(n)) === n), 'index conversion round-trips ' + n);
+  assert.equal(TK.missionOfNormal(4) + 1, 6, 'the 5th normal mission is mission 6');
+  const open = (c: string) => c !== '#' && c !== 'c' && c !== 'o';
+  for (let b = 0; b < 9; b++) {
+    const m = TK.bossMission(b), n = b * 5 + 4;
+    assert(m.length === TK.ROWS && m.every((r) => r.length === TK.COLS) && !m.join('').includes('?'), `boss arena ${b} is 20x14`);
+    assert.equal(m.join('').split('B').length, 2, 'one boss');
+    assert.equal(TK.enemyCount(m), 1 + Math.min(6, 2 + b), 'the escort grows');
+    const w = TK.newWorld(n, ['me']), boss = w.tanks.find((t) => t.kind === 'boss')!;
+    assert.equal(boss.hp, TK.bossHp(b)); assert(boss.hp! >= 6 && boss.hp! <= 9);
+    // a path of 2-tile aisles from the player to the boss: every cell the boss may stand on has free 8 neighbours
+    const fat = (x: number, y: number) => { for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const c = w.grid[y + dy]?.[x + dx]; if (c === undefined || !open(c)) return false; } return true; };
+    const sx = Math.floor(boss.x / TK.T), sy = Math.floor(boss.y / TK.T), me = w.tanks.find((t) => t.pid === 'me')!, seen = new Set<number>(), q = [sy * TK.COLS + sx];
+    while (q.length) { const k = q.pop()!; if (seen.has(k)) continue; seen.add(k); const x = k % TK.COLS, y = Math.floor(k / TK.COLS); for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (fat(x + dx, y + dy)) q.push((y + dy) * TK.COLS + x + dx); }
+    assert(seen.has(Math.floor(me.y / TK.T) * TK.COLS + Math.floor(me.x / TK.T) + 2), `the boss of arena ${b} can drive to the player`);
+  }
+  assert.equal(TK.bossHp(0), 6); assert.equal(TK.bossHp(1), 7); assert.equal(TK.bossHp(20), 9);
+  // normal tanks are exactly as before: a shell within TANK_R + SHELL_R kills, outside it does not
+  const row = (c: string) => Array.from({ length: TK.ROWS }, (_, y) => (y === 6 ? '..P.........' + c + '.......' : '....................'));
+  for (const [dist, dead] of [[TK.TANK_R + TK.SHELL_R - 0.5, true], [TK.TANK_R + TK.SHELL_R + 0.5, false]] as const) {
+    const w = TK.newWorld(0, [], [], Math.random, row('b')), t = w.tanks[0];
+    w.shells.push({ id: 900, x: t.x - dist, y: t.y, vx: 0.001, vy: 0, b: 0, owner: -9, team: 'p', rocket: false, age: 1 });
+    TK.step(w, 1 / 600, {}); assert.equal(!t.alive, dead, 'normal tank radius unchanged');
+  }
+  // the boss takes hp hits, flashes ('armor'), is briefly safe, and its bigger radius counts
+  const hitBoss = (w: TK.World, boss: TK.Tank, dist: number) => { w.shells.push({ id: w.seq++, x: boss.x - dist, y: boss.y, vx: 0.001, vy: 0, b: 0, owner: -9, team: 'p', rocket: false, age: 1 }); TK.step(w, 1 / 600, {}); };
+  const bw = TK.newWorld(0, [], [], Math.random, row('B')), boss = bw.tanks[0];
+  boss.cool = 1e9; boss.mineCool = 1e9;
+  hitBoss(bw, boss, TK.BOSS_R + TK.SHELL_R - 0.5);
+  assert(boss.alive && boss.hp === TK.BOSS_HP - 1 && bw.events.includes('armor'), 'one hit costs one hp');
+  hitBoss(bw, boss, TK.BOSS_R + TK.SHELL_R - 0.5);
+  assert.equal(boss.hp, TK.BOSS_HP - 1, 'invulnerable for a moment');
+  for (let i = 0; i < 20; i++) { boss.cool = 1e9; TK.step(bw, 1 / 60, {}); }
+  hitBoss(bw, boss, TK.BOSS_R + TK.SHELL_R + 0.5);
+  assert.equal(boss.hp, TK.BOSS_HP - 1, 'a shell outside the big radius misses');
+  bw.mines.push({ id: 700, x: boss.x + 20, y: boss.y, owner: -9, team: 'p', t: 20 }); TK.step(bw, 1 / 60, {});
+  assert.equal(boss.hp, TK.BOSS_HP - 3, 'a mine counts as two hits');
+  boss.hp = 1; boss.inv = 0; hitBoss(bw, boss, 5);
+  assert(!boss.alive && bw.events.includes('kill'), 'the last hit destroys it');
+  // the round is decided: nothing flies on
+  const fw = TK.newWorld(0, ['me']); fw.shells.push({ id: 5, x: 100, y: 100, vx: 50, vy: 0, b: 1, owner: -9, team: 'e', rocket: false, age: 1 }); fw.mines.push({ id: 6, x: 300, y: 300, owner: -9, team: 'e', t: 9.9 });
+  TK.freezeWorld(fw); fw.events = [];
+  for (let i = 0; i < 30; i++) TK.step(fw, 1 / 60, {});
+  assert(fw.shells.length === 0 && fw.mines.length === 0 && !fw.events.includes('boom'), 'no shell or mine survives the freeze');
+  console.log('boss checks passed');
+}
+
 // Pappkameraden Versus: symmetric maps, seats per mode, sides, bots spare their own side, rounds and match
 {
   // the campaign is untouched: player team 'p', enemies 'e', no sides, no versus

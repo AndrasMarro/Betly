@@ -26,6 +26,10 @@
       input: (t) => ({ aim: 0, fire: t > 0.5 && t < 0.52 }) },
     { map: open({ 2: '....#.........#.....', 6: '..P.................', 9: '..........w.........', 10: '....#.........#.....' }), len: 6, start: 2, cx: 8,
       input: (t) => ({ aim: Math.sin(t) * 0.5, mx: 0, my: 0 }) },
+    // the boss: a bigger tank that soaks up shot after shot (5 shells here, it has 6 hits)
+    { map: open({ 6: '..P.......B.........' }), len: 5.4, cx: 6.5,
+      setup: (w) => { const b = w.tanks.find((t) => t.kind === 'boss')!; b.mineCool = 99; },
+      input: (t, w) => { const b = w.tanks.find((x) => x.kind === 'boss'); return { aim: b ? aimAt(w, b.x, b.y) : 0, fire: t > 0.6 && (t - 0.6) % 0.9 < 0.05 }; } },
   ];
   let cv: HTMLCanvasElement, host: HTMLDivElement, raf = 0, view: View3D | null = null, gone = false;
   const stat = document.createElement('canvas');

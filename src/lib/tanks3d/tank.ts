@@ -11,8 +11,8 @@
 //        └─ gun (recoils along its own axis): sleeve, barrel, muzzle ring, dark bore
 // Game angles turn x towards y (screen down = +z), so a model facing +X is turned by -angle around Y.
 import type * as THREE_NS from 'three';
-import { SPEC, type Kind } from '../../games/tanks';
-import { TANK, TANK_PAINT, type TankPaint } from './theme';
+import { SPEC, TANK_R, BOSS_R, type Kind } from '../../games/tanks';
+import { TANK, TANK_PAINT, BOSS, type TankPaint } from './theme';
 import { maskByHoles } from './materials';
 
 type THREE = typeof THREE_NS;
@@ -24,6 +24,8 @@ export type TankModel = {
   pose(body: number, turret: number, rolled: number, dt: number): void;
   /** The gun kicks back and settles. */
   fire(): void;
+  /** A hit: the whole model flashes white and fades back (only for tanks that own their materials: the boss). */
+  hit(): void;
   /** 1 = solid; the phantom fades towards 0. */
   setOpacity(a: number): void;
   dispose(): void;
@@ -91,6 +93,17 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGeome
     crown: keep(new THREE.CylinderGeometry(0.07, 0.06, 0.05, 5, 1, true)),
     crownTip: keep(new THREE.ConeGeometry(0.018, 0.045, 6)),
     spike: keep(axisX(new THREE.ConeGeometry(0.03, 0.08, 8))),
+    // the boss: armour plates, bumpers, and a short thick gun with a fume extractor and a muzzle brake
+    bossSkirt: keep(new RoundedBoxGeometry(K.trackLength * 0.62, 0.17, 0.045, 2, 0.015)),
+    bossDeck: keep(new RoundedBoxGeometry(0.26, 0.04, 0.15, 2, 0.015)),
+    bossBumper: keep(new RoundedBoxGeometry(0.05, 0.1, K.hullWidth * 0.94, 2, 0.015)),
+    bossCheek: keep(new RoundedBoxGeometry(0.2, 0.2, 0.09, 2, 0.03)),
+    bossBustle: keep(new RoundedBoxGeometry(0.2, 0.19, 0.4, 2, 0.04)),
+    bossMantlet: keep(new RoundedBoxGeometry(0.18, 0.21, 0.36, 2, 0.04)),
+    bossBarrel: keep(axisX(new THREE.CylinderGeometry(K.barrelRadius * 1.65, K.barrelRadius * 1.75, 0.3, 20))),
+    bossExtractor: keep(axisX(new THREE.CylinderGeometry(K.barrelRadius * 2.2, K.barrelRadius * 2.2, 0.07, 20))),
+    bossMuzzle: keep(axisX(new THREE.CylinderGeometry(K.barrelRadius * 2.25, K.barrelRadius * 2.25, 0.1, 20))),
+    bossBore: keep(new THREE.CircleGeometry(K.barrelRadius * 1.2, 16)).rotateY(Math.PI / 2),
   };
   // soft contact shadow under a tank: a blurred rounded rectangle that follows it (a decal on the floor)
   const shadowTex = keep(tex(THREE, 64, 64, (c) => {
@@ -112,16 +125,17 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGeome
   }));
 
   // ---------- materials: one set per paint, shared by every tank wearing it (clear coat only on the lacquered parts) ----------
-  type Pal = { mats: THREE_NS.Material[]; body: THREE_NS.Material; bodyFacets: THREE_NS.Material; shade: THREE_NS.Material; shadeFacets: THREE_NS.Material; trim: THREE_NS.Material; rubber: THREE_NS.Material; barrel: THREE_NS.Material; steel: THREE_NS.Material; gun: THREE_NS.Material; dark: THREE_NS.Material; lamp: THREE_NS.Material; lens: THREE_NS.Material; skirt: THREE_NS.Material; accent: THREE_NS.Material };
+  type Pal = { mats: THREE_NS.Material[]; body: THREE_NS.Material; bodyFacets: THREE_NS.Material; shade: THREE_NS.Material; shadeFacets: THREE_NS.Material; trim: THREE_NS.Material; hazard: THREE_NS.Material; rubber: THREE_NS.Material; barrel: THREE_NS.Material; steel: THREE_NS.Material; gun: THREE_NS.Material; dark: THREE_NS.Material; lamp: THREE_NS.Material; lens: THREE_NS.Material; skirt: THREE_NS.Material; accent: THREE_NS.Material };
   function palette(paint: TankPaint): Pal {
     const mats: THREE_NS.Material[] = [];
     const mat = <M extends THREE_NS.Material>(m: M) => (mats.push(m), m);
     const P = K.paint;
     const plastic = (color: string, flat = false) => mat(new THREE.MeshPhysicalMaterial({ color, roughness: P.roughness, metalness: P.metalness, clearcoat: P.clearcoat, clearcoatRoughness: P.clearcoatRoughness, flatShading: flat }));
     const body = plastic(paint.body);
-    const lensColor = paint.deco === 'spikes' ? '#ff3355' : paint.deco === 'ghost' ? '#b79bff' : K.lens;
+    const lensColor = paint.deco === 'spikes' || paint.deco === 'boss' ? '#ff3355' : paint.deco === 'ghost' ? '#b79bff' : K.lens;
     return {
       mats, body, bodyFacets: plastic(paint.body, true), shade: plastic(paint.shade), shadeFacets: plastic(paint.shade, true), trim: plastic(paint.trim),
+      hazard: paint.deco === 'boss' ? mat(new THREE.MeshStandardMaterial({ map: hazardTex, roughness: 0.45 })) : body, // warning stripes (boss bumpers)
       rubber: mat(new THREE.MeshStandardMaterial({ color: K.rubber.color, roughness: K.rubber.roughness })),
       barrel: mat(new THREE.MeshStandardMaterial({ color: K.barrel.color, roughness: K.barrel.roughness, metalness: K.barrel.metalness })),
       steel: mat(new THREE.MeshStandardMaterial({ color: K.steel.color, roughness: K.steel.roughness, metalness: K.steel.metalness, flatShading: true })),
@@ -143,18 +157,18 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGeome
   function make(kind: string, paintKey?: string): TankModel {
     const spec = (SPEC as Record<string, (typeof SPEC)[Kind] | undefined>)[kind], key = paintKey && TANK_PAINT[paintKey] ? paintKey : kind;
     const paint: TankPaint = TANK_PAINT[key] ?? TANK_PAINT.patrol;
-    // the phantom fades, so it needs materials of its own; everybody else shares the set of their paint
-    const own = !!spec?.stealth;
+    // the phantom fades and the boss flashes, so they need materials of their own; everybody else shares the set of their paint
+    const boss = kind === 'boss', own = !!spec?.stealth || boss;
     let pal = own ? undefined : palettes.get(key);
     if (!pal) { pal = palette(paint); if (!own) palettes.set(key, pal); }
     const mats: THREE_NS.Material[] = own ? [...pal.mats] : []; // what this tank owns (and fades)
-    const { body, bodyFacets, shade, shadeFacets, trim, rubber, steel, gun, dark, lamp, lens } = pal, barrelMat = pal.barrel, skirtMat = pal.skirt;
+    const { body, bodyFacets, shade, shadeFacets, trim, hazard, rubber, steel, gun, dark, lamp, lens } = pal, barrelMat = pal.barrel, skirtMat = pal.skirt;
     const tread = treadTex.clone(); tread.needsUpdate = true;
     const belt = new THREE.MeshStandardMaterial({ map: tread, roughness: K.rubber.roughness });
     mats.push(belt);
 
     const root = new THREE.Group();
-    root.scale.setScalar(K.scale);
+    root.scale.setScalar(K.scale * (boss ? BOSS_R / TANK_R : 1)); // the boss is as much bigger as the game's hit circle
     const shadowMat = own ? newShadow() : sharedShadow;
     const decal = new THREE.Mesh(shadowGeo, shadowMat);
     decal.position.y = 0.006; decal.renderOrder = 2;
@@ -234,15 +248,16 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGeome
     add(G.mast, gun, -R * 0.62, topY + 0.15, -R * 0.42, turret);
     add(G.tip, trim, -R * 0.62, topY + 0.33, -R * 0.42, turret);
     const gy = K.barrelHeight - top, start = R * 0.7; // the barrel starts inside the mantlet
-    add(G.mantlet, shade, R * 0.92, gy, 0, turret);
+    add(boss ? G.bossMantlet : G.mantlet, shade, R * 0.92, gy, 0, turret);
     const gunGroup = new THREE.Group(); gunGroup.position.y = gy; turret.add(gunGroup);
     const rocket = !!spec?.rocket && kind !== 'sniper';
-    const barrel = kind === 'sniper' ? G.longBarrel : rocket ? G.fatBarrel : G.barrel;
-    const bl = kind === 'sniper' ? K.barrelLength * 1.18 : rocket ? K.barrelLength * 0.85 : K.barrelLength;
-    add(G.sleeve, gun, R * 0.92 + 0.1, 0, 0, gunGroup);
+    const barrel = boss ? G.bossBarrel : kind === 'sniper' ? G.longBarrel : rocket ? G.fatBarrel : G.barrel;
+    const bl = boss ? 0.3 : kind === 'sniper' ? K.barrelLength * 1.18 : rocket ? K.barrelLength * 0.85 : K.barrelLength; // (the boss' thick gun ends where its shells start: 0.8 tiles out)
+    if (!boss) add(G.sleeve, gun, R * 0.92 + 0.1, 0, 0, gunGroup);
     add(barrel, barrelMat, start + bl / 2, 0, 0, gunGroup);
-    add(G.muzzle, gun, start + bl, 0, 0, gunGroup);
-    add(G.bore, dark, start + bl + 0.031, 0, 0, gunGroup).castShadow = false;
+    add(boss ? G.bossMuzzle : G.muzzle, gun, start + bl - (boss ? 0.03 : 0), 0, 0, gunGroup);
+    if (boss) add(G.bossExtractor, gun, start + bl * 0.45, 0, 0, gunGroup);
+    add(boss ? G.bossBore : G.bore, dark, start + bl + (boss ? 0.021 : 0.031), 0, 0, gunGroup).castShadow = false;
 
     // ---------- decoration per kind ----------
     const d = paint.deco;
@@ -264,6 +279,15 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGeome
       flag.castShadow = false;
     }
     if (d === 'ghost') for (const z of [-0.07, 0.07]) add(G.lens, lens, R * 0.86, gy + 0.06, z, turret);
+    if (d === 'boss') {
+      for (const side of [-1, 1]) {
+        add(G.bossSkirt, shade, -0.15, 0.175, side * (gz + tw / 2 + 0.055)); // armour over the rear running gear
+        add(G.bossDeck, body, -0.34, top + 0.014, side * 0.2); // extra plates on the rear deck
+        add(G.bossCheek, bodyFacets, R * 0.42, 0.045 + 0.12, side * R * 0.98, turret).rotation.y = -side * 0.45; // turret cheeks
+      }
+      add(G.bossBumper, hazard, xs + 0.02, 0.32, 0); add(G.bossBumper, hazard, -xs - 0.03, 0.3, 0); // warning stripes front and rear
+      add(G.bossBustle, shade, -R * 1.0, 0.045 + 0.11, 0, turret);
+    }
     if (d === 'spikes') for (const side of [-1, 1]) {
       add(G.stripe, trim, -0.03, top - 0.09, side * (K.hullWidth / 2 + 0.006));
       for (const x of [-0.08, 0.08]) add(G.spike, gun, K.trackLength / 2 + 0.02, th * 0.75, side * gz + x * 0.5);
@@ -295,6 +319,12 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGeome
 
     const casters = meshes.filter((m) => m.castShadow); // the phantom stops casting while it is faded out
 
+    // ---------- hit flash (own materials only): all emissive colours lerp to white and back ----------
+    const white = new THREE.Color(1, 1, 1);
+    const glowing = own ? (mats.filter((m) => 'emissive' in m) as THREE_NS.MeshStandardMaterial[]).map((m) => ({ m, c: m.emissive.clone(), i: m.emissiveIntensity })) : [];
+    let flashK = 0;
+    const paintFlash = () => { for (const g of glowing) { g.m.emissive.copy(g.c).lerp(white, flashK); g.m.emissiveIntensity = g.i + (BOSS.flash.strength - g.i) * flashK; } };
+
     // ---------- moving ----------
     let kick = 0, lastRolled = 0;
     return {
@@ -308,8 +338,10 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGeome
         if (turn) { spin -= turn; turnWheels(); }
         kick = Math.max(0, kick - dt * 6);
         gunGroup.position.x = -K.recoil * (kick * kick * (3 - 2 * kick)); // smooth return
+        if (flashK > 0 && dt > 0) { flashK = Math.max(0, flashK - dt / BOSS.flash.life); paintFlash(); }
       },
       fire() { kick = 1; },
+      hit() { if (!glowing.length) return; flashK = 1; paintFlash(); },
       setOpacity(a) {
         const see = a >= 0.999;
         for (const m of mats) {

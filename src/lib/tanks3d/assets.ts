@@ -2,6 +2,7 @@
 // Loaded once and shared by every view; the arena and the blocks only read them.
 import type * as THREE_NS from 'three';
 import cartonUrl from '../../assets/tanks/carton.glb?url';
+import blocksUrl from '../../assets/tanks/blocks.glb?url';
 import hdrUrl from '../../assets/tanks/studio.hdr?url';
 import floorDiff from '../../assets/tanks/tex/floor_diff.jpg?url';
 import floorNor from '../../assets/tanks/tex/floor_nor.jpg?url';
@@ -14,12 +15,17 @@ import oakNor from '../../assets/tanks/tex/oak_nor.jpg?url';
 import oakRough from '../../assets/tanks/tex/oak_rough.jpg?url';
 
 type THREE = typeof THREE_NS;
-export type CartonVariant = 'a' | 'b' | 'long' | 'big';
+export type CartonVariant = 'a' | 'b' | 'long' | 'big' | 'dented' | 'stained' | 'torn' | 'stack';
+const CARTON_VARIANTS: CartonVariant[] = ['a', 'b', 'long', 'big', 'dented', 'stained', 'torn', 'stack'];
 export type WoodSet = { map: THREE_NS.Texture; normal: THREE_NS.Texture; rough: THREE_NS.Texture };
 export type Assets = {
-  /** The cardboard box variants (origin = middle of the base on y = 0, long side along +X): `a`, `b` = 1×1 tile, `long` = 2×1 (along X), `big` = 2×2.
+  /** The cardboard box variants (origin = middle of the base on y = 0, long side along +X): `a`, `b`, `stained`, `stack` (two boxes), `dented`, `torn` = 1×1 tile
+   *  (dented and torn are what a box becomes when a blast near it does not destroy it), `long` = 2×1 (along X), `big` = 2×2.
    *  Each geometry has two groups (0 = kraft carton, 1 = tape); all share `materials` in that order. Clone the materials before changing them. */
   carton: { variants: Record<CartonVariant, THREE_NS.BufferGeometry>; materials: THREE_NS.MeshStandardMaterial[] };
+  /** The wooden blocks (GLB blocks.glb, origin = middle of the base, colour attribute = baked wear/occlusion, multiply it): three solid-block variants (1×1 tile, 1.3 high) and
+   *  the frame pieces (1 and 2 tiles long along X, 0.72 deep, 1.05 high; the corner has its diagonal cut towards +X, +Z). Their materials are ours to make (no textures in the file). */
+  blocks: { block: THREE_NS.BufferGeometry[]; frame: { one: THREE_NS.BufferGeometry; two: THREE_NS.BufferGeometry; corner: THREE_NS.BufferGeometry } };
   /** Studio environment, equirectangular (give it to PMREMGenerator.fromEquirectangular). */
   hdr: THREE_NS.DataTexture;
   wood: { floor: WoodSet; maple: WoodSet; oak: WoodSet };
@@ -40,8 +46,8 @@ async function load(THREE: THREE): Promise<Assets> {
     for (const t of [map, normal, r]) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; }
     return { map, normal, rough: r };
   };
-  const [gltf, hdr, floor, maple, oak] = await Promise.all([
-    new GLTFLoader().loadAsync(cartonUrl),
+  const [gltf, blocksGltf, hdr, floor, maple, oak] = await Promise.all([
+    new GLTFLoader().loadAsync(cartonUrl), new GLTFLoader().loadAsync(blocksUrl),
     new RGBELoader().loadAsync(hdrUrl),
     wood(floorDiff, floorNor, floorRough), wood(mapleDiff, mapleNor, mapleRough), wood(oakDiff, oakNor, oakRough),
   ]);
@@ -51,7 +57,7 @@ async function load(THREE: THREE): Promise<Assets> {
   // every variant is a root node with two meshes (material `carton`, material `tape`); one merged geometry with two groups per variant
   const variants = {} as Record<CartonVariant, THREE_NS.BufferGeometry>;
   let materials: THREE_NS.MeshStandardMaterial[] = [];
-  for (const v of ['a', 'b', 'long', 'big'] as const) {
+  for (const v of CARTON_VARIANTS) {
     const root = gltf.scene.getObjectByName(`carton_${v}`);
     if (!root) throw new Error(`carton.glb: node "carton_${v}" missing`);
     const parts: { geo: THREE_NS.BufferGeometry; mat: THREE_NS.MeshStandardMaterial }[] = [];
@@ -69,5 +75,14 @@ async function load(THREE: THREE): Promise<Assets> {
     variants[v] = geometry;
     if (!materials.length) materials = [body.mat, tape.mat]; // the same two materials in every variant
   }
-  return { carton: { variants, materials }, hdr, wood: { floor, maple, oak } };
+  // blocks.glb: one mesh per node (position, normal, uv, colour), baked into the node's own space
+  blocksGltf.scene.updateMatrixWorld(true);
+  const piece = (name: string) => {
+    const m = blocksGltf.scene.getObjectByName(name) as THREE_NS.Mesh | undefined;
+    if (!m?.isMesh) throw new Error(`blocks.glb: mesh "${name}" missing`);
+    if (!m.geometry.getAttribute('color')) throw new Error(`blocks.glb: "${name}" has no colour attribute`);
+    return m.geometry.clone().applyMatrix4(m.matrixWorld);
+  };
+  const blocks = { block: ['block_a', 'block_b', 'block_c'].map(piece), frame: { one: piece('frame_1'), two: piece('frame_2'), corner: piece('frame_corner') } };
+  return { carton: { variants, materials }, blocks, hdr, wood: { floor, maple, oak } };
 }

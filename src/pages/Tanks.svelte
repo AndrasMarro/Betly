@@ -12,13 +12,13 @@
   import MiniTank from '../components/MiniTank.svelte';
   import FullscreenButton, { fs, toggleFullscreen, canFullscreen } from '../components/FullscreenButton.svelte';
   import { Room } from '../lib/net.svelte';
-  import { newWorld, step, cleared as isCleared, wiped, goneSlots, enemyCount, missionMap, multFor, bonusLife, lessonWorld, lessonDone, LESSONS, NAMES, AW, AH, newVersus, newVersusWorld, roundWinner, matchWinner, VS_MAPS, type World, type Input, type Kind, type Versus, type VsMode } from '../games/tanks';
+  import { newWorld, step, cleared as isCleared, wiped, goneSlots, enemyCount, missionMap, multFor, bonusLife, lessonWorld, lessonDone, LESSONS, NAMES, SPEC, AW, AH, isBossMission, bossNo, bossHp, missionOfNormal, freezeWorld, HOLD_S, newVersus, newVersusWorld, roundWinner, matchWinner, VS_MAPS, type World, type Input, type Kind, type Versus, type VsMode } from '../games/tanks';
   import { PLAYER_PAINTS, TANK_PAINT } from '../lib/tanks3d/theme';
   import { drawStatic, drawWorld, drawAim, drawTank } from '../lib/tankDraw';
   import { createView, tankPictures, type View3D } from '../lib/tanks3d';
   import { wallet, settle, stake as takeStake, fmt, settings } from '../lib/state.svelte';
   import { sfx, treads } from '../lib/sfx';
-  import { bgm, startBgm, stopBgm, setBgmLevel, duckBgm, alignBeat, beatMs, countMs, COUNT_BEATS } from '../lib/tanks3d/bgm.svelte';
+  import { bgm, startBgm, stopBgm, setBgmLevel, duckBgm, alignBeat, beatMs, countMs, siren, COUNT_BEATS } from '../lib/tanks3d/bgm.svelte';
 
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
   const saved = (() => { try { return JSON.parse(localStorage.getItem('betly:tanks') || '{}'); } catch { return {}; } })();
@@ -29,7 +29,7 @@
   let myPaint = $state<string | null>(saved.paint ?? null); // my chosen tank colour (null: the default of my seat)
   $effect(() => { const s = { best, fs: fsPref, trained, paint: myPaint }; untrack(() => { try { localStorage.setItem('betly:tanks', JSON.stringify(s)); } catch {} }); });
 
-  type Phase = 'lobby' | 'count' | 'play' | 'boom' | 'clear' | 'between' | 'over';
+  type Phase = 'lobby' | 'warn' | 'count' | 'play' | 'boom' | 'clear' | 'between' | 'over';
   /** Versus match: the rules state of the games module plus, per side, the colours of its tanks and who took the last round (-1 draw). */
   type Vs = Versus & { keys: string[][]; last: number };
   const share = $state({ phase: 'lobby' as Phase, vs: null as Vs | null, pHost: (saved.paint as string | undefined) ?? 'player', pGuest: '', run: 0, mission: 0, lives: 3, cleared: 0, coop: false, tut: false, lesson: 0, hostPid: '', enemies: 0, left: 0, stakes: {} as Record<string, number>, cashed: false });
@@ -112,16 +112,25 @@
       share.left = world.tanks.filter((t) => t.team === 'e').length;
     }
     sentGrid = -1;
-    setPhase('count');
+    // a boss mission starts with a 2 s warning (once per try of the mission series, not again after every lost life)
+    const warnKey = share.run + ':' + share.mission, warn = !share.tut && !v && isBossMission(share.mission) && warned !== warnKey;
+    if (warn) warned = warnKey;
+    setPhase(warn ? 'warn' : 'count');
   }
-  function setPhase(p: Phase) { share.phase = p; phaseAt = performance.now(); onPhase(); push(); }
+  function setPhase(p: Phase) {
+    if (world && (p === 'between' || p === 'over')) freezeWorld(world); // nothing keeps flying once the round is decided
+    share.phase = p; phaseAt = performance.now(); onPhase(); push();
+  }
   // countdown 3 · 2 · 1 · ready, one beat of the march each (host and guest use the same formula), "Go" on the next beat
+  let warned = '';
   let lastBeat = -1;
   const beat = $derived(share.phase === 'count' ? Math.floor((clock - phaseAt) / beatMs()) : -1);
   $effect(() => { if (beat >= 0 && beat !== lastBeat) { lastBeat = beat; untrack(() => { sfx('drill'); if (beat === COUNT_BEATS - 1) setTimeout(() => sfx('drill'), beatMs() / 2); }); } if (beat < 0) lastBeat = -1; });
   let goAt = $state(0);
+  const WARN_MS = 2000;
   function onPhase() {
     if (share.phase === 'count') alignBeat(phaseAt); // a beat of the march falls on the start of the countdown
+    if (share.phase === 'warn') siren(WARN_MS / 1000);
     if (share.phase === 'play') { goAt = performance.now(); sfx('drillgo'); }
     if (share.phase === 'clear' && !share.tut) { sfx('fanfare'); duckFor(1800); }
     if (share.phase === 'boom') { setTimeout(() => sfx('defeat'), 350); duckFor(2200); }
@@ -130,6 +139,7 @@
   function tick(dt: number) {
     if (!world) return;
     const now = performance.now();
+    if (share.phase === 'warn' && now - phaseAt > WARN_MS) setPhase('count');
     if (share.phase === 'count' && now - phaseAt > countMs()) setPhase('play');
     if (share.phase === 'play') {
       const inputs: Record<string, Input> = { [room.myId]: myInput() };
@@ -149,7 +159,10 @@
         setPhase('clear');
         if (share.tut) sfx('win');
       } else if (wiped(world)) setPhase('boom');
-    } else if (share.phase === 'boom' || share.phase === 'clear') step(world, dt, {}); // let the explosion play out
+    } else if (share.phase === 'boom' || share.phase === 'clear') {
+      if (now - phaseAt < HOLD_S * 1000) step(world, dt, {}); // let the explosion play out, then the scene holds still: no shell, no mine, no step
+      else freezeWorld(world);
+    }
     if (share.phase === 'boom' && now - phaseAt > 1900) {
       if (share.tut) begin();
       else {
@@ -161,7 +174,6 @@
     if (share.phase === 'clear' && share.vs && now - phaseAt > 2400) {
       if (matchWinner(share.vs) >= 0) setPhase('over'); else { share.vs.round++; begin(); }
     } else if (share.phase === 'clear' && now - phaseAt > 2000) {
-      world.shells = []; world.mines = [];
       if (share.tut && share.lesson + 1 >= LESSONS.length) { trained = true; setPhase('over'); }
       else setPhase('between');
     }
@@ -335,7 +347,7 @@
     return () => mo.disconnect();
   });
   function sound(e: string) {
-    const map: Record<string, string> = { fire: 'pop', rocket: 'pump', bounce: 'bounce', pop: 'tick', boom: 'boom', kill: 'boom', mine: 'chip' };
+    const map: Record<string, string> = { fire: 'pop', rocket: 'pump', bounce: 'bounce', pop: 'tick', boom: 'boom', kill: 'boom', mine: 'chip', armor: 'bounce' };
     if (map[e]) sfx(map[e] as any);
   }
   let myMoving = false;
@@ -373,7 +385,7 @@
     frames++;
     const r = (v: number) => Math.round(v * 10) / 10;
     const out: any = {
-      t: r(w.t), sh: r(w.shake), tanks: w.tanks.filter((t) => t.alive).map((t) => [t.id, t.kind, t.team, r(t.x), r(t.y), r(t.body * 100) / 100, r(t.turret * 100) / 100, r(t.key), Math.round(t.seen * 10) / 10, t.pid ?? '', t.paint ?? '', t.side ?? -1]),
+      t: r(w.t), sh: r(w.shake), tanks: w.tanks.filter((t) => t.alive).map((t) => [t.id, t.kind, t.team, r(t.x), r(t.y), r(t.body * 100) / 100, r(t.turret * 100) / 100, r(t.key), Math.round(t.seen * 10) / 10, t.pid ?? '', t.paint ?? '', t.side ?? -1, t.hp ?? -1]),
       shells: w.shells.map((s) => [r(s.x), r(s.y), r(s.vx), r(s.vy), s.rocket ? 1 : 0, s.team]), mines: w.mines.map((m) => [r(m.x), r(m.y), r(m.t)]),
       booms: w.booms.map((b) => [r(b.x), r(b.y), r(b.t), b.big ? 1 : 0]), scorch: w.scorch.slice(-30).map((s) => [r(s.x), r(s.y), s.r]),
       debris: w.debris.slice(-160).map((d) => [r(d.x), r(d.y), r(d.a), r(d.s), d.k]), ev,
@@ -382,7 +394,7 @@
     if (gid !== sentGrid || frames % 40 === 0) { out.grid = w.grid.map((row) => row.join('')); sentGrid = gid; }
     return out;
   }
-  const unpack = (a: any[]) => ({ id: a[0], kind: a[1], team: a[2], x: a[3], y: a[4], body: a[5], turret: a[6], key: a[7], seen: a[8], pid: a[9], paint: a[10] || undefined, side: a[11] >= 0 ? a[11] : undefined, alive: true, odo: 0, vx: 0, vy: 0 });
+  const unpack = (a: any[]) => ({ id: a[0], kind: a[1], team: a[2], x: a[3], y: a[4], body: a[5], turret: a[6], key: a[7], seen: a[8], pid: a[9], paint: a[10] || undefined, side: a[11] >= 0 ? a[11] : undefined, hp: a[12] >= 0 ? a[12] : undefined, alive: true, odo: 0, vx: 0, vy: 0 });
   const gTracks: { x: number; y: number; a: number; t: number }[] = [];
   const lastMark = new Map<number, { x: number; y: number }>();
   let guestW: World | null = null;
@@ -427,9 +439,14 @@
     for (const t of preview.tanks) t.turret = t.body + Math.sin(preview.t * 0.3 + t.id) * 0.35; // slow, calm look-around
     return preview;
   }
+  /** Boss hit points for the bar at the top (0 = no boss alive) */
+  let bossNow = $state(0);
+  const bossMax = $derived(bossHp(bossNo(share.mission)));
   function render() {
     const w = isHost ? world : guestWorld();
     const shown = w ?? lobbyWorld();
+    const bt = w ? w.tanks.find((t) => t.kind === 'boss' && t.alive) : null, bh = bt ? Math.max(1, bt.hp ?? 1) : 0;
+    if (bh !== bossNow) bossNow = bh;
     const orange = w?.tanks.find((t) => t.team === 'p' && t.pid && t.pid !== share.hostPid);
     const me = w?.tanks.find((t) => t.pid === room.myId && t.alive);
     const ph = share.phase, freeze = ph === 'between' || ph === 'over' || ((ph === 'clear' || ph === 'boom') && performance.now() - phaseAt > 350) || paused; // the round is decided: the scene holds still
@@ -467,21 +484,40 @@
   onDestroy(() => { cancelAnimationFrame(raf); stopHum(); room.leave(); unlockPointer(); if (fs.on) toggleFullscreen(null, false); });
 
   // ---------- bits for the screen ----------
-  const ROSTER: [Kind, string, string][] = $derived([
-    ['rust', L('Steht still, dreht langsam, schiesst selten.', 'Stands still, turns slowly, rarely fires.'), '1'],
-    ['patrol', L('Fährt gemächlich Streife, einfache Schüsse.', 'Slow patrols, plain shells.'), '3'],
-    ['arrow', L('Schnelle Raketen, die nicht abprallen.', 'Fast rockets that do not bounce.'), '4'],
-    ['sapper', L('Legt fleissig Minen.', 'Busy laying mines.'), '5'],
-    ['sniper', L('Rührt sich nicht, trifft über zwei Banden.', 'Never moves, hits off two walls.'), '6'],
-    ['hunter', L('Jagt dich, zielt voraus, mehrere Schüsse.', 'Hunts you, leads its aim, several shells.'), '7'],
-    ['commander', L('Schneller und klüger als der Jäger, legt Minen.', 'Faster and smarter than the hunter, lays mines.'), '10'],
-    ['phantom', L('Wird unsichtbar. Achte auf die Spuren!', 'Turns invisible. Watch the tracks!'), '11'],
-    ['shadow', L('Der Schnellste: Raketen, Minen, Ausweichen.', 'The fastest: rockets, mines, dodging.'), '13'],
-  ]);
+  // the enemy encyclopedia: one entry per kind (first mission it shows up in as the displayed number: the hand-built mission
+  // number n sits at position missionOfNormal(n - 1) because the boss missions are slotted in), values come from SPEC
+  const ENTRIES: { k: Kind; at: number; de: [string, string]; en: [string, string] }[] = [
+    { k: 'rust', at: 1, de: ['Steht still, dreht langsam und schiesst selten.', 'Gut zum Üben: komm von der Seite, dann dreht sie zu langsam.'], en: ['Stands still, turns slowly and rarely fires.', 'Good for practice: come in from the side, it turns too slowly.'] },
+    { k: 'patrol', at: 3, de: ['Fährt gemächlich Streife und schiesst einfache Geschosse.', 'Fahr hinter ihr her und schiess aus der Entfernung.'], en: ['Patrols slowly and fires plain shells.', 'Follow it from behind and fire from a distance.'] },
+    { k: 'arrow', at: 4, de: ['Steht still und feuert schnelle Raketen, die nicht abprallen.', 'Geh hinter einen Block: die Rakete platzt an der Wand.'], en: ['Stands still and fires fast rockets that do not bounce.', 'Duck behind a block: the rocket bursts on the wall.'] },
+    { k: 'sapper', at: 5, de: ['Fährt umher und legt fleissig Minen.', 'Schau auf den Boden, bevor du abbiegst. Minen kannst du aus der Ferne anschiessen.', ], en: ['Roams around and lays mines everywhere.', 'Watch the floor before you turn. You can shoot mines from afar.'] },
+    { k: 'sniper', at: 6, de: ['Rührt sich nicht, trifft aber über zwei Banden.', 'Meide lange freie Linien, auch um die Ecke. Eine Bande ist keine Deckung.'], en: ['Never moves, but hits off two walls.', 'Avoid long open lines, even around corners. A wall is no cover.'] },
+    { k: 'hunter', at: 7, de: ['Jagt dich, zielt voraus und schiesst mehrmals hintereinander.', 'Bleib in Bewegung und wechsle oft die Richtung, dann geht sein Vorhalt daneben.'], en: ['Hunts you, leads its aim and fires several shells in a row.', 'Keep moving and change direction often: its lead aim then misses.'] },
+    { k: 'commander', at: 10, de: ['Schneller und klüger als der Jäger und legt Minen.', 'Lock ihn über deine eigenen Minen, statt ihn zu umkreisen.'], en: ['Faster and smarter than the hunter, and lays mines.', 'Lure it over your own mines instead of circling it.'] },
+    { k: 'phantom', at: 11, de: ['Wird unsichtbar und zeigt sich nur kurz, wenn er schiesst.', 'Achte auf seine Kettenspuren am Boden: sie verraten, wo er fährt.'], en: ['Turns invisible and shows itself only when it fires.', 'Watch the tread marks on the floor: they show where it drives.'] },
+    { k: 'shadow', at: 13, de: ['Der Schnellste: Raketen, Minen und Ausweichen.', 'Nicht weglaufen. Schiess mehrere Geschosse gleichzeitig, dann hat er kaum Platz zum Ausweichen.'], en: ['The fastest: rockets, mines and dodging.', 'Do not run. Fire several shells at once and it has little room to dodge.'] },
+  ];
+  const BOSS_ENTRY = { k: 'boss' as Kind, at: 5, de: ['Gross, langsam und gepanzert. Hält mehrere Treffer aus, feuert Salven und legt Minen. Kommt jede 5. Mission mit Eskorte.', 'Schalte zuerst die Eskorte aus, dann beschiess den Boss aus der Deckung. Eine Mine zählt doppelt.'] as [string, string], en: ['Big, slow and armoured. Takes several hits, fires bursts and lays mines. Comes every 5th mission with an escort.', 'Take out the escort first, then shoot the boss from cover. A mine counts double.'] as [string, string] };
+  /** Entries with their numbers: the mission it first shows up in, how far you got (locked until reached), the stat bars and chips */
+  const roster = $derived([...ENTRIES.map((e) => ({ ...e, from: missionOfNormal(e.at - 1) + 1 })), { ...BOSS_ENTRY, from: BOSS_ENTRY.at }].map((e) => {
+    const sp = SPEC[e.k], rate = 2 / (sp.cd[0] + sp.cd[1]);
+    return {
+      ...e, boss: e.k === 'boss', open: best + 1 >= e.from,
+      speed: sp.speed / 130, fire: Math.min(1, rate / 1.6), hits: e.k === 'boss' ? `${bossHp(0)}-${bossHp(99)}` : '1',
+      chips: [sp.bounce ? [L('Abpraller', 'Bounces'), '×' + sp.bounce] : [L('Abpraller', 'Bounces'), L('keine', 'none')], sp.rocket ? [L('Rakete', 'Rocket'), '✓'] : null, sp.mines ? [L('Minen', 'Mines'), '×' + sp.mines] : null, sp.stealth ? [L('Tarnung', 'Stealth'), '✓'] : null].filter(Boolean) as string[][],
+    };
+  }));
   let rosterOpen = $state(false);
-  // the enemy list shows the 3D models, rendered once as pictures
+  // the encyclopedia shows the 3D models, rendered once as large pictures; a quiet skeleton shows until they are there,
+  // drawings only come in when WebGL is missing
   let pics = $state<Record<string, string>>({});
-  $effect(() => { if (rosterOpen && !Object.keys(pics).length) untrack(() => tankPictures(ROSTER.map((r) => r[0])).then((p) => (pics = p))); });
+  let picsState = $state<'idle' | 'loading' | 'done'>('idle');
+  $effect(() => {
+    if (rosterOpen && picsState === 'idle') untrack(() => {
+      picsState = 'loading';
+      tankPictures(roster.map((r) => r.k), 256).then((p) => { pics = p; picsState = 'done'; }).catch(() => (picsState = 'done'));
+    });
+  });
   function modal(d: HTMLDialogElement) {
     d.showModal();
     const click = (e: MouseEvent) => { if (e.target === d) d.close(); };
@@ -490,9 +526,9 @@
   }
   function rosterArt(node: HTMLCanvasElement, kind: Kind) {
     const c = node.getContext('2d')!, dpr = devicePixelRatio || 1;
-    node.width = 64 * dpr; node.height = 64 * dpr;
+    node.width = 200 * dpr; node.height = 150 * dpr;
     let a = 0, id = 0;
-    const draw = () => { c.setTransform(dpr * 1.25, 0, 0, dpr * 1.25, 0, 0); c.clearRect(0, 0, 64, 64); drawTank(c, { x: 25.6, y: 25.6, body: -0.5, turret: -0.5 + Math.sin(a) * 0.7, kind, key: a * 3 }); a += 0.03; id = requestAnimationFrame(draw); };
+    const draw = () => { c.setTransform(dpr * 2.4, 0, 0, dpr * 2.4, 0, 0); c.clearRect(0, 0, 200, 150); drawTank(c, { x: 41.5, y: 31, body: -0.5, turret: -0.5 + Math.sin(a) * 0.7, kind, key: a * 3 }); a += 0.03; id = requestAnimationFrame(draw); };
     draw();
     return { destroy: () => cancelAnimationFrame(id) };
   }
@@ -510,7 +546,7 @@
 
 <section class="tk">
   <header class="head">
-    <div class="h1row"><h1>{L('Pappkameraden', 'Cardboard Tanks')}</h1><span class="eyebrow">{share.tut ? L('Training', 'Training') : share.vs && share.phase !== 'lobby' ? 'Versus' : share.phase === 'lobby' ? 'Arcade' : `Mission ${share.mission + 1}`}</span><HowTo id="tanks" /></div>
+    <div class="h1row"><h1>{L('Pappkameraden', 'Cardboard Tanks')}</h1><span class="eyebrow">{share.tut ? L('Training', 'Training') : share.vs && share.phase !== 'lobby' ? 'Versus' : share.phase === 'lobby' ? 'Arcade' : `Mission ${share.mission + 1}${isBossMission(share.mission) ? ' · Boss' : ''}`}</span><HowTo id="tanks" /></div>
     <div></div>
     <div class="right"><RoomBar {room} /></div>
   </header>
@@ -592,13 +628,21 @@
           </div>
         {/if}
 
+        {#if bossNow > 0 && inGame && !share.vs && !share.tut && share.phase !== 'between'}
+          <div class="bossbar" class:touch={touchUi} role="meter" aria-label={L('Boss-Leben', 'Boss health')} aria-valuemin="0" aria-valuemax={bossMax} aria-valuenow={bossNow}>
+            <b>BOSS</b><span class="segs">{#each Array(Math.max(bossMax, bossNow)) as _, i (i)}<i class:on={i < bossNow}></i>{/each}</span>
+          </div>
+        {/if}
         {#if lesson && (share.phase === 'play' || share.phase === 'count')}
           <div class="lesson" in:fly={{ y: -10 }}><b>{share.lesson + 1}. {lesson[settings.lang === 'de' ? 'de' : 'en'][0]}</b><span>{lesson[settings.lang === 'de' ? 'de' : 'en'][1]}</span></div>
         {/if}
-        {#if share.phase === 'count'}
+        {#if share.phase === 'warn'}
+          <div class="alarm"></div>
+          <div class="banner boss" role="alert" in:scale={{ start: 0.8, duration: 350 }}><b>⚠ {L('Boss im Anmarsch', 'Boss incoming')}</b><span>Mission {share.mission + 1} · {L('hält mehrere Treffer aus', 'takes several hits')}</span></div>
+        {:else if share.phase === 'count'}
           {#key countNum}<div class="count" in:scale={{ start: 1.8, duration: 400 }}>{countNum}</div>{/key}
           {#if share.vs}<div class="sub" in:fade>{L('Runde', 'Round')} {share.vs.round} · {L('Wer zuerst 3 Runden gewinnt', 'First to 3 rounds')}</div>
-          {:else if !share.tut}<div class="sub" in:fade>Mission {share.mission + 1} · {L('Gegner', 'Enemies')} × {share.left}</div>{/if}
+          {:else if !share.tut}<div class="sub" in:fade>Mission {share.mission + 1}{isBossMission(share.mission) ? ' · Boss' : ''} · {L('Gegner', 'Enemies')} × {share.left}</div>{/if}
         {:else if showGo}
           <div class="count go" out:fade={{ duration: 200 }}>{L('Los!', 'Go!')}</div>
         {:else if share.phase === 'boom'}
@@ -616,6 +660,7 @@
             {:else}
               <h2>{L(`${share.cleared} ${share.cleared === 1 ? 'Mission' : 'Missionen'} geschafft`, `${share.cleared} mission${share.cleared === 1 ? '' : 's'} cleared`)}</h2>
               {#if myStake}<p>{L('Dein Einsatz ist jetzt', 'Your stake is now worth')} <b class="mono gold">{fmt(value(myStake))}</b> <small class="mono">(×{multFor(share.cleared).toFixed(2)})</small>. {L('Nächste Mission:', 'Next mission:')} <b class="mono">×{multFor(share.cleared + 1).toFixed(2)}</b></p>{/if}
+              {#if isBossMission(share.mission + 1)}<p class="bosswarn">⚠ {L('Nächste Mission: Boss!', 'Next mission: Boss!')} <small>{L('Gross, gepanzert, hält mehrere Treffer aus.', 'Big, armoured, takes several hits.')}</small></p>{/if}
               {#if isHost}
                 <div class="row"><button class="btn primary big" onclick={next}>{L('Weiter zu Mission', 'On to mission')} {share.mission + 2} →</button>{#if myStake}<button class="btn big" onclick={cashOut}>💰 {L('Auszahlen', 'Cash out')} {fmt(value(myStake))}</button>{:else}<button class="btn big" onclick={quit}>{L('Aufhören', 'Stop')}</button>{/if}</div>
               {:else}<p class="muted">{L('Der Gastgeber entscheidet: weiter oder auszahlen.', 'The host decides: go on or cash out.')}</p>{/if}
@@ -655,11 +700,30 @@
 </section>
 
 {#if rosterOpen}
-  <dialog class="roster" use:modal onclose={() => (rosterOpen = false)}>
-    <header><h2>{L('Die Gegner', 'The enemies')}</h2><button class="x" onclick={() => (rosterOpen = false)} aria-label="×">×</button></header>
-    <div class="grid">
-      {#each ROSTER as [k, txt, from], i}
-        <div class="rc" style="--i:{i}">{#if pics[k]}<img src={pics[k]} alt="" />{:else}<canvas use:rosterArt={k}></canvas>{/if}<div><b>{NAMES[k][settings.lang === 'de' ? 0 : 1]}</b><small>{txt}</small><em class="mono">{L('ab Mission', 'from mission')} {from}</em></div></div>
+  <dialog class="roster" use:modal onclose={() => (rosterOpen = false)} aria-labelledby="enc-h">
+    <header><h2 id="enc-h">{L('Die Gegner', 'The enemies')}</h2><button class="x" onclick={() => (rosterOpen = false)} aria-label={L('Schliessen', 'Close')}>×</button></header>
+    <div class="enc">
+      {#each roster as e, i (e.k)}
+        {@const lang = settings.lang === 'de' ? e.de : e.en}
+        <article class="ec" class:boss={e.boss} class:locked={!e.open} style="--i:{i}">
+          <div class="pic">
+            {#if pics[e.k]}<img src={pics[e.k]} alt={e.open ? NAMES[e.k][settings.lang === 'de' ? 0 : 1] : ''} />
+            {:else if picsState === 'done'}<canvas use:rosterArt={e.k}></canvas>
+            {:else}<span class="skel" aria-hidden="true"></span>{/if}
+          </div>
+          <div class="body">
+            <h3>{e.open ? NAMES[e.k][settings.lang === 'de' ? 0 : 1] : '???'}{#if e.boss}<span class="tag">{L('Boss', 'Boss')}</span>{/if}<em class="mono">{L('ab Mission', 'from mission')} {e.from}</em></h3>
+            {#if e.open}
+              <p>{lang[0]}</p>
+              <p class="tip"><b>{L('Tipp', 'Tip')}</b> {lang[1]}</p>
+              <div class="bars">
+                <span>{L('Tempo', 'Speed')}<i class="bar" style="--v:{e.speed}"></i></span>
+                <span>{L('Feuerrate', 'Fire rate')}<i class="bar" style="--v:{e.fire}"></i></span>
+              </div>
+              <div class="chips">{#each e.chips as [a, b]}<span class="stat">{a} <b>{b}</b></span>{/each}<span class="stat hp">{L('Treffer', 'Hits')} <b>{e.hits}</b></span></div>
+            {:else}<p class="muted2">{L(`Noch nicht getroffen. Erreiche Mission ${e.from}.`, `Not met yet. Reach mission ${e.from}.`)}</p>{/if}
+          </div>
+        </article>
       {/each}
     </div>
   </dialog>
@@ -744,6 +808,19 @@
   .banner { position: absolute; left: 50%; top: 50%; translate: -50% -50%; box-sizing: border-box; max-width: 92%; display: grid; justify-items: center; gap: 6px; padding: 18px 40px; text-align: center; border-radius: 18px; border: 1px solid rgba(255,228,184,.22); background: rgba(32,20,12,.78); backdrop-filter: blur(10px); color: #fff3df; box-shadow: 0 24px 60px -12px rgba(0,0,0,.7), inset 0 3px 0 var(--ac, #f0c98a); pointer-events: none; z-index: 3; }
   .banner b { font-size: clamp(1.7rem, 5vw, 3rem); font-weight: 800; letter-spacing: -0.02em; line-height: 1.05; color: #fff3df; -webkit-text-stroke: 1px #2a180b; paint-order: stroke fill; text-shadow: 0 3px 0 #2a180b, 0 0 22px var(--ac, #f0c98a); }
   .banner span { font: 600 0.95rem 'Geist Mono Variable', monospace; color: #e6cfa8; }
+  .banner.boss { --ac: #ff4a3a; border-color: rgba(255,90,70,.6); background: rgba(60,10,8,.84); animation: bosspulse 0.5s ease-in-out infinite alternate; }
+  .banner.boss b { color: #ffb4a8; }
+  @keyframes bosspulse { from { box-shadow: 0 24px 60px -12px rgba(0,0,0,.7), 0 0 0 0 rgba(255,60,40,.0), inset 0 3px 0 var(--ac); } to { box-shadow: 0 24px 60px -12px rgba(0,0,0,.7), 0 0 44px 8px rgba(255,60,40,.55), inset 0 3px 0 var(--ac); } }
+  .alarm { position: absolute; inset: 0; pointer-events: none; z-index: 2; box-shadow: inset 0 0 90px 10px rgba(255,40,30,.55); animation: alarm 0.5s ease-in-out infinite alternate; }
+  @keyframes alarm { from { opacity: .15; } to { opacity: 1; } }
+  .bossbar { position: absolute; left: 50%; top: 12px; translate: -50% 0; display: flex; align-items: center; gap: 8px; max-width: calc(100% - 150px); box-sizing: border-box; padding: 5px 12px; border-radius: 10px; border: 1px solid rgba(255,120,100,.5); background: rgba(50,10,8,.78); backdrop-filter: blur(8px); color: #ffd2c8; font: 800 0.72rem 'Geist Mono Variable', monospace; letter-spacing: .12em; pointer-events: none; z-index: 2; }
+  .bossbar.touch { top: 44px; }
+  .bossbar .segs { display: flex; gap: 3px; }
+  .bossbar i { width: 22px; height: 10px; border-radius: 3px; background: rgba(255,255,255,.12); transition: background .15s, transform .15s; }
+  .bossbar i.on { background: linear-gradient(180deg, #ff7a5c, #d6361f); box-shadow: 0 0 6px rgba(255,80,50,.6); }
+  @media (max-width: 560px) { .bossbar { padding: 4px 8px; gap: 5px; } .bossbar i { width: 14px; height: 8px; } .bossbar b { display: none; } }
+  .card .bosswarn { padding: 8px 12px; border-radius: 10px; background: rgba(200,56,31,.28); border: 1px solid rgba(255,110,90,.5); color: #ffd2c8; font-weight: 700; display: grid; gap: 2px; }
+  .card .bosswarn small { font-weight: 500; color: #f0c7bd; font-size: 0.8rem; }
   .banner.win { --ac: #8be28b; } .banner.win b { color: #d6f5a8; }
   .banner.lose { --ac: #ff7a5c; } .banner.lose b { color: #ffb9a6; }
   .card { position: absolute; left: 50%; top: 50%; translate: -50% -50%; width: min(520px, 90%); box-sizing: border-box; display: grid; gap: 12px; padding: 24px 22px 22px; border-radius: 18px; border: 1px solid rgba(255,228,184,.22); background: rgba(32,20,12,.78); backdrop-filter: blur(10px); color: #fff3df; box-shadow: 0 30px 70px -16px rgba(0,0,0,.75), inset 0 3px 0 #f0c98a; z-index: 3; }
@@ -770,7 +847,7 @@
   .minebtn { position: absolute; right: 18px; bottom: 18px; width: 72px; height: 72px; border-radius: 50%; border: 0; background: rgba(245,217,10,.9); font-size: 1.8rem; box-shadow: 0 6px 14px rgba(0,0,0,.35); z-index: 3; }
   .minebtn:active { transform: scale(0.92); }
 
-  .roster { width: min(820px, calc(100vw - 24px)); max-height: 86dvh; padding: 0; border: 0; border-radius: 18px; background: rgba(32,20,12,.94); backdrop-filter: blur(10px); color: #fff3df; box-shadow: 0 40px 80px -20px rgba(0,0,0,.7), inset 0 0 0 1px rgba(255,228,184,.22), inset 0 3px 0 #f0c98a; }
+  .roster { width: min(980px, calc(100vw - 24px)); max-height: 86dvh; padding: 0; border: 0; border-radius: 18px; background: rgba(32,20,12,.94); backdrop-filter: blur(10px); color: #fff3df; box-shadow: 0 40px 80px -20px rgba(0,0,0,.7), inset 0 0 0 1px rgba(255,228,184,.22), inset 0 3px 0 #f0c98a; }
   .roster::backdrop { background: rgba(20,12,6,.6); backdrop-filter: blur(4px); }
   .roster[open] { animation: pop 0.45s var(--spring-snappy); }
   @keyframes pop { from { opacity: 0; transform: translateY(10px) scale(0.97); } }
@@ -778,13 +855,35 @@
   .roster h2 { margin: 0; letter-spacing: -0.03em; }
   .roster .x { width: 36px; height: 36px; border-radius: 50%; border: 1px solid rgba(255,228,184,.4); background: rgba(255,243,223,.08); color: inherit; font-size: 1.3rem; }
   .roster .x:hover { background: rgba(255,243,223,.18); }
-  .roster .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; padding: 8px 20px 20px; }
-  .rc { display: flex; gap: 8px; align-items: center; padding: 8px 10px; border-radius: 14px; background: linear-gradient(180deg, #f6e3bd, #ecd29a); color: #2a180b; animation: rise 0.45s var(--spring-snappy) calc(var(--i) * 50ms) backwards; }
-  .rc canvas, .rc img { width: 56px; height: 56px; flex: none; border-radius: 12px; background: #1e2740; object-fit: cover; }
-  .rc div { display: grid; gap: 1px; min-width: 0; }
-  .rc b { font-size: 0.92rem; }
-  .rc small { font-size: 0.74rem; color: #5b4a38; line-height: 1.25; }
-  .rc em { font-style: normal; font-size: 0.62rem; color: #8a6a3a; }
+  .roster header { position: sticky; top: 0; z-index: 1; background: rgba(32,20,12,.97); }
+  .enc { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; padding: 8px 20px 22px; }
+  .ec { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; border-radius: 16px; overflow: hidden; background: linear-gradient(180deg, #f6e3bd, #ecd29a); color: #2a180b; box-shadow: 0 8px 18px -10px rgba(0,0,0,.6); animation: rise 0.45s var(--spring-snappy) calc(var(--i) * 40ms) backwards; }
+  .ec .pic { position: relative; aspect-ratio: 4 / 3; background: radial-gradient(ellipse at 50% 40%, #34425f, #1a2236 80%); display: grid; place-items: center; }
+  .ec .pic img, .ec .pic canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+  .ec.locked .pic img { filter: brightness(0) opacity(.55); }
+  .ec .skel { width: 52%; aspect-ratio: 1; border-radius: 18px; background: rgba(255,255,255,.07); animation: pulse 1.4s ease-in-out infinite; }
+  .ec .body { display: grid; gap: 8px; padding: 12px 14px 14px; }
+  .ec h3 { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; font-size: 1.05rem; letter-spacing: -0.02em; }
+  .ec h3 em { margin-left: auto; font-style: normal; font-size: 0.68rem; font-weight: 600; color: #8a6a3a; }
+  .ec .tag { font-size: 0.62rem; padding: 2px 7px; border-radius: 999px; background: #c8381f; color: #fff; text-transform: uppercase; letter-spacing: .06em; }
+  .ec p { margin: 0; font-size: 0.82rem; line-height: 1.35; color: #4a3a28; }
+  .ec .tip { padding: 6px 8px; border-radius: 9px; background: rgba(255,255,255,.4); }
+  .ec .tip b { color: #2a180b; }
+  .ec .muted2 { color: #7a6548; }
+  .bars { display: grid; gap: 5px; }
+  .bars span { display: grid; grid-template-columns: 76px 1fr; align-items: center; gap: 8px; font-size: 0.72rem; color: #5b4a38; }
+  .bar { height: 7px; border-radius: 4px; background: rgba(42,24,11,.15); overflow: hidden; display: block; }
+  .bar::after { content: ''; display: block; height: 100%; width: calc(var(--v) * 100%); min-width: 3px; border-radius: 4px; background: linear-gradient(90deg, #e0a050, #c8381f); }
+  .chips { display: flex; flex-wrap: wrap; gap: 5px; }
+  .stat { font-size: 0.68rem; padding: 3px 8px; border-radius: 999px; background: rgba(42,24,11,.1); color: #4a3a28; }
+  .stat b { color: #2a180b; margin-left: 2px; }
+  .stat.hp { background: rgba(200,56,31,.15); }
+  .ec.boss { grid-column: 1 / -1; grid-template-columns: minmax(0, 0.55fr) minmax(0, 1.45fr); background: linear-gradient(180deg, #f3d3b6, #e7b88f); box-shadow: 0 0 0 2px #c8381f, 0 14px 30px -12px rgba(200,56,31,.6); }
+  .ec.boss .pic { aspect-ratio: 1; background: radial-gradient(ellipse at 50% 40%, #5a3a3a, #1d1418 80%); }
+  .ec.boss .body { align-content: center; padding: 18px 20px; }
+  .ec.boss h3 { font-size: 1.4rem; }
+  @media (max-width: 640px) { .enc { grid-template-columns: 1fr; padding: 8px 12px 18px; } .ec.boss { grid-template-columns: 1fr; } .ec.boss .pic { aspect-ratio: 4 / 3; } }
+  @keyframes pulse { 50% { opacity: .45; } }
   @keyframes rise { from { opacity: 0; transform: translateY(10px); } }
-  @media (prefers-reduced-motion: reduce) { .rc, .roster[open] { animation: none; } }
+  @media (prefers-reduced-motion: reduce) { .ec, .roster[open], .skel, .banner.boss, .alarm { animation: none !important; } }
 </style>

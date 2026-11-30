@@ -1,6 +1,7 @@
 // Background music for Cardboard Tanks. Plays the tracks listed in public/audio/bgm/playlist.json; when that list is
 // empty (or nothing loads) it plays a built-in military march made with Web Audio: tuba line, a tight snare with
-// flams, drags and rolls, a deep bass drum and a trumpet lead.
+// flams, drags and rolls, a deep bass drum and a trumpet lead. Form A B A' with a cymbal swell and a crash at every change,
+// a busier snare, a walking bass and a brass answer in B, a descant in A', and a little human jitter in timing and strength.
 // It runs for as long as the tanks page is open: mission changes, pauses and full screen never restart it.
 // Tuning the built-in march: edit MUSIC below. Instrument = MUSIC.lead ('trumpet' | 'marimba' | 'xylophone' |
 // 'glockenspiel' | 'square'), speed = MUSIC.tempo (takes effect at the next start), balance = MUSIC.mix (one factor per voice),
@@ -9,6 +10,7 @@
 // sound switch keep working; the HUD button here only mutes/sets the level of this soundtrack.
 import { musicOut } from '../sfx';
 import { VERSION } from '../version';
+import { settings } from '../state.svelte';
 
 /** Tune the soundtrack here (see public/audio/bgm/LIESMICH.md for a table). */
 export const MUSIC = {
@@ -44,6 +46,19 @@ export const MUSIC = {
   /** Lautstärkefaktoren je Stimme (1 = Standard, 0 = stumm). */
   mix: { lead: 1, bass: 1, chords: 1, snare: 1, kick: 1, cymbal: 1 },
 };
+
+/** A two-tone alarm siren (about 2 s) for the boss warning. Plays through the music stage, but regardless of the HUD music button. */
+export function siren(sec = 2) {
+  if (!settings.sound) return;
+  const { ctx, out } = musicOut(), at = ctx.currentTime + 0.02;
+  const o = ctx.createOscillator(), lp = ctx.createBiquadFilter(), g = ctx.createGain();
+  o.type = 'sawtooth'; lp.type = 'lowpass'; lp.frequency.value = 1400;
+  o.frequency.setValueAtTime(520, at);
+  for (let i = 0; i < 4; i++) o.frequency.linearRampToValueAtTime(i % 2 ? 520 : 820, at + ((i + 1) * sec) / 4);
+  g.gain.setValueAtTime(0.0001, at); g.gain.linearRampToValueAtTime(0.2, at + 0.08); g.gain.setValueAtTime(0.2, at + sec - 0.3); g.gain.exponentialRampToValueAtTime(0.0001, at + sec);
+  o.connect(lp).connect(g).connect(out);
+  o.start(at); o.stop(at + sec + 0.05);
+}
 
 /** The countdown before a round: COUNT_BEATS beats of the march (3, 2, 1, ready), "Go" falls on the next beat. */
 export const COUNT_BEATS = 4;
@@ -255,9 +270,21 @@ function march(ctx: AudioContext, dest: AudioNode) {
       osc.connect(lp); osc.start(at); osc.stop(end + rel + 0.05);
     }
   };
+  /** Human feel: a few ms of timing slack (seconds) and a little spread in strength. */
+  const jit = (ms: number) => ((Math.random() * 2 - 1) * ms) / 1000;
+  const vel = (spread = 0.12) => 1 + (Math.random() * 2 - 1) * spread;
+  /** A cymbal swell: noise that grows and brightens over `len` seconds (into a crash). */
+  const swell = (at: number, len: number, peak: number) => {
+    const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+    s.buffer = noise; s.loop = true; f.type = 'highpass';
+    f.frequency.setValueAtTime(3000, at); f.frequency.linearRampToValueAtTime(8500, at + len);
+    g.gain.setValueAtTime(0.0001, at); g.gain.linearRampToValueAtTime(peak, at + len); g.gain.linearRampToValueAtTime(0.0001, at + len + 0.04);
+    s.connect(f).connect(g).connect(bus);
+    s.start(at, Math.random() * 0.3); s.stop(at + len + 0.06);
+  };
   /** Military snare: tight body, snare wires, and a rim click on accents. */
   const snare = (at: number, peak: number, accent = false) => {
-    peak *= MUSIC.mix.snare;
+    peak *= MUSIC.mix.snare * vel(); at += jit(6);
     if (MUSIC.snare === 'soft') { hiss(at, peak, 0.11, 'highpass', 1400); tone(190, at, 'triangle', peak * 0.6, 0.002, 0.06); return; }
     hiss(at, peak, 0.07, 'highpass', 1800);
     hiss(at, peak * 0.5, 0.05, 'bandpass', 5200, 1.2);
@@ -265,7 +292,7 @@ function march(ctx: AudioContext, dest: AudioNode) {
     if (accent) tone(1750, at, 'square', peak * 0.18, 0.001, 0.014, 4000); // rimshot
   };
   const kick = (at: number, v = 1) => {
-    const mx = MUSIC.mix.kick * v;
+    const mx = MUSIC.mix.kick * v * vel(0.08); at += jit(3);
     const o = tone(88, at, 'sine', 0.62 * mx, 0.002, 0.24);
     o.frequency.setValueAtTime(88, at); o.frequency.exponentialRampToValueAtTime(36, at + 0.16);
     hiss(at, 0.07 * mx, 0.02, 'bandpass', 2400, 2); // beater click
@@ -276,6 +303,7 @@ function march(ctx: AudioContext, dest: AudioNode) {
   const SCALE = new Set([0, 2, 4, 5, 7, 9, 11]);
   const trumpet = (m: number, at: number, len: number, v: number) => {
     const opt = { cut: 1100, open: 3.2, attack: 0.03, vib: 7 };
+    at += jit(4); v *= vel(0.1);
     horn(hz(m) * 2 ** MUSIC.octave, at, Math.max(0.08, len * 0.92), 0.05 * v, opt);
     if (MUSIC.harmony && len >= 4 * sixteenth) { // second horn a third below
       let h = m - 3;
@@ -305,13 +333,16 @@ function march(ctx: AudioContext, dest: AudioNode) {
   };
   const play = (s: number, at0: number) => {
     const at = at0 + (s % 2 ? Math.min(0.3, Math.max(0, MUSIC.swing)) * sixteenth : 0), mx = MUSIC.mix;
-    const bar = Math.floor(s / 8), pos = s % 8, ch = CHORD[SONG[bar][0]], section = bar % 8;
+    const bar = Math.floor(s / 8), pos = s % 8, ch = CHORD[SONG[bar][0]], section = bar % 8, part = Math.floor(bar / 8), nch = CHORD[SONG[(bar + 1) % SONG.length][0]];
     // bass: tuba/trombone line (root on the beat, fifth on the second beat), short and firm; chord stabs on the offbeats
     if (MUSIC.bass === 'brass') {
       if (pos === 0) horn(hz(ch.root + 12), at, 0.2, 0.1 * mx.bass, { cut: 420, open: 2.6, attack: 0.02, rel: 0.06 });
       if (pos === 4) horn(hz(ch.fifth + 12), at, 0.18, 0.085 * mx.bass, { cut: 420, open: 2.6, attack: 0.02, rel: 0.06 });
       if (pos === 0 || pos === 4) tone(hz(pos ? ch.fifth : ch.root), at, 'sine', 0.14 * mx.bass, 0.01, 0.2); // sub
       if (pos === 2 || pos === 6) for (const n of ch.pah) horn(hz(n), at, 0.07, 0.011 * mx.chords, { cut: 900, open: 1.8, attack: 0.012, rel: 0.04 });
+      // walking bass: in B and A' the second bar of a pair leads into the next chord (a step below, then a half step)
+      if (part > 0 && bar % 2 === 1 && (pos === 6 || pos === 7) && nch !== ch) horn(hz(nch.root + 12 - (pos === 6 ? 2 : 1)), at, 0.1, 0.07 * mx.bass, { cut: 420, open: 2.2, attack: 0.02, rel: 0.05 });
+      else if (part === 1 && pos === 3) horn(hz(ch.root + 12 + 7), at, 0.09, 0.05 * mx.bass, { cut: 420, open: 2.2, attack: 0.02, rel: 0.05 }); // an upbeat step in B
     } else {
       if (pos === 0) tone(hz(ch.root), at, 'triangle', 0.2 * mx.bass, 0.01, 0.22, 700);
       if (pos === 4) tone(hz(ch.fifth), at, 'triangle', 0.17 * mx.bass, 0.01, 0.2, 700);
@@ -324,17 +355,33 @@ function march(ctx: AudioContext, dest: AudioNode) {
       if (MUSIC.snare === 'military' && (bar % 4 === 1 || bar % 4 === 3) && pos === 6) snare(at - 0.028, 0.05); // flam
       snare(at, 0.15, true);
     }
+    if (MUSIC.ghostNotes && part === 1) { // B is busier: extra ghost notes and a ruff before the offbeat
+      if (pos === 1 || pos === 5) snare(at, 0.03);
+      if (pos === 2 && bar % 2 === 0) { snare(at - 0.035, 0.035); snare(at - 0.018, 0.04); }
+      hiss(at, 0.012 * mx.cymbal, 0.03, 'highpass', 9000); // closed hat on every sixteenth
+    }
     if (MUSIC.ghostNotes && (pos === 3 || pos === 7)) {
       if (MUSIC.snare === 'military' && pos === 7 && bar % 4 === 3 && section !== 7) { snare(at - 0.05, 0.04); snare(at - 0.025, 0.05); } // drag into the next bar
       snare(at, 0.045);
     }
     if (MUSIC.snare === 'military' && section === 0 && pos === 0) snare(at - 0.03, 0.06); // flam on the downbeat of a phrase
     if (MUSIC.rolls && section === 7 && pos >= 4) for (let r = 0; r < 3; r++) snare(at + (r * sixteenth) / 3, 0.06 + (pos - 4) * 0.025 + r * 0.008); // closed roll, getting louder
-    if (section === 0 && pos === 0) hiss(at, 0.09 * mx.cymbal, 1.3, 'highpass', 6500); // crash at every new phrase
+    if (section === 0 && pos === 0) { // crash at every new phrase, a bigger one with a drum hit when the part changes
+      hiss(at, 0.09 * mx.cymbal * (bar % 8 === 0 && bar > 0 ? 1.4 : 1), 1.3, 'highpass', 6500);
+      if (bar > 0) { kick(at, 1.2); snare(at, 0.18, true); }
+    }
+    if (section === 7 && pos === 0) swell(at, 8 * sixteenth, 0.05 * mx.cymbal); // the last bar before a change builds up
+    if (MUSIC.bass === 'brass' && part > 0 && bar % 4 === 3 && pos >= 5) { // brass answer to the held note: a broken chord, up
+      const n = ch.pah[pos - 5] ?? ch.pah[2] + 12;
+      horn(hz(n), at + jit(4), 0.08, 0.034 * mx.chords, { cut: 1300, open: 2.4, attack: 0.015, rel: 0.04 });
+    }
     // lead: trumpet by default (see MUSIC.lead)
     const lead = LEAD.get(s);
     if (lead) {
-      if (MUSIC.lead === 'trumpet') trumpet(lead[0], at, lead[1] * sixteenth, mx.lead);
+      if (MUSIC.lead === 'trumpet') {
+        trumpet(lead[0], at, lead[1] * sixteenth, mx.lead);
+        if (part === 2 && lead[1] >= 4) horn(hz(lead[0] + 12) * 2 ** MUSIC.octave, at, lead[1] * sixteenth * 0.9, 0.018 * mx.lead, { cut: 1800, open: 2.5, attack: 0.04, vib: 6 }); // descant in A'
+      }
       else mallet(hz(lead[0]) * 2 ** MUSIC.octave, at, lead[1] * sixteenth, mx.lead);
     }
   };

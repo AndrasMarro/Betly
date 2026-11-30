@@ -63,13 +63,12 @@ export const ARENA = {
 };
 
 /** The frame of natural-wood building blocks around the field: a tall inner row and a lower outer step, both of blocks
- *  1-2 tiles long with a hair of space between them; the corners are cut diagonally. Maple texture times a tone per block.
+ *  1-2 tiles long; the corners are cut diagonally. The shapes come from blocks.glb (bevels, joints and wear baked into its vertex colours; the inner row is
+ *  the GLB's size), maple texture times a tone per block. The outer step is the same pieces scaled to `stepWidth` / `stepHeight`.
  *  Kept lower than the solid blocks (BLOCK) so the near edge does not hide the bottom row of the field. */
 export const FRAME = {
-  width: 0.72, height: 1.05, heightVar: 0.05, // inner row: depth (towards the field), height above the field, random lower by up to this much
+  width: 0.72, height: 1.05, heightVar: 0.05, // inner row: depth (towards the field), height above the field (as modelled in blocks.glb), random lower by up to this much
   stepWidth: 0.42, stepHeight: 0.62, // outer, lower row for depth
-  bevel: 0.055, gap: 0.03, // rounded edge of every block and the gap between neighbours
-  cornerCut: 0.34, // diagonal cut of the corner blocks, as a fraction of their width
   /** Tones the blocks are tinted with (picked at random per block): maple, beech, pale ash. */
   tones: ['#e9c48f', '#d7a669', '#f0d3a2'],
   seed: 7,
@@ -110,15 +109,9 @@ export const WOOD = {
   trayTint: '#9a6a48', trayTile: 1.5,
 };
 
-/** The solid wooden blocks ('#' in the game, cannot be destroyed): two stacked blocks with a groove between them, the upper one a
- *  little smaller and turned a hair, so the block looks hand-stacked. Footprint stays within one tile. Tanks are ~0.85 high. */
+/** The solid wooden blocks ('#' in the game, cannot be destroyed): three hand-stacked variants from blocks.glb (1.3 high, footprint 0.98 of a tile, bevels and
+ *  wear baked in), picked per cell and turned in quarter turns. Tanks are ~0.85 high. */
 export const BLOCK = {
-  size: 0.98, height: 1.3, // footprint (tiles, at most 1) and total height
-  split: 0.52, // share of the height taken by the lower block
-  gap: 0.03, // the groove between lower and upper block
-  topInset: 0.04, // the upper block is this much narrower
-  twist: 0.03, // the upper block is turned by this (radians)
-  bevel: 0.05, // rounded edges
   shade: 0.04, // per block: darker by up to this (lightness), so rows of blocks do not look like one slab
 };
 
@@ -134,8 +127,14 @@ export const CARTON = {
    *  such a big box as a share of `yaw`, and its largest shift inside its tiles (tiles). Purely visual: the game still treats every cell on its own. */
   group: 0.57, groupYaw: 0.4, groupShift: 0.02,
   /** Pieces and scraps of a burst box. */
+  /** Share of the single boxes drawn as stained and as a stack of two (the rest are plain a / b boxes). */
+  stained: 0.15, stack: 0.15,
   chunks: ['#c8945a', '#b98348', '#d6a56b', '#a87440', '#dcb07a'],
 };
+
+/** Boxes that survive a blast get dented, then torn (drawn only): a big blast hurts the crates within `blast` tiles, a bursting box those within `neighbour` tiles;
+ *  one cell is hurt at most once per `gap` seconds (so one blast with several bursting boxes counts once); `dust` puffs shake out of it. */
+export const CARTON_DAMAGE = { blast: 2.4, neighbour: 1.5, gap: 0.5, dust: 3 };
 
 /** Shots and explosions: kept to a few crisp elements (cheap on weak GPUs). Lower `amount` for even less. */
 export const FX = {
@@ -154,14 +153,18 @@ export const FX = {
   column: 1.1,
   /** Muzzle: size of the one small flash and number of smoke puffs. */
   muzzle: { flash: 0.36, smoke: 2 },
-  /** A shell bouncing: size of the flash and number of sparks. */
-  bounce: { flash: 0.4, sparks: 3 },
-  /** Rockets only: a few soft smoke puffs (one every `gap` seconds): start size and growth factor (tiles), opacity, lifetime (s). Shells leave no trail. */
-  rocketPuff: { gap: 0.3, size: 0.2, grow: 3, alpha: 0.35, life: 0.9 },
+  /** An ordinary shell bouncing off a wall is dull: a small puff of dust (count, size range in tiles, life s, opacity, colours from/to) and a few dark chips (count, colour),
+   *  no sparks. The fast ones (SHELL.fast) flash with `flash` (size of the spark-core dot, tiles) and throw real sparks (SPARKS). */
+  bounce: { dust: 3, dustSize: [0.08, 0.26] as const, dustLife: 0.4, dustAlpha: 0.3, dustColors: ['#a99b86', '#d8cfc0'] as const, chips: 2, chipColor: '#4a3a2c', flash: 0.4 },
+  /** Rockets only: a few soft smoke puffs on top of the trail ribbon (one every `gap` seconds): start size and growth factor (tiles), opacity, lifetime (s). */
+  rocketPuff: { gap: 0.3, size: 0.2, grow: 3, alpha: 0.28, life: 0.9 },
+  /** Spark lines of a fast shell hitting a wall and of a boss being hit: pool size, number per burst (min/max), launch speed, extra lift, life (s) and gravity (tiles/s²),
+   *  the drawn streak = this many seconds of flight, width (tiles), colour at the head and at the tail. */
+  sparks: { pool: 48, count: [6, 10] as const, speed: [2.6, 5.6] as const, lift: [0.5, 2.2] as const, life: [0.22, 0.46] as const, gravity: 12, streak: 0.075, width: 0.032, head: '#ffeeb8', tail: '#ff9a2a' },
   /** 3D pieces thrown out by explosions: pool size, size in tiles and its spread (0 = all alike), colours = carton scraps. Few and big, no confetti. */
   chunks: { pool: 32, size: 0.25, vary: 0.25, colors: CARTON.chunks },
   /** Light preview mode (createView lite: true): smaller particle pools and fewer tread prints; `lumps` = fireballs per big blast. */
-  lite: { glow: 160, smoke: 100, tracks: 500, chunks: 12, lumps: 2, fireballs: 8 },
+  lite: { glow: 160, smoke: 100, tracks: 500, chunks: 12, lumps: 2, fireballs: 8, sparks: 20 },
   /** The fire of a big blast: several swelling balls (`lumps`: offset in tiles, delay in s, size share, rise in tiles) each made of three nested layers
    *  (outer deep red-orange, inner orange-yellow, white-hot core; colours from the start to the end of their life). `life` (s) and `radius` (tiles) of the main ball,
    *  `coreLife` = share of the life the core lasts; the dark smoke ring that follows: lifetime, reach, colour, opacity.
@@ -181,16 +184,22 @@ export const FX = {
 /** The shells: a slim metal grenade (brass casing, copper driving band, steel ogive nose, length 0.34 and radius 0.07 tiles; the game's hit circle is 0.1)
  *  and the rocket (slender, painted red with a white band, a steel nose and four fins). They cast their own shadow on the floor. */
 export const SHELL = {
-  radius: 0.07, length: 0.34, ogive: 0.5, body: '#d9b04a', band: '#b8683a', nose: '#bcc4cf', // ogive = share of the length taken by the pointed nose
-  rocketRadius: 0.06, rocketLength: 0.5, rocketBody: '#ee3b2e', rocketBand: '#ffffff', rocketNose: '#d9dde3', rocketFin: '#aeb6c1', finSize: 0.1, // finSize: how far the fins reach out (tiles)
-  roughness: 0.3, metalness: 0.8, rocketMetalness: 0.45, env: 1.8, // env: reflection strength (the studio light is dim, metal needs it)
-  glow: '#2e1a00', // a little self light so they stay readable in shade
-  /** Dark contour around every shell (inverted hull): colour and how much bigger than the grenade / the rocket (smaller, its fins are thin). */
-  outline: '#150c06', outlineScale: 1.2, rocketOutlineScale: 1.12,
+  radius: 0.055, length: 0.3, ogive: 0.45, body: '#cfa84a', band: '#a85f36', nose: '#b5bdc8', // ogive = share of the length taken by the pointed nose
+  rocketRadius: 0.048, rocketLength: 0.46, rocketBody: '#e23a2e', rocketBand: '#f2f2f2', rocketNose: '#d0d4da', rocketFin: '#a4acb7', finSize: 0.08, // finSize: how far the fins reach out (tiles)
+  roughness: 0.34, metalness: 0.8, rocketMetalness: 0.45, env: 1.6, // env: reflection strength (the studio light is dim, metal needs it)
+  glow: '#0e0803', // almost no self light: a shell is metal, not a lamp
+  /** Dark contour around every shell (inverted hull): colour and how much bigger than the grenade / the rocket (thin: only what the view from above needs). */
+  outline: '#1a1008', outlineScale: 1.13, rocketOutlineScale: 1.09,
   /** Speed (arena px/s) above which a shell counts as fast (rockets): it gets a flame and a bigger halo. */
   fast: 250,
   /** The flame behind a fast shell: one tapering additive quad. Length, width (tiles), colour and strength (0..1). */
-  flame: { length: 1.2, width: 0.22, color: '#ffa03a', strength: 1.0, pool: 16 },
+  flame: { length: 1.0, width: 0.18, color: '#ffa03a', strength: 0.9, pool: 16 },
+  /** The air streak behind EVERY shell: a thin ribbon that tapers to nothing, made from the last `points` positions (one pre-allocated buffer per shell, `pool` shells at most).
+   *  A new point every `spacing` tiles (fast shells: `fastSpacing`, so their trail is longer), width at the shell (tiles; rockets wider), opacity at the shell
+   *  (fast ones stronger), colour (light grey smoke) and the hot colour a fast shell's trail has near the shell. */
+  trail: { points: 18, spacing: 0.06, fastSpacing: 0.13, width: 0.06, rocketWidth: 0.12, alpha: 0.42, fastAlpha: 0.65, color: '#b9b3a9', hot: '#ffd9a0', pool: 24 },
+  /** Height (tiles) of the shells fired by the boss: its barrel is higher. */
+  bossHeight: 1.0,
 };
 
 /** Fake bloom and dynamic light without post processing: soft additive halo sprites and flat warm light spots on the floor, from small
@@ -206,9 +215,8 @@ export const GLOW = {
   /** the embers after a big blast: a long, weak, deep orange glow on the floor */
   afterglow: { halo: 2.2, spot: 4.6, life: 1.6, color: '#ff6a20', strength: 0.4 },
   small: { halo: 1.4, spot: 2.8, life: 0.3, color: '#ffc880', strength: 0.55 },
-  /** under every shell (dim) and under a fast one (stronger, orange) */
-  shell: { halo: 0.5, spot: 1.0, color: '#ffd27a', strength: 0.2 },
-  fast: { halo: 1.1, spot: 1.9, color: '#ff9a3a', strength: 0.5 },
+  /** only under a fast shell (rocket): orange. Ordinary shells do not glow at all. */
+  fast: { halo: 0.55, spot: 1.2, color: '#ff9a3a', strength: 0.2 },
   /** the lamp of a mine: orange blinking, red and quicker in the last `hotAfter` seconds of the fuse */
   mine: { halo: 0.6, spot: 1.2, color: '#ff8a2a', hot: '#ff2a18', strength: 0.4, hotAfter: 7.5, pulse: 0.05 },
 };
@@ -219,6 +227,20 @@ export const CARTON_MARKS = {
   cells: 64, plates: 6, scraps: 5, plateSize: [0.26, 0.5] as const, scrapSize: [0.07, 0.16] as const, radius: 0.55,
   soot: { size: 1.5, strength: 0.9, color: '#0c0704' },
 };
+
+/** The dull mark an ordinary shell leaves where it bounces off a wall: a small dark scratch on the floor. `max` are remembered (the oldest are reused) until the board is wiped;
+ *  length range (tiles), width as a share of the length, opacity, colour. */
+export const SCUFF = { max: 40, size: [0.26, 0.4] as const, width: 0.42, opacity: 0.55, color: '#1c120a' };
+
+/** The boss tank (kind 'boss'): its model is bigger by the game's own radius ratio (BOSS_R / TANK_R); this is the look of what happens to it.
+ *  Hit: the whole model flashes white for `flash` seconds (strength 0..1), `sparks` spark lines and a light flash, and a `plate` (size in tiles: length, thickness, width) of its armour
+ *  flies off from a small pool (`plates`). Its tread prints and X marker are as much bigger as the tank itself. */
+export const BOSS = { flash: { life: 0.22, strength: 0.8 }, sparks: 9, plates: 6, plate: [0.22, 0.035, 0.15] as const };
+
+/** The enemy list pictures (tankPictures): `span` = tiles of floor in view across the picture (smaller = the tank fills more; ~0.75 of the width),
+ *  body angle of the pose and the turret's extra turn (game angles: a bit towards the viewer shows the front and a flank), `background` = the plain light backdrop the tank stands on,
+ *  `lift` = how far (tiles) the view moves up the floor so the tank, which rises above its feet, sits in the middle. The boss is framed `span` times its size ratio. */
+export const PICTURE = { span: 1.75, body: 0.62, turret: 0.2, background: '#d8d3ca', lift: 0.3 };
 
 /** Tread prints on the floor: seconds until gone, darkness (0..1) and its tint per colour channel (more blue
  *  taken away than red = a warm brown print). Gentle: a slightly darkened trace that fades slowly. */
@@ -235,12 +257,12 @@ export const AIM = {
   bounce: { alpha: 0.55, size: 0.75, ring: [0.09, 0.125] as const, ringOpacity: 0.7, max: 3 },
 };
 
-/** Markers: the contrast ring under every human tank (size in tiles, pulse share and speed, how much the paint colour is lightened for the rim, opacity of the dark inside),
- *  the chevron above it in co-op/versus (size, height, bob), and the cross where a tank was destroyed (most remembered, bar length and width in tiles, darkening of
- *  the paint colour, opacity). */
+/** Markers: the quiet ring under every human tank (size in tiles, pulse share and speed, how much the paint colour is lightened for the rim, opacity of the dark inside,
+ *  overall opacity, line width in texture pixels of 128), the small chevron above it in co-op/versus (size, height, bob), and the cross where a tank was destroyed
+ *  (most remembered, bar length and width in tiles, darkening of the paint colour, opacity). */
 export const MARKS = {
-  ring: { size: 1.7, pulse: 0.05, speed: 3, lighten: 0.3, inside: 0.4, max: 8 },
-  chevron: { size: 0.17, height: 1.3, bob: 0.06, speed: 4 },
+  ring: { size: 1.4, pulse: 0.012, speed: 2.2, lighten: 0.3, inside: 0.05, opacity: 0.32, line: 2.2, max: 8 },
+  chevron: { size: 0.1, height: 1.15, bob: 0.03, speed: 3 },
   cross: { max: 24, length: 0.85, width: 0.17, darken: 0.75, opacity: 0.92 },
 };
 
@@ -304,7 +326,7 @@ export const PLAYER_PAINTS = ['player', 'player2', 'player3', 'player4', 'player
 
 export type TankPaint = {
   /** main body, darker second tone (lower hull, mantlet), bright trim (stripes, hatch, antenna tip), and decoration */
-  body: string; shade: string; trim: string; deco: 'star' | 'target' | 'patch' | 'beacon' | 'pods' | 'hazard' | 'stripes' | 'scope' | 'crown' | 'ghost' | 'spikes';
+  body: string; shade: string; trim: string; deco: 'star' | 'target' | 'patch' | 'beacon' | 'pods' | 'hazard' | 'stripes' | 'scope' | 'crown' | 'ghost' | 'spikes' | 'boss';
 };
 /** Saturated lacquer colours: friend and foe apart at a glance, and every one stands out against the pale birch floor. */
 export const TANK_PAINT: Record<string, TankPaint> = {
@@ -324,4 +346,6 @@ export const TANK_PAINT: Record<string, TankPaint> = {
   commander: { body: '#8f3dff', shade: '#5f1ad0', trim: '#ffd34d', deco: 'crown' },
   phantom: { body: '#cfc6ff', shade: '#9a8fe0', trim: '#7a55ff', deco: 'ghost' },
   shadow: { body: '#2a2a33', shade: '#16161c', trim: '#ff3355', deco: 'spikes' },
+  /** Dark gunmetal-olive with yellow/black warning trim: heavy armour, thick gun. */
+  boss: { body: '#4f5848', shade: '#2b3028', trim: '#ffc81a', deco: 'boss' },
 };

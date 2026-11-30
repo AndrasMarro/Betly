@@ -3,9 +3,9 @@
 // Arena pixels (800 × 560) map to scene units of one tile (40 px): x → X, y → Z, height is Y.
 // Effects (muzzle flash, sparks, explosions, smoke) come from what changes between two frames.
 import type * as THREE_NS from 'three';
-import { T, COLS, ROWS, AW, AH, SPEC, KIND_OF, newWorld, shellPath, type World, type Kind } from '../games/tanks';
+import { T, COLS, ROWS, AW, AH, TANK_R, BOSS_R, SPEC, KIND_OF, newWorld, shellPath, type World, type Kind } from '../games/tanks';
 import { buildArena } from './tanks3d/arena';
-import { ARENA, HOLES, TANK, TANK_PAINT, IDLE_BREATH, WOOD, BLOCK, CARTON, CARTON_MARKS, SHELL, TRACKS, FX, GLOW, POST, AIM, MARKS, DECALS } from './tanks3d/theme';
+import { ARENA, HOLES, TANK, TANK_PAINT, IDLE_BREATH, WOOD, BLOCK, CARTON, CARTON_MARKS, SHELL, TRACKS, FX, GLOW, POST, AIM, MARKS, DECALS, SCUFF, BOSS, PICTURE, CARTON_DAMAGE } from './tanks3d/theme';
 import { treadPrint, maskByHoles, paintDecals } from './tanks3d/materials';
 import { loadAssets } from './tanks3d/assets';
 import { tankKit, gunGeometry, type TankModel } from './tanks3d/tank';
@@ -37,6 +37,7 @@ export type View3D = {
 
 const SX = (x: number) => x / T - COLS / 2;
 const SZ = (y: number) => y / T - ROWS / 2;
+const BS = BOSS_R / TANK_R; // the boss is this much bigger than an ordinary tank (model, tread prints, cross)
 
 let lib: Promise<{
   THREE: THREE;
@@ -64,9 +65,10 @@ function canvasTex(THREE: THREE, w: number, h: number, paint: (c: CanvasRenderin
 }
 /** `post: false` renders plainly, without the composer (ambient occlusion, bloom): used for the small tank pictures.
  *  `lite: true` is the light preview mode (guide films, tank pictures): pixel ratio 1, smaller shadow map and textures, no composer, small particle pools.
+ *  `picture: true` (tankPictures): the arena is hidden, the tank stands on a plain light backdrop with its soft shadow.
  *  (The studio environment is still built once per view: a PMREM texture belongs to its GL context and cannot be shared between views.
  *  The loaded models and textures are shared, see tanks3d/assets.ts.) */
-export async function createView(host: HTMLElement, opts: { post?: boolean; lite?: boolean } = {}): Promise<View3D> {
+export async function createView(host: HTMLElement, opts: { post?: boolean; lite?: boolean; picture?: boolean } = {}): Promise<View3D> {
   const [{ THREE, RoundedBoxGeometry, mergeGeometries }, assets] = await Promise.all([load(), import('three').then(loadAssets)]);
   const lite = !!opts.lite;
   const post = POST.enabled && opts.post !== false && !lite;
@@ -86,7 +88,14 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
   const keep = <X extends { dispose(): void }>(x: X) => (disposables.push(x), x);
 
   // ---------- the stage: table, base, rim, play mat, light and shadows (tanks3d/arena.ts) ----------
+  const before = new Set(scene.children);
   const arena = buildArena(THREE, RoundedBoxGeometry, assets, scene, renderer, lite);
+  if (opts.picture) { // only the light stays; the table, tray and frame make way for a plain backdrop that catches the shadow
+    for (const c of scene.children) if (!before.has(c) && ((c as THREE_NS.Mesh).isMesh || c.type === 'Group')) c.visible = false;
+    scene.fog = null; scene.background = new THREE.Color(PICTURE.background);
+    const back = new THREE.Mesh(keep(new THREE.PlaneGeometry(80, 80).rotateX(-Math.PI / 2)), keep(new THREE.MeshStandardMaterial({ color: PICTURE.background, roughness: 1 })));
+    back.position.y = -0.003; back.receiveShadow = true; scene.add(back);
+  }
 
   // ---------- optional post processing: scene → ambient occlusion → bloom → tone mapping and colour space (OutputPass) ----------
   // the target needs a stencil buffer (hole cutters) and is multisampled, since the canvas itself is no longer anti-aliased
@@ -111,27 +120,20 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
   }
 
   // ---------- walls, cartons and holes: instanced, rebuilt when the grid changes ----------
-  // solid blocks are two stacked wooden blocks (one merged geometry), the ones that can be shot apart are cardboard boxes (tanks3d/materials.ts)
-  const wallGeo = keep((() => {
-    const lowH = (BLOCK.height - BLOCK.gap) * BLOCK.split, upH = BLOCK.height - BLOCK.gap - lowH, B = BLOCK.bevel;
-    const lo = new RoundedBoxGeometry(BLOCK.size, lowH, BLOCK.size, 3, B).translate(0, lowH / 2, 0);
-    const hi = new RoundedBoxGeometry(BLOCK.size - BLOCK.topInset, upH, BLOCK.size - BLOCK.topInset, 3, B).rotateY(BLOCK.twist).translate(0, lowH + BLOCK.gap + upH / 2, 0);
-    const g = mergeGeometries([lo, hi])!;
-    lo.dispose(); hi.dispose();
-    return g;
-  })());
+  // solid blocks are three stacked-wood variants from blocks.glb (assets.ts), the ones that can be shot apart are cardboard boxes (carton.glb, tanks3d/materials.ts)
   // the carton's geometry and the wood textures are shared by all views (tanks3d/assets.ts): only our materials are disposed.
   // The carton's colour comes from its texture (material colour white) times a near-white tint per instance; the tape keeps its own colour.
   const wood = assets.wood.oak;
-  const wallMat = keep(new THREE.MeshStandardMaterial({ color: WOOD.blockTint, map: wood.map, roughnessMap: wood.rough, normalMap: wood.normal, normalScale: new THREE.Vector2(WOOD.blockNormal, WOOD.blockNormal), roughness: 1 }));
+  const wallMat = keep(new THREE.MeshStandardMaterial({ vertexColors: true, color: WOOD.blockTint, map: wood.map, roughnessMap: wood.rough, normalMap: wood.normal, normalScale: new THREE.Vector2(WOOD.blockNormal, WOOD.blockNormal), roughness: 1 }));
   const cartonMats = assets.carton.materials.map((m) => { const c = keep(m.clone()); c.normalScale.set(CARTON.normal, CARTON.normal); return c; });
   const mSide = cartonMats[0];
-  const walls = new THREE.InstancedMesh(wallGeo, wallMat, COLS * ROWS);
-  // the cardboard boxes: one instanced mesh per variant (1×1 a and b, 2×1 long, 2×2 big), all with the same two materials (groups: carton, tape)
+  const blockMesh = (g: THREE_NS.BufferGeometry) => { const m = new THREE.InstancedMesh(g, wallMat, COLS * ROWS); m.castShadow = m.receiveShadow = true; return m; };
+  const blocks = assets.blocks.block.map(blockMesh); // one instanced mesh per variant (a, b, c)
+  // the cardboard boxes: one instanced mesh per variant (1×1 a, b, stained, stack, dented, torn; 2×1 long, 2×2 big), all with the same two materials (groups: carton, tape)
   const boxMesh = (g: THREE_NS.BufferGeometry, n: number) => { const m = new THREE.InstancedMesh(g, cartonMats, n); m.castShadow = m.receiveShadow = true; return m; };
   const CV = assets.carton.variants, boxA = boxMesh(CV.a, COLS * ROWS), boxB = boxMesh(CV.b, COLS * ROWS), boxLong = boxMesh(CV.long, (COLS * ROWS) >> 1), boxBig = boxMesh(CV.big, (COLS * ROWS) >> 2);
-  const boxes = [boxA, boxB, boxLong, boxBig];
-  walls.castShadow = walls.receiveShadow = true;
+  const boxStained = boxMesh(CV.stained, COLS * ROWS), boxStack = boxMesh(CV.stack, COLS * ROWS), boxDented = boxMesh(CV.dented, COLS * ROWS), boxTorn = boxMesh(CV.torn, COLS * ROWS);
+  const boxes = [boxA, boxB, boxLong, boxBig, boxStained, boxStack, boxDented, boxTorn]; // indices used by buildGrid: a b long big stained stack dented torn
   // holes: a real shaft. An invisible "cutter" disc writes stencil 1 over the opening; the mat, its slab and the base
   // skip those pixels (maskByHoles), so the eye looks down a wooden shaft: wall (dark towards the bottom), floor, and a
   // bevelled wooden edge around it.
@@ -153,11 +155,13 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
   const holeRims = new THREE.InstancedMesh(keep(new THREE.LatheGeometry(rimProfile, 40)), keep(new THREE.MeshStandardMaterial({ color: HOLES.rim, roughness: HOLES.rimRoughness })), HN);
   holeRims.castShadow = true; holeRims.receiveShadow = true; shaftWall.receiveShadow = true;
   for (const m of [cutter, shaftWall, shaftGround, holeRims]) m.frustumCulled = false;
-  scene.add(cutter, walls, ...boxes, shaftWall, shaftGround, holeRims);
+  scene.add(cutter, ...blocks, ...boxes, shaftWall, shaftGround, holeRims);
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), V = new THREE.Vector3(), S1 = new THREE.Vector3(1, 1, 1), S2 = new THREE.Vector3(), C = new THREE.Color(), UP = new THREE.Vector3(0, 1, 0);
   const flat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
   let gridKey = '';
   const taken = new Uint8Array(COLS * ROWS), prevBox = new Uint8Array(COLS * ROWS), goneAt = new Map<number, number>(); // boxes of the last grid; cells whose box just burst (and until when)
+  // damage is only drawn (the game still sees every crate alike): per cell 0 whole, 1 dented, 2 torn; `split`: this crate may no longer be part of a long / big box; `dmgAt`: when it was last hurt
+  const dmg = new Uint8Array(COLS * ROWS), split = new Uint8Array(COLS * ROWS), dmgAt = new Float32Array(COLS * ROWS).fill(-9);
   function buildGrid(w: World) {
     const key = w.grid.map((r) => r.join('')).join('');
     if (key === gridKey) return;
@@ -170,33 +174,45 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
     }
     // cartons: 2×2 blocks and neighbouring pairs of 'c' cells become one big / long box (a share of them, picked by a hash of the cell and the mission), the rest single a / b boxes
     const hash = (x: number, y: number, k: number) => (Math.imul(x + 1, 73856093) ^ Math.imul(y + 1, 19349663) ^ Math.imul(w.mission + 1, 83492791) ^ Math.imul(k + 1, 2654435761)) >>> 0, pick = (x: number, y: number, k: number) => (hash(x, y, k) % 1000) / 1000;
-    const isC = (x: number, y: number) => x < COLS && y < ROWS && w.grid[y][x] === 'c' && !taken[y * COLS + x];
+    const isBox = (x: number, y: number) => x < COLS && y < ROWS && w.grid[y][x] === 'c' && !taken[y * COLS + x];
+    const isC = (x: number, y: number) => isBox(x, y) && !dmg[y * COLS + x] && !split[y * COLS + x]; // may be part of a group
     taken.fill(0);
-    const cnt = [0, 0, 0, 0];
+    const cnt = [0, 0, 0, 0, 0, 0, 0, 0]; // per box mesh, in the order of `boxes`: a b long big stained stack dented torn
     const place = (mesh: THREE_NS.InstancedMesh, n: number, cx: number, cz: number, yaw: number, x: number, y: number, shift: number) => {
       const r = pick(x, y, 5) - 0.5, sx = (pick(x, y, 6) - 0.5) * 2 * shift, sz = (pick(x, y, 7) - 0.5) * 2 * shift;
       mesh.setMatrixAt(n, M.compose(V.set(cx + sx, 0, cz + sz), Q.setFromAxisAngle(UP, yaw), S2.set(1, 1 + r * 2 * CARTON.heightVar, 1)));
       mesh.setColorAt(n, C.setRGB(1, 1, 1).offsetHSL(((x + 2 * y) % 3 - 1) * 0.008, 0, ((x * 3 + y * 7) % 5 - 2) * (CARTON.tint / 4)));
     };
     for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) {
-      if (!isC(x, y)) continue;
+      if (!isBox(x, y)) continue;
       const cx = x - COLS / 2 + 0.5, cz = y - ROWS / 2 + 0.5, r = pick(x, y, 5) - 0.5, quarter = Math.floor(pick(x, y, 1) * 4) * (Math.PI / 2), half = Math.floor(pick(x, y, 1) * 2) * Math.PI, gy = r * 2 * CARTON.yaw * CARTON.groupYaw;
       let kind = 0; // 0 single (a or b), 1 long along X, 2 long along Z, 3 big
-      if (isC(x + 1, y) && isC(x, y + 1) && isC(x + 1, y + 1) && pick(x, y, 2) < CARTON.group) kind = 3;
+      if (dmg[y * COLS + x]) { // hurt: always a single box, dented or torn
+        taken[y * COLS + x] = 1; const k = dmg[y * COLS + x] > 1 ? 7 : 6;
+        place(boxes[k], cnt[k]++, cx, cz, quarter + r * 2 * CARTON.yaw, x, y, 0.015);
+        continue;
+      }
+      if (split[y * COLS + x]) kind = 0;
+      else if (isC(x + 1, y) && isC(x, y + 1) && isC(x + 1, y + 1) && pick(x, y, 2) < CARTON.group) kind = 3;
       else if (isC(x + 1, y) && pick(x, y, 3) < CARTON.group) kind = 1;
       else if (isC(x, y + 1) && pick(x, y, 4) < CARTON.group) kind = 2;
       if (kind === 3) { taken[y * COLS + x] = taken[y * COLS + x + 1] = taken[(y + 1) * COLS + x] = taken[(y + 1) * COLS + x + 1] = 1; place(boxBig, cnt[3]++, cx + 0.5, cz + 0.5, half + gy, x, y, CARTON.groupShift); }
       else if (kind === 1) { taken[y * COLS + x] = taken[y * COLS + x + 1] = 1; place(boxLong, cnt[2]++, cx + 0.5, cz, half + gy, x, y, CARTON.groupShift); }
       else if (kind === 2) { taken[y * COLS + x] = taken[(y + 1) * COLS + x] = 1; place(boxLong, cnt[2]++, cx, cz + 0.5, half + Math.PI / 2 + gy, x, y, CARTON.groupShift); }
-      else { taken[y * COLS + x] = 1; const b = (x + y + (hash(x, y, 8) & 1)) & 1; place(b ? boxB : boxA, cnt[b]++, cx, cz, quarter + r * 2 * CARTON.yaw, x, y, 0.015); }
+      else { // a single box: mostly a or b, some stained or a stack of two (a hash of the cell and the mission)
+        taken[y * COLS + x] = 1;
+        const v = pick(x, y, 9), k = v < CARTON.stained ? 4 : v < CARTON.stained + CARTON.stack ? 5 : (x + y + (hash(x, y, 8) & 1)) & 1;
+        place(boxes[k], cnt[k]++, cx, cz, quarter + r * 2 * CARTON.yaw, x, y, 0.015);
+      }
     }
-    let nw = 0, nh = 0;
+    const nb = [0, 0, 0]; let nh = 0; // nb: solid blocks per variant
     for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) {
       const c = w.grid[y][x], px = x - COLS / 2 + 0.5, pz = y - ROWS / 2 + 0.5, h = (x * 7 + y * 13) % 5; // h: a cheap per-cell variation, the same every time
       if (c === '#') {
-        walls.setMatrixAt(nw, M.compose(V.set(px, 0, pz), Q.identity(), S1));
+        const v = hash(x, y, 10) % blocks.length; // a variant and a quarter turn per block (a hash of the cell and the mission)
+        blocks[v].setMatrixAt(nb[v], M.compose(V.set(px, 0, pz), Q.setFromAxisAngle(UP, (hash(x, y, 11) % 4) * (Math.PI / 2)), S1));
         // a whisper of colour variation so rows of blocks do not look like one slab
-        walls.setColorAt(nw++, C.setRGB(1, 1, 1).offsetHSL(0, 0, h * -BLOCK.shade / 4));
+        blocks[v].setColorAt(nb[v]++, C.setRGB(1, 1, 1).offsetHSL(0, 0, h * -BLOCK.shade / 4));
       } else if (c === 'o') {
         cutter.setMatrixAt(nh, M.compose(V.set(px, 0.01, pz), Q.identity(), S1));
         shaftWall.setMatrixAt(nh, M.compose(V.set(px, 0, pz), Q.identity(), S1));
@@ -204,8 +220,24 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
         holeRims.setMatrixAt(nh++, M.compose(V.set(px, 0, pz), Q.identity(), S1));
       }
     }
-    walls.count = nw; boxA.count = cnt[0]; boxB.count = cnt[1]; boxLong.count = cnt[2]; boxBig.count = cnt[3]; cutter.count = shaftWall.count = shaftGround.count = holeRims.count = nh;
-    for (const m of [walls, ...boxes, cutter, shaftWall, shaftGround, holeRims]) { m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; }
+    blocks.forEach((m, i) => { m.count = nb[i]; m.visible = nb[i] > 0; }); // (an empty instanced mesh is not drawn at all)
+    boxes.forEach((m, i) => { m.count = cnt[i]; m.visible = cnt[i] > 0; });
+    cutter.count = shaftWall.count = shaftGround.count = holeRims.count = nh;
+    for (const m of [...blocks, ...boxes, cutter, shaftWall, shaftGround, holeRims]) { m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; }
+  }
+  /** A blast or a bursting box near a crate that survives it: it gets one level worse (dented, then torn), at most once per `CARTON_DAMAGE.gap` seconds; its neighbours stop being part of one long / big box.
+   *  (gx, gy) = where it went off in tiles (cell coordinates), `radius` in tiles. */
+  function hurtBoxes(w: World, gx: number, gy: number, radius: number) {
+    let any = false;
+    for (let y = Math.max(0, Math.floor(gy - radius)); y <= Math.min(ROWS - 1, Math.floor(gy + radius)); y++) for (let x = Math.max(0, Math.floor(gx - radius)); x <= Math.min(COLS - 1, Math.floor(gx + radius)); x++) {
+      const i = y * COLS + x;
+      if (w.grid[y][x] !== 'c' || dmg[i] >= 2 || clock - dmgAt[i] < CARTON_DAMAGE.gap || Math.hypot(x + 0.5 - gx, y + 0.5 - gy) > radius) continue;
+      dmg[i]++; dmgAt[i] = clock; any = true;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (x + dx >= 0 && y + dy >= 0 && x + dx < COLS && y + dy < ROWS) split[(y + dy) * COLS + x + dx] = 1;
+      const px = x - COLS / 2 + 0.5, pz = y - ROWS / 2 + 0.5; // a puff of dust shakes out of it
+      for (let k = 0; k < CARTON_DAMAGE.dust; k++) smoke.spawn(px + spread(0.6), 0.5 + R() * 0.6, pz + spread(0.6), spread(0.5), 0.3 + R() * 0.4, spread(0.5), 0.5 + R() * 0.3, 0.2, 0.5, '#8a7860', '#d8cdbd', 0.4, -0.2, 2);
+    }
+    if (any) gridKey = '';
   }
 
   // ---------- floor marks: tread marks, scorch marks, scraps ----------
@@ -230,7 +262,7 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
   // ---------- tanks (tanks3d/tank.ts) ----------
   const kit = tankKit(THREE, RoundedBoxGeometry, mergeGeometries);
   const gun = gunGeometry();
-  const tanks = new Map<number, { model: TankModel; kind: string; alpha: number }>();
+  const tanks = new Map<number, { model: TankModel; kind: string; alpha: number; hp?: number; big: boolean }>();
   function dropTank(id: number) {
     const t = tanks.get(id);
     if (!t) return;
@@ -275,7 +307,7 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
   const shellMat = metal(SHELL.metalness), rocketMat = metal(SHELL.rocketMetalness);
   // dark contour: the same shape a little bigger, only its back faces drawn (inverted hull), so a shell never melts into the floor
   const outlineMat = keep(new THREE.MeshBasicMaterial({ color: SHELL.outline, side: THREE.BackSide, fog: false }));
-  const shells = new Map<number, { m: THREE_NS.Mesh; vx: number; vy: number; puff: number; fast: boolean; rocket: boolean }>();
+  const shells = new Map<number, { m: THREE_NS.Mesh; vx: number; vy: number; puff: number; fast: boolean; rocket: boolean; y: number; trail: Trail | null }>();
   // mine: steel housing, yellow/black warning band, dome with trigger prongs, red fuse cap and a lamp; geometry and materials are shared by all mines
   const mineTex = keep(canvasTex(THREE, 128, 16, (c) => { c.fillStyle = '#f5d90a'; c.fillRect(0, 0, 128, 16); c.fillStyle = '#1f1d2b'; for (let x = -16; x < 128; x += 16) { c.beginPath(); c.moveTo(x, 16); c.lineTo(x + 8, 16); c.lineTo(x + 16, 0); c.lineTo(x + 8, 0); c.fill(); } }));
   mineTex.wrapS = THREE.RepeatWrapping; mineTex.repeat.set(2, 1);
@@ -502,7 +534,7 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
       spot(o.x, o.z, o.f.spot * o.k * (0.6 + 0.6 * o.t), o.f.color, o.f.strength * a);
     }
   }
-  const lampCol = { shell: new THREE.Color(GLOW.shell.color), fast: new THREE.Color(GLOW.fast.color), mine: new THREE.Color(GLOW.mine.color), hot: new THREE.Color(GLOW.mine.hot) };
+  const lampCol = { fast: new THREE.Color(GLOW.fast.color), mine: new THREE.Color(GLOW.mine.color), hot: new THREE.Color(GLOW.mine.hot) };
 
   // ---------- fireballs: a big blast is several swelling, jagged balls with slightly shifted timing; each is three nested layers (deep red-orange shell,
   // orange-yellow middle, white-hot core), the first one also leaves a dark smoke ring on the floor and drives one of two pooled warm lights ----------
@@ -607,6 +639,14 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
     };
   }
   const fragNose = tumbler(new THREE.ConeGeometry(SHELL.radius, SHELL.length * 0.35, 12), FR.noses), fragBody = tumbler(new THREE.CylinderGeometry(SHELL.radius, SHELL.radius, SHELL.length * 0.5, 12), FR.bodies);
+  const fragPlate = tumbler(new THREE.BoxGeometry(...BOSS.plate), BOSS.plates), plateCol = new THREE.Color(TANK_PAINT.boss.shade).multiplyScalar(1.6);
+  /** A hit on a tank with hit points (the boss): a white flash on the model (done by the caller), a light flash, spark lines and a plate of its armour flying off. */
+  function bossHit(x: number, z: number) {
+    flash(x, 0.7, z, F.bounce, 1.6);
+    for (let i = 0; i < BOSS.sparks; i++) { const a = R() * 6.28, s = between(SP.speed); sparkEmit(x + Math.cos(a) * 0.3, 0.5 + R() * 0.7, z + Math.sin(a) * 0.3, Math.cos(a) * s, between(SP.lift) + 1, Math.sin(a) * s); }
+    const a = R() * 6.28;
+    fragPlate.spawn(x + Math.cos(a) * 0.3, 0.9, z + Math.sin(a) * 0.3, Math.cos(a) * 2.2 + spread(1), 3 + R() * 2.5, Math.sin(a) * 2.2 + spread(1), 1, plateCol);
+  }
   const fragCol = { nose: new THREE.Color(SHELL.nose), body: new THREE.Color(SHELL.body), rNose: new THREE.Color(SHELL.rocketNose), rBody: new THREE.Color(SHELL.rocketBody) };
   function shellBreak(x: number, y: number, z: number, vx: number, vy: number, rocket: boolean) {
     const k = rocket ? SHELL.rocketRadius / SHELL.radius : 1, sp = FR.speed, ax = (vx / T) * 0.25, az = (vy / T) * 0.25;
@@ -629,6 +669,82 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
   const flames = keep(new THREE.InstancedMesh(keep(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2).translate(-0.5, 0, 0)), keep(new THREE.MeshBasicMaterial({ map: flameTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, color: FL.color })), FL.pool));
   flames.frustumCulled = false; flames.renderOrder = 6; flames.count = 0; flames.setColorAt(0, C.setRGB(0, 0, 0)); scene.add(flames);
   let nFlame = 0, shownFlames = 0;
+
+  // ---------- the air streak behind every shell: a thin ribbon that tapers to nothing, from the shell's last `points` positions ----------
+  // All ribbons share one geometry; every shell owns one pre-allocated slot of it (and a small buffer of its last positions), nothing is allocated per frame.
+  // The ribbon lies flat at the shell's height; light grey smoke, near a fast shell hot and brighter.
+  const TR = SHELL.trail, TN = TR.points;
+  type Trail = { slot: number; hist: Float32Array; n: number }; // hist: x, z of the last positions, newest first
+  const trailPos = new Float32Array(TR.pool * TN * 6), trailCol = new Float32Array(TR.pool * TN * 8), trailIdx = new Uint16Array(TR.pool * (TN - 1) * 6), trailTmp = new Float32Array(TN * 2);
+  for (let sl = 0; sl < TR.pool; sl++) for (let i = 0; i < TN - 1; i++) trailIdx.set([(sl * TN + i) * 2, (sl * TN + i) * 2 + 1, (sl * TN + i) * 2 + 2, (sl * TN + i) * 2 + 1, (sl * TN + i) * 2 + 3, (sl * TN + i) * 2 + 2], (sl * (TN - 1) + i) * 6);
+  const trailGeo = keep(new THREE.BufferGeometry()), trailPosA = new THREE.BufferAttribute(trailPos, 3).setUsage(THREE.DynamicDrawUsage), trailColA = new THREE.BufferAttribute(trailCol, 4).setUsage(THREE.DynamicDrawUsage);
+  trailGeo.setAttribute('position', trailPosA); trailGeo.setAttribute('color', trailColA); trailGeo.setIndex(new THREE.BufferAttribute(trailIdx, 1));
+  const trailMesh = new THREE.Mesh(trailGeo, keep(new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, fog: false, side: THREE.DoubleSide })));
+  trailMesh.frustumCulled = false; trailMesh.renderOrder = 5; scene.add(trailMesh);
+  const freeTrails: Trail[] = Array.from({ length: TR.pool }, (_, slot) => ({ slot, hist: new Float32Array((TN - 1) * 2), n: 0 }));
+  const trailBase = new THREE.Color(TR.color), trailHot = new THREE.Color(TR.hot);
+  let trailDirty = false;
+  const takeTrail = () => { const t = freeTrails.pop() ?? null; if (t) t.n = 0; return t; };
+  function dropTrail(t: Trail) { trailCol.fill(0, t.slot * TN * 8, (t.slot + 1) * TN * 8); trailDirty = true; freeTrails.push(t); } // alpha 0: the ribbon is gone at once
+  /** (hx, hz): the shell's base, (ux, uz): its direction; a new point is stored once it has moved `spacing` tiles. */
+  function writeTrail(t: Trail, hx: number, hz: number, y: number, ux: number, uz: number, fast: boolean, rocket: boolean) {
+    const h = t.hist, tmp = trailTmp;
+    if (!t.n || Math.hypot(hx - h[0], hz - h[1]) > (fast ? TR.fastSpacing : TR.spacing)) { h.copyWithin(2, 0, (TN - 2) * 2); h[0] = hx; h[1] = hz; if (t.n < TN - 1) t.n++; }
+    const cnt = t.n + 1, W = (rocket ? TR.rocketWidth : TR.width) / 2, A = fast ? TR.fastAlpha : TR.alpha;
+    tmp[0] = hx; tmp[1] = hz;
+    for (let k = 0; k < t.n * 2; k++) tmp[2 + k] = h[k];
+    let tx = ux, tz = uz;
+    for (let i = 0; i < TN; i++) {
+      const j = i < cnt ? i : cnt - 1, u = cnt > 1 ? j / (cnt - 1) : 1, vis = i < cnt && cnt > 1;
+      const a = j > 0 ? j - 1 : 0, b = j < cnt - 1 ? j + 1 : cnt - 1, dx = tmp[a * 2] - tmp[b * 2], dz = tmp[a * 2 + 1] - tmp[b * 2 + 1], l = Math.hypot(dx, dz);
+      if (l > 1e-5) { tx = dx / l; tz = dz / l; }
+      const w = vis ? W * (1 - u) : 0, al = vis ? A * (1 - u) ** 1.3 : 0, hot = fast ? Math.max(0, 1 - u * 3) : 0, o = (t.slot * TN + i) * 6, c = (t.slot * TN + i) * 8;
+      const px = tmp[j * 2], pz = tmp[j * 2 + 1], r = trailBase.r + (trailHot.r - trailBase.r) * hot, g = trailBase.g + (trailHot.g - trailBase.g) * hot, bl = trailBase.b + (trailHot.b - trailBase.b) * hot;
+      trailPos[o] = px - tz * w; trailPos[o + 1] = y; trailPos[o + 2] = pz + tx * w; trailPos[o + 3] = px + tz * w; trailPos[o + 4] = y; trailPos[o + 5] = pz - tx * w;
+      trailCol[c] = trailCol[c + 4] = r; trailCol[c + 1] = trailCol[c + 5] = g; trailCol[c + 2] = trailCol[c + 6] = bl; trailCol[c + 3] = trailCol[c + 7] = al;
+    }
+  }
+
+  // ---------- spark lines: short, bright streaks with gravity (a fast shell on a wall, a hit boss). A pool of quads, each tapering from a bright head to a dark tail, facing the camera ----------
+  const SP = FX.sparks, SPN = lite ? FX.lite.sparks : SP.pool;
+  const spPos = new Float32Array(SPN * 12), spCol = new Float32Array(SPN * 16), spIdx = new Uint16Array(SPN * 6);
+  for (let i = 0; i < SPN; i++) spIdx.set([i * 4, i * 4 + 1, i * 4 + 2, i * 4 + 1, i * 4 + 3, i * 4 + 2], i * 6);
+  const spGeo = keep(new THREE.BufferGeometry()), spPosA = new THREE.BufferAttribute(spPos, 3).setUsage(THREE.DynamicDrawUsage), spColA = new THREE.BufferAttribute(spCol, 4).setUsage(THREE.DynamicDrawUsage);
+  spGeo.setAttribute('position', spPosA); spGeo.setAttribute('color', spColA); spGeo.setIndex(new THREE.BufferAttribute(spIdx, 1));
+  const spMesh = new THREE.Mesh(spGeo, keep(new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, side: THREE.DoubleSide })));
+  spMesh.frustumCulled = false; spMesh.renderOrder = 6; scene.add(spMesh);
+  const spS = Array.from({ length: SPN }, () => ({ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, max: 1 })), spHead = new THREE.Color(SP.head), spTail = new THREE.Color(SP.tail);
+  let spNext = 0, spLive = false;
+  function sparkEmit(x: number, y: number, z: number, vx: number, vy: number, vz: number) {
+    const q = spS[spNext]; spNext = (spNext + 1) % SPN;
+    q.x = x; q.y = y; q.z = z; q.vx = vx; q.vy = vy; q.vz = vz; q.life = q.max = between(SP.life); spLive = true;
+  }
+  function clearSparks() { for (const q of spS) q.life = 0; spCol.fill(0); spPos.fill(0); spPosA.needsUpdate = spColA.needsUpdate = true; spLive = false; }
+  function updateSparks(dt: number) {
+    if (!spLive) return;
+    let any = false;
+    for (let i = 0; i < SPN; i++) {
+      const q = spS[i], o = i * 12, c = i * 16;
+      if (q.life <= 0) { if (spCol[c + 3] !== 0) { spCol[c + 3] = spCol[c + 7] = spCol[c + 11] = spCol[c + 15] = 0; } continue; }
+      q.life -= dt;
+      if (q.life <= 0) { spCol[c + 3] = spCol[c + 7] = spCol[c + 11] = spCol[c + 15] = 0; continue; }
+      any = true;
+      q.vy -= SP.gravity * dt; q.x += q.vx * dt; q.y += q.vy * dt; q.z += q.vz * dt;
+      if (q.y < 0.02) { q.y = 0.02; q.vy = q.vy < -0.5 ? -q.vy * 0.3 : 0; q.vx *= 0.6; q.vz *= 0.6; }
+      const sp = Math.hypot(q.vx, q.vy, q.vz) || 1, len = sp * SP.streak, k = q.life / q.max;
+      let sx = q.vy * dir.z - q.vz * dir.y, sy = q.vz * dir.x - q.vx * dir.z, sz = q.vx * dir.y - q.vy * dir.x; // across the streak, seen from the camera
+      const sl = Math.hypot(sx, sy, sz) || 1, w = (SP.width * (0.55 + 0.45 * k)) / 2 / sl; sx *= w; sy *= w; sz *= w;
+      const tx = q.x - (q.vx / sp) * len, ty = Math.max(0.01, q.y - (q.vy / sp) * len), tz = q.z - (q.vz / sp) * len;
+      spPos[o] = q.x + sx; spPos[o + 1] = q.y + sy; spPos[o + 2] = q.z + sz; spPos[o + 3] = q.x - sx; spPos[o + 4] = q.y - sy; spPos[o + 5] = q.z - sz;
+      spPos[o + 6] = spPos[o + 9] = tx; spPos[o + 7] = spPos[o + 10] = ty; spPos[o + 8] = spPos[o + 11] = tz;
+      const a = Math.min(1, k * 2.2), m = 1 - k; // the head cools from white to orange
+      const r = spHead.r + (spTail.r - spHead.r) * m, g = spHead.g + (spTail.g - spHead.g) * m, b = spHead.b + (spTail.b - spHead.b) * m;
+      spCol[c] = spCol[c + 4] = r; spCol[c + 1] = spCol[c + 5] = g; spCol[c + 2] = spCol[c + 6] = b; spCol[c + 3] = spCol[c + 7] = a;
+      spCol[c + 8] = spCol[c + 12] = spTail.r; spCol[c + 9] = spCol[c + 13] = spTail.g; spCol[c + 10] = spCol[c + 14] = spTail.b; spCol[c + 11] = spCol[c + 15] = 0;
+    }
+    spLive = any;
+    spPosA.needsUpdate = spColA.needsUpdate = true; // (the last pass also uploads the zeroed alphas)
+  }
 
   // ---------- what a burst cardboard box leaves for good: a sooty stain, flat torn pieces and small scraps (ring buffers, reset with a new world) ----------
   const CM = CARTON_MARKS;
@@ -664,6 +780,22 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
   }
   function resetMarks() { markN = 0; soot.count = plates.count = bits.count = 0; }
 
+  // ---------- scuffs: the small dark scratch an ordinary shell leaves on the floor where it bounced off a wall (ring buffer, cleared by the board wipe) ----------
+  const scuffTex = keep(canvasTex(THREE, 64, 32, (c) => {
+    const rnd = (a: number, b: number) => a + Math.random() * (b - a);
+    const g = c.createRadialGradient(40, 16, 0, 40, 16, 15); g.addColorStop(0, 'rgba(255,255,255,.6)'); g.addColorStop(1, 'rgba(255,255,255,0)'); c.fillStyle = g; c.fillRect(0, 0, 64, 32); // the smudge where it hit
+    for (let i = 0; i < 6; i++) { const y = rnd(9, 23), x0 = rnd(4, 24), l = c.createLinearGradient(x0, 0, 60, 0); l.addColorStop(0, 'rgba(255,255,255,0)'); l.addColorStop(1, `rgba(255,255,255,${rnd(0.45, 0.9)})`); c.strokeStyle = l; c.lineWidth = rnd(0.8, 2); c.beginPath(); c.moveTo(x0, y); c.lineTo(rnd(44, 62), y + rnd(-2, 2)); c.stroke(); }
+    c.globalCompositeOperation = 'source-in'; c.fillStyle = SCUFF.color; c.fillRect(0, 0, 64, 32);
+  }));
+  const scuffMesh = keep(new THREE.InstancedMesh(keep(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2)), keep(maskByHoles(THREE, new THREE.MeshBasicMaterial({ map: scuffTex, transparent: true, opacity: SCUFF.opacity, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }))), SCUFF.max));
+  scuffMesh.frustumCulled = false; scuffMesh.count = 0; scuffMesh.renderOrder = 1; scene.add(scuffMesh);
+  let scuffN = 0;
+  function scuffAt(x: number, z: number, a: number) {
+    const slot = scuffN++ % SCUFF.max, l = between(SCUFF.size);
+    scuffMesh.setMatrixAt(slot, M.compose(V.set(x, 0.013 + (slot % 5) * 0.0002, z), Q.setFromAxisAngle(UP, -a + spread(0.5)), S2.set(l, 1, l * SCUFF.width)));
+    scuffMesh.count = Math.min(scuffN, SCUFF.max); scuffMesh.instanceMatrix.needsUpdate = true;
+  }
+
   /** Explosions: a big blast (tank, mine) = halo + floor flash, fireball with a smoke ring, shock wave, a few sparks, smoke and pieces;
    *  a bursting carton = small flash, dust, sparks, dots and pieces; a popping shell = just a flash and two sparks (the shell itself flies apart). */
   const carton = () => CK.colors[Math.floor(R() * CK.colors.length)];
@@ -686,16 +818,25 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
     for (let i = 0; i < many(B.smoke); i++) smoke.spawn(x + spread(0.5), 0.35 + R() * 0.3, z + spread(0.5), spread(0.7), (1 + R() * 1.4) * FX.column, spread(0.7), 1 + R() * 0.9, (0.4 + R() * 0.25) * S, (1.2 + R() * 0.6) * S, big ? '#4a3a2e' : '#8a7860', big ? '#9a8d7d' : '#d8cdbd', big ? 0.45 : 0.5, -0.3, 1.5);
     wave(x, z, (big ? FX.wave.big : FX.wave.small) * S, big ? 0.45 : 0.32);
   }
-  /** A shell bounces: one short flash (+ floor spot) and at most three twinkling sparks. */
-  function sparks(x: number, z: number) {
-    const y = gun.height;
-    flash(x, y, z, F.bounce);
-    glow.spawn(x, y, z, 0, 0, 0, 0.09, FX.bounce.flash, FX.bounce.flash * 1.4, '#ffffff', '#ffd27a', 1);
-    for (let i = 0; i < Math.min(3, many(FX.bounce.sparks)); i++) { const a = R() * 6.28, s = 2 + R() * 4; glow.spawn(x, y, z, Math.cos(a) * s, 0.5 + R() * 1.8, Math.sin(a) * s, 0.16 + R() * 0.2, 0.12 + R() * 0.06, 0.02, '#ffffff', '#ffb22a', 1, 7, 2.2, 0.8); }
+  /** A shell bounces off a wall. An ordinary one is dull: a small puff of dust, a few dark chips and a scratch left on the floor, no sparks.
+   *  A fast one (rocket) flashes and throws real sparks (streaks with gravity, see sparkEmit). */
+  function bounce(x: number, y: number, z: number, a: number, fast: boolean) {
+    const ux = Math.cos(a), uz = Math.sin(a), B = FX.bounce;
+    if (fast) {
+      flash(x, y, z, F.bounce);
+      glow.spawn(x, y, z, 0, 0, 0, 0.09, B.flash, B.flash * 1.4, '#ffffff', '#ffd27a', 1);
+      for (let i = 0, n = many(SP.count[0] + Math.floor(R() * (SP.count[1] - SP.count[0] + 1))); i < n; i++) {
+        const s = between(SP.speed), k = 0.3 + R() * 0.7; // mostly along the way out, scattered sideways and up
+        sparkEmit(x, y, z, ux * s * k + spread(s * 0.5), between(SP.lift), uz * s * k + spread(s * 0.5));
+      }
+      return;
+    }
+    for (let i = 0; i < B.dust; i++) smoke.spawn(x + spread(0.05), y * 0.8, z + spread(0.05), ux * 0.5 + spread(0.5), 0.2 + R() * 0.3, uz * 0.5 + spread(0.5), B.dustLife * (0.7 + R() * 0.6), B.dustSize[0], between(B.dustSize), B.dustColors[0], B.dustColors[1], B.dustAlpha, -0.2, 3);
+    for (let i = 0; i < B.chips; i++) smoke.spawn(x, y * 0.8, z, ux * 1.2 + spread(1.6), 0.8 + R() * 1.2, uz * 1.2 + spread(1.6), 0.3 + R() * 0.25, 0.045, 0.03, B.chipColor, B.chipColor, 0.9, 9, 0.6);
+    scuffAt(x - ux * 0.05, z - uz * 0.05, a);
   }
-  function muzzle(x: number, z: number, a: number) {
+  function muzzle(x: number, y: number, z: number, a: number) {
     const ux = Math.cos(a), uz = Math.sin(a);
-    const y = gun.height;
     flash(x + ux * 0.1, y, z + uz * 0.1, F.muzzle);
     glow.spawn(x, y, z, ux * 0.5, 0, uz * 0.5, 0.08, FX.muzzle.flash, FX.muzzle.flash * 1.5, '#fffbe6', '#ffb347', 1);
     for (let i = 0; i < FX.muzzle.smoke; i++) smoke.spawn(x + ux * 0.1, y - 0.02, z + uz * 0.1, ux * 0.6 + spread(0.4), 0.35, uz * 0.6 + spread(0.4), 0.5 + R() * 0.3, 0.2, 0.6, '#cfc6b8', '#efe8dc', 0.5, -0.15, 2.4);
@@ -736,9 +877,9 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
     const g = c.createRadialGradient(64, 64, 0, 64, 64, 64), ins = MK.ring.inside;
     g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(0.58, 'rgba(0,0,0,0)'); g.addColorStop(0.8, `rgba(0,0,0,${ins})`); g.addColorStop(0.9, `rgba(0,0,0,${ins})`); g.addColorStop(1, 'rgba(0,0,0,0)');
     c.fillStyle = g; c.fillRect(0, 0, 128, 128);
-    c.strokeStyle = 'rgba(255,255,255,.96)'; c.lineWidth = 4.5; c.beginPath(); c.arc(64, 64, 57, 0, 6.3); c.stroke(); // the bright rim, tinted by the paint
+    c.strokeStyle = 'rgba(255,255,255,.96)'; c.lineWidth = MK.ring.line; c.beginPath(); c.arc(64, 64, 57, 0, 6.3); c.stroke(); // the bright rim, tinted by the paint
   }));
-  const rings = keep(new THREE.InstancedMesh(keep(new THREE.PlaneGeometry(MK.ring.size, MK.ring.size).rotateX(-Math.PI / 2)), keep(maskByHoles(THREE, new THREE.MeshBasicMaterial({ map: ringTex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }))), MK.ring.max));
+  const rings = keep(new THREE.InstancedMesh(keep(new THREE.PlaneGeometry(MK.ring.size, MK.ring.size).rotateX(-Math.PI / 2)), keep(maskByHoles(THREE, new THREE.MeshBasicMaterial({ map: ringTex, transparent: true, opacity: MK.ring.opacity, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }))), MK.ring.max));
   rings.frustumCulled = false; rings.count = 0; rings.renderOrder = 2; rings.setColorAt(0, C.setRGB(0, 0, 0)); scene.add(rings);
   const chevGeo = keep(new THREE.ConeGeometry(1, 1.5, 3).rotateX(Math.PI)); // a triangular pyramid, tip down
   const chev = keep(new THREE.InstancedMesh(chevGeo, keep(new THREE.MeshBasicMaterial({ depthTest: false, fog: false })), MK.ring.max));
@@ -758,11 +899,11 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
   const crosses = keep(new THREE.InstancedMesh(keep(new THREE.PlaneGeometry(XM.length, XM.width).rotateX(-Math.PI / 2)), keep(maskByHoles(THREE, new THREE.MeshBasicMaterial({ map: crossTex, transparent: true, opacity: XM.opacity, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }))), XM.max * 2));
   crosses.frustumCulled = false; crosses.count = 0; crosses.renderOrder = 2; crosses.setColorAt(0, C.setRGB(0, 0, 0)); scene.add(crosses);
   let crossN = 0;
-  const seenT = new Map<number, { x: number; z: number; paint: string }>(); // where every living tank stood last (a tank that is gone leaves its cross there)
-  function crossAt(x: number, z: number, key: string, id: number) {
+  const seenT = new Map<number, { x: number; z: number; paint: string; k: number }>(); // where every living tank stood last (a tank that is gone leaves its cross there)
+  function crossAt(x: number, z: number, key: string, id: number, k: number) {
     const slot = crossN++ % XM.max, col = paintOf(key).cross, a0 = ((id * 0.37) % 1) * 0.5 - 0.25;
     for (let j = 0; j < 2; j++) {
-      crosses.setMatrixAt(slot * 2 + j, M.compose(V.set(x, 0.018 + j * 0.001, z), Q.setFromAxisAngle(UP, a0 + (j ? Math.PI / 4 : -Math.PI / 4)), S1));
+      crosses.setMatrixAt(slot * 2 + j, M.compose(V.set(x, 0.018 + j * 0.001, z), Q.setFromAxisAngle(UP, a0 + (j ? Math.PI / 4 : -Math.PI / 4)), S2.set(k, 1, k)));
       crosses.setColorAt(slot * 2 + j, col);
     }
     crosses.count = Math.min(crossN, XM.max) * 2; crosses.instanceMatrix.needsUpdate = true; crosses.instanceColor!.needsUpdate = true;
@@ -782,11 +923,12 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
   function wipe() {
     glow.clear(); smoke.clear(); clearWaves(); clearChunks(); clearBalls(); fragNose.clear(); fragBody.clear();
     for (const o2 of flashes) o2.t = 1;
+    fragPlate.clear(); clearSparks(); scuffN = 0; scuffMesh.count = 0;
     nFlame = 0; flames.count = 0;
     resetMarks(); scorch.count = 0; scraps.count = 0; tracks.count = 0; spins.length = 0; spinAt.clear();
     crossN = 0; crosses.count = 0; seenT.clear();
-    seenBooms.clear(); goneAt.clear(); gridKey = ''; prevBox.fill(0);
-    for (const o2 of shells.values()) scene.remove(o2.m);
+    seenBooms.clear(); goneAt.clear(); gridKey = ''; prevBox.fill(0); dmg.fill(0); split.fill(0); dmgAt.fill(-9);
+    for (const o2 of shells.values()) { scene.remove(o2.m); if (o2.trail) dropTrail(o2.trail); }
     shells.clear();
     decalsDirty = true;
   }
@@ -859,6 +1001,18 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
   }
 
   // ---------- one frame ----------
+  // the game's tread marks know no tank: one laid right under the boss is drawn bigger (decided when first seen; an old mark of a rebuilt world stays small)
+  const bigMark = new WeakMap<object, number>();
+  function markScale(m: { x: number; y: number; t: number }, w: World) {
+    let k = bigMark.get(m);
+    if (k === undefined) {
+      if (w.t - m.t > 0.2) return 1;
+      k = 1;
+      for (const t of w.tanks) if (t.kind === 'boss' && t.alive && Math.hypot(t.x - m.x, t.y - m.y) < BOSS_R) { k = BS; break; }
+      bigMark.set(m, k);
+    }
+    return k;
+  }
   let last = performance.now(), clock = 0, lastWorldT = -1, started = false, lastMission = -1, lastT = 0;
   const alive = new Set<number>(), live = new Set<number>(); // reused every frame
   const paintKeyOf = (t: World['tanks'][number], p2: number) => t.paint ?? (t.id === p2 ? 'player2' : t.kind);
@@ -891,20 +1045,24 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
       const key = paintKeyOf(t, p2), mk = t.kind + '|' + key; // the model depends on the kind and the paint
       let obj = tanks.get(t.id);
       if (obj && obj.kind !== mk) { dropTank(t.id); obj = undefined; }
-      if (!obj) { obj = { model: kit.make(t.kind, key), kind: mk, alpha: 1 }; tanks.set(t.id, obj); scene.add(obj.model.root); }
+      if (!obj) { obj = { model: kit.make(t.kind, key), kind: mk, alpha: 1, big: t.kind === 'boss' }; tanks.set(t.id, obj); scene.add(obj.model.root); }
       let sn = seenT.get(t.id);
-      if (!sn) seenT.set(t.id, (sn = { x: 0, z: 0, paint: key }));
-      sn.x = SX(t.x); sn.z = SZ(t.y); sn.paint = key;
+      if (!sn) seenT.set(t.id, (sn = { x: 0, z: 0, paint: key, k: 1 }));
+      sn.x = SX(t.x); sn.z = SZ(t.y); sn.paint = key; sn.k = obj.big ? BS : 1;
+      if (t.hp !== undefined) { // hit points: a drop is a hit (not while frozen: nothing may start then)
+        if (obj.hp !== undefined && t.hp < obj.hp && !o.freeze) { obj.model.hit(); bossHit(sn.x, sn.z); }
+        obj.hp = t.hp;
+      }
       if (t.pid) humans++;
       if (t.side !== undefined) versus = true;
       obj.model.root.position.set(SX(t.x), 0, SZ(t.y));
       obj.model.pose(t.body, t.turret, t.key / 3.2, dt); // key grows by 0.08 per arena pixel = 3.2 per tile
-      // the phantom fades away; only its tread marks give it away
-      const a = t.team === 'e' && SPEC[t.kind]?.stealth ? Math.max(0.03, t.seen * 0.92) : 1;
+      // the phantom fades away; only its tread marks give it away (not in the tank pictures: there it stands solid)
+      const a = !opts.picture && t.team === 'e' && SPEC[t.kind]?.stealth ? Math.max(0.03, t.seen * 0.92) : 1;
       if (a !== obj.alpha) { obj.model.setOpacity(a); obj.alpha = a; }
     }
     for (const id of tanks.keys()) if (!alive.has(id)) dropTank(id); // (deleting while walking a Map is fine)
-    for (const [id, sn] of seenT) if (!alive.has(id)) { crossAt(sn.x, sn.z, sn.paint, id); seenT.delete(id); } // destroyed (host: alive = false, guest: gone from the snapshot)
+    for (const [id, sn] of seenT) if (!alive.has(id)) { crossAt(sn.x, sn.z, sn.paint, id, sn.k); seenT.delete(id); } // destroyed (host: alive = false, guest: gone from the snapshot)
     // human tanks: a contrast ring in their paint (pulsing), in co-op and versus also a chevron above
     {
       let nr = 0;
@@ -926,41 +1084,47 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
       if (coop && nr) { chev.instanceMatrix.needsUpdate = chevOut.instanceMatrix.needsUpdate = chev.instanceColor!.needsUpdate = chevOut.instanceColor!.needsUpdate = true; }
     }
 
-    // shells: new ones flash at the muzzle, a turned-around velocity means a bounce; every shell glows a little, fast ones have a flame
+    // shells: new ones flash at the muzzle, a turned-around velocity means a bounce; every shell leaves an air streak, fast ones (rockets) a flame and a glow.
+    // The list is synced every frame, also while frozen (a round that ends clears it: meshes, streaks, flames and lights go at once); only the movement stands still.
     live.clear(); nFlame = 0;
     for (const s of w.shells) {
       live.add(s.id);
       let o2 = shells.get(s.id);
-      const x = SX(s.x), z = SZ(s.y), ang = Math.atan2(s.vy, s.vx), fast = Math.hypot(s.vx, s.vy) > SHELL.fast;
+      const x = SX(s.x), z = SZ(s.y), ang = Math.atan2(s.vy, s.vx), fast = Math.hypot(s.vx, s.vy) > SHELL.fast, ux = Math.cos(ang), uz = Math.sin(ang);
       if (!o2) {
+        const y = tanks.get(s.owner)?.big ? SHELL.bossHeight : gun.height;
         const m = new THREE.Mesh(s.rocket ? rocketGeo : shellGeo, s.rocket ? rocketMat : shellMat), ol = new THREE.Mesh(s.rocket ? rocketGeo : shellGeo, outlineMat);
         ol.scale.setScalar(s.rocket ? SHELL.rocketOutlineScale : SHELL.outlineScale); m.add(ol);
-        o2 = { m, vx: s.vx, vy: s.vy, puff: 0, fast, rocket: s.rocket };
+        o2 = { m, vx: s.vx, vy: s.vy, puff: 0, fast, rocket: s.rocket, y, trail: takeTrail() };
         m.castShadow = true; scene.add(m); shells.set(s.id, o2);
-        muzzle(x, z, ang);
+        muzzle(x, y, z, ang);
         tanks.get(s.owner)?.model.fire();
-      } else if (Math.sign(o2.vx) !== Math.sign(s.vx) || Math.sign(o2.vy) !== Math.sign(s.vy)) sparks(x, z);
+      } else if (Math.sign(o2.vx) !== Math.sign(s.vx) || Math.sign(o2.vy) !== Math.sign(s.vy)) bounce(x, o2.y, z, ang, fast);
       o2.vx = s.vx; o2.vy = s.vy;
-      o2.m.position.set(x, gun.height, z);
+      o2.m.position.set(x, o2.y, z);
       o2.m.rotation.y = -ang;
-      const G = fast ? GLOW.fast : GLOW.shell;
-      halos.add(x, gun.height, z, G.halo, fast ? lampCol.fast : lampCol.shell, fast ? 0.8 : 0.45);
-      spot(x, z, G.spot, fast ? lampCol.fast : lampCol.shell, G.strength);
-      if (fast && nFlame < FL.pool) {
-        const len = (s.rocket ? SHELL.rocketLength : SHELL.length) * 0.5 - 0.04, fl = 0.85 + 0.3 * Math.sin(clock * 55 + s.id * 1.7);
-        flames.setMatrixAt(nFlame, M.compose(V.set(x - Math.cos(ang) * len, gun.height, z - Math.sin(ang) * len), Q.setFromAxisAngle(UP, -ang), S2.set(FL.length * fl, 1, FL.width)));
-        flames.setColorAt(nFlame++, C.setRGB(FL.strength, FL.strength, FL.strength));
+      const half = (s.rocket ? SHELL.rocketLength : SHELL.length) * 0.5;
+      if (o2.trail) writeTrail(o2.trail, x - ux * half * 0.9, z - uz * half * 0.9, o2.y, ux, uz, fast, s.rocket);
+      if (fast) { // only the fast ones glow
+        halos.add(x, o2.y, z, GLOW.fast.halo, lampCol.fast, 0.7);
+        spot(x, z, GLOW.fast.spot, lampCol.fast, GLOW.fast.strength);
+        if (nFlame < FL.pool) {
+          const len = half - 0.04, fl = 0.85 + 0.3 * Math.sin(clock * 55 + s.id * 1.7);
+          flames.setMatrixAt(nFlame, M.compose(V.set(x - ux * len, o2.y, z - uz * len), Q.setFromAxisAngle(UP, -ang), S2.set(FL.length * fl, 1, FL.width)));
+          flames.setColorAt(nFlame++, C.setRGB(FL.strength, FL.strength, FL.strength));
+        }
       }
-      // rockets only drop one tiny smoke dot every now and then
+      // rockets also drop a soft smoke dot every now and then, on top of the streak
       if (s.rocket && dt > 0 && (o2.puff += dt) >= FX.rocketPuff.gap) {
         o2.puff = 0;
-        smoke.spawn(x - Math.cos(ang) * 0.3, gun.height, z - Math.sin(ang) * 0.3, 0, 0.1, 0, FX.rocketPuff.life, FX.rocketPuff.size, FX.rocketPuff.size * FX.rocketPuff.grow, '#9a9086', '#e2dacd', FX.rocketPuff.alpha, -0.05, 1.2);
+        smoke.spawn(x - ux * 0.3, o2.y, z - uz * 0.3, 0, 0.1, 0, FX.rocketPuff.life, FX.rocketPuff.size, FX.rocketPuff.size * FX.rocketPuff.grow, '#9a9086', '#e2dacd', FX.rocketPuff.alpha, -0.05, 1.2);
       }
     }
     if (nFlame || shownFlames) { flames.count = nFlame; flames.instanceMatrix.needsUpdate = true; flames.instanceColor!.needsUpdate = true; }
     shownFlames = nFlame;
-    // a shell that is gone (hit, popped, shot down) flies apart
-    for (const [id, o2] of shells) if (!live.has(id)) { shellBreak(o2.m.position.x, o2.m.position.y, o2.m.position.z, o2.vx, o2.vy, o2.rocket); scene.remove(o2.m); shells.delete(id); }
+    // a shell that is gone (hit, popped, shot down) flies apart and its streak with it; when frozen (a round ended) it just vanishes
+    for (const [id, o2] of shells) if (!live.has(id)) { if (!o.freeze) shellBreak(o2.m.position.x, o2.m.position.y, o2.m.position.z, o2.vx, o2.vy, o2.rocket); if (o2.trail) dropTrail(o2.trail); scene.remove(o2.m); shells.delete(id); }
+    if (freeTrails.length < TR.pool || trailDirty) { trailPosA.needsUpdate = trailColA.needsUpdate = true; trailDirty = false; }
 
     // mines: the lamp blinks (a hot, quicker and redder blink in the last seconds of the fuse), with halo and floor spot
     for (let i = 0; i < w.mines.length; i++) {
@@ -983,7 +1147,9 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
       const k = `${Math.round(b.x)}:${Math.round(b.y)}:${b.big ? 1 : 0}`;
       if (seenBooms.has(k)) continue;
       seenBooms.set(k, clock + 1);
-      burst(SX(b.x), SZ(b.y), b.big, !b.big && goneAt.has(Math.floor(b.y / T) * COLS + Math.floor(b.x / T)));
+      const cartonBurst = !b.big && goneAt.has(Math.floor(b.y / T) * COLS + Math.floor(b.x / T));
+      burst(SX(b.x), SZ(b.y), b.big, cartonBurst);
+      if (b.big) hurtBoxes(w, b.x / T, b.y / T, CARTON_DAMAGE.blast); else if (cartonBurst) hurtBoxes(w, b.x / T, b.y / T, CARTON_DAMAGE.neighbour);
     }
     for (const [k, until] of seenBooms) if (until < clock) seenBooms.delete(k);
     for (const [k, until] of goneAt) if (until < clock) goneAt.delete(k);
@@ -1002,10 +1168,10 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
     for (const list of [w.tracks, spins]) for (const m of list) {
       const age = (w.t - m.t) / TRACKS.fade;
       if (age >= 1 || age < 0 || n > TRACK_MAX - 2) continue;
-      const ux = Math.cos(m.a), uz = Math.sin(m.a), k = TRACKS.strength * (1 - age) ** 1.4;
+      const ux = Math.cos(m.a), uz = Math.sin(m.a), k = TRACKS.strength * (1 - age) ** 1.4, bk = markScale(m, w), off = trackOff * bk;
       Q.setFromAxisAngle(UP, -m.a).multiply(flat);
       for (const side of [-1, 1]) {
-        tracks.setMatrixAt(n, M.compose(V.set(SX(m.x) - uz * trackOff * side, 0.004, SZ(m.y) + ux * trackOff * side), Q, S1));
+        tracks.setMatrixAt(n, M.compose(V.set(SX(m.x) - uz * off * side, 0.004, SZ(m.y) + ux * off * side), Q, S2.set(bk, bk, 1)));
         tracks.setColorAt(n++, C.setRGB(k * TRACKS.tint[0], k * TRACKS.tint[1], k * TRACKS.tint[2]));
       }
     }
@@ -1079,7 +1245,7 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
     if (o.aim && !o.aim.from) for (const r of bounceRings) r.visible = false;
     aimDots.pts.visible = nDots > 0;
 
-    if (dt > 0) { glow.update(dt); smoke.update(dt); updateWaves(dt); updateChunks(dt); updateBalls(dt); fragNose.update(dt); fragBody.update(dt); } // (frozen: all of it stands)
+    if (dt > 0) { glow.update(dt); smoke.update(dt); updateWaves(dt); updateChunks(dt); updateBalls(dt); fragNose.update(dt); fragBody.update(dt); fragPlate.update(dt); updateSparks(dt); } // (frozen: all of it stands)
     updateFlashes(dt);
     halos.flush(); flushSpots();
     gainU.value = bloomOn ? POST.glowGain : 1;
@@ -1096,7 +1262,7 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
     composer?.dispose();
     chunkMesh.dispose();
     for (const m of blastLights) scene.remove(m.l);
-    walls.dispose(); boxes.forEach((m) => m.dispose()); cutter.dispose(); shaftWall.dispose(); shaftGround.dispose(); holeRims.dispose(); tracks.dispose(); scorch.dispose(); scraps.dispose();
+    blocks.forEach((m) => m.dispose()); boxes.forEach((m) => m.dispose()); cutter.dispose(); shaftWall.dispose(); shaftGround.dispose(); holeRims.dispose(); tracks.dispose(); scorch.dispose(); scraps.dispose();
     renderer.dispose();
     renderer.forceContextLoss();
     cv.remove();
@@ -1104,19 +1270,21 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
   return { render, pick, unitsPerPx, reset() { started = false; wipe(); }, dispose };
 }
 
-/** Pictures of every tank kind for the enemy list, rendered once with the same models and light. */
+/** Pictures of every tank kind for the enemy list, rendered once with the same models and light: the tank in a three-quarter pose on a plain light backdrop with a soft
+ *  shadow, filling about three quarters of the picture (the boss is framed bigger so it fits the same way). The pictures are square, `2 × px` pixels wide (sharp when shown at `px`). */
 export async function tankPictures(kinds: Kind[], px = 128): Promise<Record<string, string>> {
+  const size = Math.round(px * 2);
   const host = document.createElement('div');
-  host.style.cssText = `position:fixed;left:-9999px;top:0;width:${px * 2}px;height:${px * 2}px`;
+  host.style.cssText = `position:fixed;left:-9999px;top:0;width:${size}px;height:${size}px`;
   document.body.appendChild(host);
   const out: Record<string, string> = {};
   try {
-    const view = await createView(host, { post: false, lite: true });
+    const view = await createView(host, { post: false, lite: true, picture: true });
     for (const k of kinds) {
       const letter = Object.entries(KIND_OF).find(([, v]) => v === k)?.[0] ?? 'b';
       const w = newWorld(0, [], [], Math.random, Array.from({ length: ROWS }, (_, y) => (y === 6 ? '.........' + letter + '..........' : '....................')));
-      for (const t of w.tanks) { t.body = -0.45; t.turret = -0.85; t.seen = 1; }
-      view.render(w, { focus: { x: 9.5 * T, y: 6.3 * T, w: T * 2.1 } });
+      for (const t of w.tanks) { t.kind = k; t.body = PICTURE.body; t.turret = PICTURE.body + PICTURE.turret; t.seen = 1; }
+      view.render(w, { focus: { x: 9.5 * T, y: (6.5 - PICTURE.lift) * T, w: T * PICTURE.span * (k === 'boss' ? BOSS_R / TANK_R : 1) } });
       out[k] = (host.querySelector('canvas') as HTMLCanvasElement).toDataURL('image/png');
     }
     view.dispose();

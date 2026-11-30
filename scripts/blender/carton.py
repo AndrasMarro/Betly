@@ -1,6 +1,8 @@
 # Zerstörbare Pappkartons für das Panzer-Diorama -> src/assets/tanks/carton.glb
 # Vier Varianten in einer Datei: carton_a (1x1, Band über den Deckel), carton_b (1x1, Kreuzband + Stempel),
-# carton_long (2x1, Längsband + Versandetikett), carton_big (2x2, H-Band, Etikett, Stempel, eingedrückte Kante).
+# carton_long (2x1, Längsband + Versandetikett), carton_big (2x2, H-Band, Etikett, Stempel, eingedrückte Kante),
+# dazu Schadensvarianten: carton_dented (Deckelecke eingedrückt, Knautschfalte, Band löst sich), carton_stained (Wasser-/Ölfleck,
+# Ausbleichung, schräges geflicktes Band), carton_torn (Ecke aufgerissen, dunkle Innenseite, Russ), carton_stack (zwei Kartons gestapelt).
 # Masse in Kacheln (Blender Z-up, Ursprung = Mitte der Grundfläche auf Z = 0, lange Seite = +X), Fase 0.03.
 # Wellpappe wird prozedural gebacken (Poly Haven hat keine Karton-Texturen): Kraftpapier-Fasern, Flecken, senkrechte Wellen,
 # Klappen-Knick, Deckelfuge, gedruckter Stempel und Etikett. Alle Kartons teilen EINEN 1024er-Atlas (Albedo + Tangenten-Normal).
@@ -12,11 +14,12 @@ import os
 import bmesh
 import bpy
 import numpy as np
+from mathutils import Vector
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 OUT = os.path.join(ROOT, 'src/assets/tanks/carton.glb')
 BEVEL, LIFT = 0.03, 0.002
-TEX = 1024
+TEX = 1024  # ponytail: wächst auf 2048, wenn die Texeldichte für 8 Varianten nicht reicht
 HW = 0.113  # halbe Bandbreite (0.24 * 0.94 / 2)
 
 # lineare Werte (Blender): ergeben im sRGB-Bild ein sattes Kraftpapier-Braun um #b5844e
@@ -42,6 +45,22 @@ VARIANTS = [
                  dict(along='x', hw=0.14, c0=0.0, slope=0.0, tails=None, span=(-0.37, 0.37))],
          decals=[('label', ('y', -1), -0.5, 0.55, 0.36, 0.27), ('stamp', ('y', -1), 0.5, 0.55, 0.3, 0.3),
                  ('stamp', ('x', 1), -0.2, 0.55, 0.3, 0.3)]),
+    # Schadensvarianten. cdent = (Ecke x, Ecke y, Tiefe), fold = Knautschfalte vorn, torn = Ecke (+X,-Y) aufgerissen,
+    # peel = Band löst sich am 'lo'/'hi'-Ende, cut_lo/cut_hi = Band endet flach (zweites Stück beginnt)
+    dict(name='carton_dented', sx=0.94, sy=0.94, h=1.15, seam='x', flap=-0.007, off=(5.3, 2.2, 0.7), cdent=(1, -1, 0.17), fold=True,
+         strips=[dict(along='y', hw=0.105, c0=-0.02, slope=0.05, tails=(0.2, 0.2), peel='lo')], decals=[]),
+    dict(name='carton_stained', sx=0.94, sy=0.94, h=1.2, seam='y', flap=-0.006, off=(8.4, 4.1, 2.3), bleach=True,
+         stains=[('water', (0.16, -0.47, 0.62), 0.36), ('water', (-0.25, -0.12, 1.2), 0.22), ('oil', (-0.28, -0.47, 0.2), 0.17)],
+         strips=[dict(along='y', hw=0.11, c0=0.08, slope=0.17, tails=(0.2, 0.2), cut_hi=0.05),
+                 dict(along='y', hw=0.1, c0=0.03, slope=0.17, tails=(0.2, 0.2), cut_lo=-0.1, lift=0.0015)],
+         decals=[]),
+    dict(name='carton_torn', sx=0.94, sy=0.94, h=1.1, seam='x', flap=-0.006, off=(1.9, 9.3, 3.7), torn=True,
+         strips=[dict(along='y', hw=0.1, c0=-0.2, slope=0.04, tails=(0.2, 0.2))], decals=[]),
+    dict(name='carton_stack', sx=0.94, sy=0.94, h=1.14, off=(6.2, 1.1, 4.4), decals=[],
+         parts=[dict(sx=0.94, sy=0.94, h=0.62, seam='x', flap=-0.006, z0=0.0, rot=0.0, dx=0.0, dy=0.0,
+                     strips=[dict(along='y', hw=0.1, c0=0.0, slope=0.04, tails=(0.17, 0.17))]),
+                dict(sx=0.78, sy=0.74, h=0.52, seam='y', flap=-0.006, z0=0.62, rot=m.radians(8), dx=0.02, dy=0.03,
+                     strips=[dict(along='x', hw=0.09, c0=0.03, slope=-0.04, tails=(0.15, 0.15))])]),
 ]
 
 # ---------- eigene Szene, die Szene des Nutzers bleibt unberührt ----------
@@ -67,57 +86,173 @@ def link(name, bm):
     return ob
 
 
-# ---------- Karton: Würfel mit Fase, Deckelfuge, minimal verschieden hohe Klappen, optional eingedrückte Kante ----------
-def make_box(v):
-    sx, sy, h = v['sx'], v['sy'], v['h']
+# ---------- Karton: Würfel mit Fase, Deckelfuge, minimal verschieden hohe Klappen, optional Schäden ----------
+def smooth(t):
+    t = max(0.0, min(1.0, t))
+    return t * t * (3 - 2 * t)
+
+
+def box_bm(p):
+    sx, sy, h = p['sx'], p['sy'], p['h']
     bm = bmesh.new()
     bmesh.ops.create_cube(bm, size=1.0)
-    for p in bm.verts:
-        p.co.x *= sx
-        p.co.y *= sy
-        p.co.z = (p.co.z + 0.5) * h
+    for q in bm.verts:
+        q.co.x *= sx
+        q.co.y *= sy
+        q.co.z = (q.co.z + 0.5) * h
     bmesh.ops.bevel(bm, geom=bm.edges[:], offset=BEVEL, segments=2, affect='EDGES', profile=0.5)
     bm.faces.ensure_lookup_table()
     bmesh.ops.delete(bm, geom=[f for f in bm.faces if f.normal.z < -0.9 and f.calc_center_median().z < 1e-5], context='FACES_ONLY')
-    cut = [(1, 0, 0), (0, 1, 0)][v['seam'] == 'y']
+    cut = [(1, 0, 0), (0, 1, 0)][p['seam'] == 'y']
     cuts = [((0, 0, 0), cut)]
-    if v.get('dent'):
+    if p.get('dent'):
         cuts.append(((sx / 2 - 0.17, 0, 0), (1, 0, 0)))  # Rampe zur eingedrückten +X-Kante
+    if p.get('cdent'):  # Zusatzschnitte, damit die Ecke weich eingedrückt werden kann
+        gx, gy, _ = p['cdent']
+        cx, cy = gx * sx / 2, gy * sy / 2
+        cuts += [((cx - gx * 0.16, 0, 0), (1, 0, 0)), ((cx - gx * 0.32, 0, 0), (1, 0, 0)),
+                 ((0, cy - gy * 0.16, 0), (0, 1, 0)), ((0, cy - gy * 0.32, 0), (0, 1, 0)),
+                 ((0, 0, h - 0.12), (0, 0, 1)), ((0, 0, h - 0.26), (0, 0, 1))]
+    FK, FC = 0.3, 0.52  # Knautschfalte: schräge Linie z = FC + FK*x, drei Schnitte
+    fn = m.hypot(FK, 1.0)
+    if p.get('fold'):
+        cuts += [((0, 0, FC + dc), (-FK / fn, 0, 1 / fn)) for dc in (-0.04, 0.0, 0.04)]
+    tear = None
+    if p.get('torn'):
+        s0, k = 0.56, 0.8  # Riss: Ecke (+X,-Y) mit s = x - y > s0, darunter schräg abfallend z + k*s > z0 entfernt
+        z0 = h - 0.2 + k * s0
+        tear = (s0, k, z0)
+        kn = m.hypot(k, 1.0)
+        cuts += [((s0 / 2, -s0 / 2, 0), (1, -1, 0)), ((0, 0, z0), (k / kn, -k / kn, 1 / kn)),
+                 ((0, 0, h - 0.3), (0, 0, 1))]
     for co, no in cuts:
         bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=co, plane_no=no, dist=1e-4)
-    ai = 0 if v['seam'] == 'x' else 1
-    for p in bm.verts:
-        t = (p.co.z - (h - BEVEL)) / BEVEL
-        if t > -0.01 and p.co[ai] > 1e-4:
-            p.co.z += v['flap'] * min(t, 1.0)  # eine Klappe etwas tiefer
-        if v.get('dent') and p.co.x > sx / 2 - 0.1 and t > -0.01:
-            p.co.z -= v['dent'] * min(t, 1.0)
+    if tear:
+        s0, k, z0 = tear
+        bm.faces.ensure_lookup_table()
+        gone = []
+        for f in bm.faces:
+            c = f.calc_center_median()
+            sc = c.x - c.y
+            if sc > s0 + 1e-3 and c.z + k * sc > z0 + 1e-3:
+                gone.append(f)
+        bmesh.ops.delete(bm, geom=gone, context='FACES')
+        rng = np.random.default_rng(11)
+        for q in bm.verts:  # ausgefranster Rand: Randpunkte oberhalb des unteren Rands leicht verschieben
+            if q.is_boundary and q.co.z > h - 0.7:
+                q.co += Vector(rng.uniform(-0.022, 0.022, 3))
+                q.co.z = min(q.co.z, h)
+                q.co.x, q.co.y = max(-sx / 2, min(sx / 2, q.co.x)), max(-sy / 2, min(sy / 2, q.co.y))
+    ai = 0 if p['seam'] == 'x' else 1
+    for q in bm.verts:
+        t = (q.co.z - (h - BEVEL)) / BEVEL
+        if t > -0.01 and q.co[ai] > 1e-4:
+            q.co.z += p['flap'] * min(t, 1.0)  # eine Klappe etwas tiefer
+        if p.get('dent') and q.co.x > sx / 2 - 0.1 and t > -0.01:
+            q.co.z -= p['dent'] * min(t, 1.0)
+    if p.get('cdent'):
+        gx, gy, dep = p['cdent']
+        cx, cy = gx * sx / 2, gy * sy / 2
+        for q in bm.verts:
+            w = smooth(1 - m.hypot(q.co.x - cx, q.co.y - cy) / 0.4) * smooth((q.co.z - (h - 0.3)) / 0.3)
+            if w > 0:
+                q.co.z -= dep * w
+                q.co.x -= gx * 0.07 * w
+                q.co.y -= gy * 0.07 * w
+    if p.get('fold'):
+        for q in bm.verts:
+            if q.co.y < -sy / 2 + 0.05 and abs(-FK * q.co.x + q.co.z - FC) < 2e-3:
+                q.co.y += 0.04 * max(0.0, 1 - abs(q.co.x + 0.15) / 0.3)  # Falte drückt nach innen
     bm.normal_update()
-    return link(v['name'], bm)  # flach schattiert: kantiger Karton, Fasen fangen das Licht
+    return bm
+
+
+def place(bm, p):
+    c, s = m.cos(p.get('rot', 0.0)), m.sin(p.get('rot', 0.0))
+    for q in bm.verts:
+        x, y = q.co.x, q.co.y
+        q.co.x = c * x - s * y + p.get('dx', 0.0)
+        q.co.y = s * x + c * y + p.get('dy', 0.0)
+        q.co.z += p.get('z0', 0.0)
+
+
+def merge(bms):
+    out = bms[0]
+    for b in bms[1:]:
+        tmp = bpy.data.meshes.new('tmp')
+        b.to_mesh(tmp)
+        b.free()
+        out.from_mesh(tmp)
+        bpy.data.meshes.remove(tmp)
+    return out
+
+
+def parts_of(v):
+    return v.get('parts') or [v]
+
+
+def make_box(v):
+    bms = []
+    for p in parts_of(v):
+        b = box_bm(p)
+        place(b, p)
+        bms.append(b)
+    ob = link(v['name'], merge(bms))  # flach schattiert: kantiger Karton, Fasen fangen das Licht
+    if v.get('torn'):  # Wandstärke: Innenseite (Material 2) und Rissrand mit sichtbarer Wellenlage (Material 1)
+        mats = [bpy.data.materials.new(f'tmp_{i}') for i in range(3)]
+        for mt in mats:
+            ob.data.materials.append(mt)
+        md = ob.modifiers.new('solid', 'SOLIDIFY')
+        md.thickness, md.offset, md.use_rim, md.use_even_offset = 0.03, -1.0, True, True
+        md.material_offset, md.material_offset_rim = 2, 1
+        for o in scene.objects:
+            o.select_set(o is ob)
+        bpy.context.view_layer.objects.active = ob
+        bpy.ops.object.modifier_apply(modifier='solid')
+        idx = np.array([pl.material_index for pl in ob.data.polygons])
+        att = ob.data.color_attributes.new('mask', 'FLOAT_COLOR', 'CORNER')
+        buf = np.zeros((len(ob.data.loops), 4), np.float32)
+        for pl in ob.data.polygons:
+            for li in pl.loop_indices:
+                buf[li] = (float(pl.material_index == 1), float(pl.material_index == 2), 0, 1)
+        att.data.foreach_set('color', buf.ravel())
+        ob.data.materials.clear()
+        for mt in mats:
+            bpy.data.materials.remove(mt)
+    return ob
 
 
 # ---------- Klebeband: Streifen mit leichter Schräge, Laschen an den Wänden ----------
-def make_tape(v):
-    sx, sy, h = v['sx'], v['sy'], v['h']
-    seam_ai = 0 if v['seam'] == 'x' else 1
+def tape_bm(p, bm, uvl):
+    sx, sy, h = p['sx'], p['sy'], p['h']
+    seam_ai = 0 if p['seam'] == 'x' else 1
     half_seam = (sx, sy)[seam_ai] / 2 - BEVEL
-    bm = bmesh.new()
-    uvl = bm.loops.layers.uv.new('UVMap')
 
     def flap_dz(x, y):  # Höhe der Deckelfläche an dieser Stelle (Klappe sinkt linear von der Fuge zum Rand)
         s = (x, y)[seam_ai]
-        return v['flap'] * min(s, half_seam) / half_seam if s > 0 else 0.0
+        return p['flap'] * min(s, half_seam) / half_seam if s > 0 else 0.0
 
-    for st in v['strips']:
+    for st in p['strips']:
         ax = st['along']
         half = (sx if ax == 'x' else sy) / 2
         e, tz = half + LIFT, h + LIFT + st.get('lift', 0.0)
-        pts = []  # (t, z, ist_oben)
         if st.get('span'):
             pts = [(st['span'][0], tz, 1), (st['span'][1], tz, 1)]
         else:
             lo, hi = st['tails']
-            pts = [(-e, h - lo, 0), (-e, tz - BEVEL, 0), (-half + BEVEL, tz, 1), (half - BEVEL, tz, 1), (e, tz - BEVEL, 0), (e, h - hi, 0)]
+            hi_peel = [(half - 0.24, tz, 1), (half - 0.12, tz + 0.03, 1), (half - 0.02, tz + 0.065, 1)]  # Lasche steht hoch, bleibt in der Kachel
+            if st.get('peel') == 'lo':
+                pts = [(-t, z, f) for t, z, f in reversed(hi_peel)] + [(half - BEVEL, tz, 1), (e, tz - BEVEL, 0), (e, h - hi, 0)]
+            else:
+                pts = []
+                if st.get('cut_lo') is None:
+                    pts += [(-e, h - lo, 0), (-e, tz - BEVEL, 0), (-half + BEVEL, tz, 1)]
+                else:
+                    pts += [(st['cut_lo'], tz, 1)]
+                if st.get('cut_hi') is None:
+                    pts += [(half - BEVEL, tz, 1), (e, tz - BEVEL, 0), (e, h - hi, 0)]
+                else:
+                    pts += [(st['cut_hi'], tz, 1)]
         rows, run = [], 0.0
         for i, (t, z, top) in enumerate(pts):
             if i:
@@ -137,7 +272,16 @@ def make_tape(v):
         bmesh.ops.recalc_face_normals(bm, faces=faces)
         if faces[len(faces) // 2].normal.z < 0:  # Deckelstück muss nach oben zeigen
             bmesh.ops.reverse_faces(bm, faces=faces)
-    return link(v['name'] + '_tape', bm)
+
+
+def make_tape(v):
+    out = []
+    for p in parts_of(v):
+        bm = bmesh.new()
+        tape_bm(p, bm, bm.loops.layers.uv.new('UVMap'))
+        place(bm, p)
+        out.append(bm)
+    return link(v['name'] + '_tape', merge(out))
 
 
 # ---------- Stempel und Etikett als kleine Bilder (nur fürs Backen) ----------
@@ -227,11 +371,27 @@ def bake_material(v, decal_imgs):
     L.new(math('MULTIPLY', math('ADD', sep.outputs['X'], sep.outputs['Y']), 14.0), comb.inputs['X'])
     L.new(comb.outputs[0], wave.inputs['Vector'])
 
-    # Linien: Klappen-Knick an den Seiten und Deckelfuge
-    crease_z = h - 0.075 * h
-    crease = math('MULTIPLY', math('LESS_THAN', math('ABSOLUTE', math('SUBTRACT', Z, crease_z)), 0.004), math('LESS_THAN', Z, h - 0.01))
-    seam = math('MULTIPLY', math('LESS_THAN', math('ABSOLUTE', X if v['seam'] == 'x' else Y), 0.005), math('GREATER_THAN', Z, h - 0.02))
-    lines = math('MAXIMUM', crease, seam)
+    # Linien: Klappen-Knick an den Seiten und Deckelfuge, je Teil in dessen lokalen Koordinaten (Stapel: gedrehter oberer Karton)
+    def local(p):
+        if not (p.get('rot') or p.get('dx') or p.get('dy') or p.get('z0')):
+            return X, Y, Z
+        c, sn = m.cos(p['rot']), m.sin(p['rot'])
+        ax, ay = math('SUBTRACT', X, p['dx']), math('SUBTRACT', Y, p['dy'])
+        return (math('ADD', math('MULTIPLY', ax, c), math('MULTIPLY', ay, sn)),
+                math('SUBTRACT', math('MULTIPLY', ay, c), math('MULTIPLY', ax, sn)), math('SUBTRACT', Z, p['z0']))
+
+    def part_lines(p):
+        lx, ly, lz = local(p)
+        ph = p['h']
+        crease = math('MULTIPLY', math('LESS_THAN', math('ABSOLUTE', math('SUBTRACT', lz, ph - 0.075 * ph)), 0.004), math('LESS_THAN', lz, ph - 0.01))
+        seam = math('MULTIPLY', math('LESS_THAN', math('ABSOLUTE', lx if p['seam'] == 'x' else ly), 0.005), math('GREATER_THAN', lz, ph - 0.02))
+        return math('MAXIMUM', crease, seam)
+
+    pl = parts_of(v)
+    lines = part_lines(pl[0])
+    if len(pl) > 1:  # Stapel: unten gilt unterhalb der Trennhöhe, oben darüber
+        zs = pl[1]['z0']
+        lines = math('MAXIMUM', math('MULTIPLY', lines, math('LESS_THAN', Z, zs)), math('MULTIPLY', part_lines(pl[1]), math('GREATER_THAN', Z, zs)))
 
     ramp = N.new('ShaderNodeValToRGB')
     ramp.color_ramp.elements[0].color = KRAFT_DARK
@@ -239,9 +399,10 @@ def bake_material(v, decal_imgs):
     fib = math('ADD', math('ADD', math('MULTIPLY', noise.outputs['Fac'], 0.9), math('MULTIPLY', wave.outputs['Fac'], 0.18)), math('MULTIPLY', blot.outputs['Fac'], 0.5))
     L.new(math('SUBTRACT', fib, 0.3), ramp.inputs['Fac'])
 
-    def mix(fac, a, b):
+    def mix(fac, a, b, blend='MIX'):
         mx = N.new('ShaderNodeMix')
         mx.data_type = 'RGBA'
+        mx.blend_type = blend
         L.new(fac, mx.inputs['Factor'])
         if isinstance(a, tuple):
             mx.inputs['A'].default_value = a
@@ -268,6 +429,43 @@ def bake_material(v, decal_imgs):
         ti.extension = 'CLIP'
         L.new(c2.outputs[0], ti.inputs['Vector'])
         col = mix(math('MULTIPLY', ti.outputs['Alpha'], slab), col, ti.outputs['Color'])
+
+    def mr(val, a, b, c=0.0, d=1.0):  # weiche Abbildung a..b -> c..d (auch umgekehrt)
+        n = N.new('ShaderNodeMapRange')
+        n.interpolation_type, n.clamp = 'SMOOTHSTEP', True
+        L.new(val, n.inputs['Value'])
+        for key, x in zip(('From Min', 'From Max', 'To Min', 'To Max'), (a, b, c, d)):
+            n.inputs[key].default_value = x
+        return n.outputs['Result']
+
+    def dist(c):
+        n = N.new('ShaderNodeVectorMath')
+        n.operation = 'DISTANCE'
+        L.new(tc.outputs['Object'], n.inputs[0])
+        n.inputs[1].default_value = c
+        # unregelmässiger Rand: Abstand mit den grossen Flecken verzerrt
+        return math('ADD', n.outputs['Value'], math('MULTIPLY', math('SUBTRACT', blot.outputs['Fac'], 0.5), 0.3))
+
+    if v.get('bleach'):  # sonnengebleicht: oben und auf einer Seite blasser und gelblicher
+        amount = mr(math('ADD', math('ADD', math('MULTIPLY', X, 0.6), math('MULTIPLY', Z, 0.5)), math('MULTIPLY', blot.outputs['Fac'], 0.5)), 0.5, 1.15, 0.0, 0.8)
+        col = mix(amount, col, (0.62, 0.46, 0.27, 1))
+    for kind, c, r in v.get('stains', []):
+        d = dist(c)
+        if kind == 'water':  # Wasserfleck: leicht dunkle Fläche mit dunklem Rand
+            col = mix(math('MULTIPLY', mr(d, r, r * 0.75), 0.55), col, (0.62, 0.5, 0.4, 1), 'MULTIPLY')
+            col = mix(math('MULTIPLY', mr(math('ABSOLUTE', math('SUBTRACT', d, r * 0.93)), 0.05, 0.0), 0.9), col, (0.34, 0.25, 0.18, 1), 'MULTIPLY')
+        else:  # Ölfleck: fast schwarzbraun, weicher Rand
+            col = mix(math('MULTIPLY', mr(d, r, r * 0.45), 0.92), col, (0.016, 0.011, 0.007, 1))
+    if v.get('torn'):  # Russ um den Riss, Innenseite dunkel, Rissrand = freigelegte Wellenlage (Streifen)
+        att = N.new('ShaderNodeAttribute')
+        att.attribute_name = 'mask'
+        sp = N.new('ShaderNodeSeparateColor')
+        L.new(att.outputs['Color'], sp.inputs[0])
+        stripes = math('ADD', math('MULTIPLY', math('SINE', math('MULTIPLY', math('ADD', X, Y), 150.0)), 0.5), 0.5)
+        col = mix(sp.outputs['Red'], col, mix(stripes, (0.06, 0.03, 0.01, 1), (0.34, 0.19, 0.07, 1)))
+        col = mix(math('MULTIPLY', sp.outputs['Green'], 0.9), col, (0.045, 0.024, 0.012, 1))
+        near = dist((0.47, -0.47, v['h'] - 0.1))
+        col = mix(math('MULTIPLY', mr(near, 1.0, 0.2), math('ADD', 0.6, math('MULTIPLY', noise.outputs['Fac'], 0.7))), col, (0.012, 0.01, 0.009, 1))
     L.new(col, cb.inputs['Base Color'])
     cb.inputs['Roughness'].default_value = 0.9
 
@@ -349,6 +547,8 @@ L.new(nm.outputs['Normal'], cb.inputs['Normal'])
 final = []
 for v in VARIANTS:
     b, t = boxes[v['name']], tapes[v['name']]
+    if 'mask' in b.data.color_attributes:  # nur fürs Backen
+        b.data.color_attributes.remove(b.data.color_attributes['mask'])
     b.data.materials.append(cm)
     for o in scene.objects:
         o.select_set(o in (b, t))
@@ -360,9 +560,10 @@ for v in VARIANTS:
 # ---------- Export ----------
 for o in scene.objects:
     o.select_set(o in final)
+print('export scene', bpy.context.scene.name)
 bpy.ops.export_scene.gltf(filepath=OUT, export_format='GLB', use_selection=True, export_apply=True, export_yup=True,
                           export_cameras=False, export_lights=False, export_image_format='JPEG', export_jpeg_quality=75,
-                          export_tangents=False)
+                          export_tangents=False, use_active_scene=True)
 for v, o in zip(VARIANTS, final):
     tris = sum(len(p.vertices) - 2 for p in o.data.polygons)
     zs = [p.co.z for p in o.data.vertices]
@@ -372,5 +573,6 @@ for v, o in zip(VARIANTS, final):
 print('carton', OUT, os.path.getsize(OUT), 'bytes')
 
 # nur Vorschau: Varianten nebeneinander (der Export ist schon geschrieben)
-for o, x in zip(final, (0, 1.8, 4.0, 7.0)):
+for o, (x, y) in zip(final, ((0, 0), (1.8, 0), (4.0, 0), (7.0, 0), (-1.0, -3.5), (1.0, -3.5), (3.0, -3.5), (5.0, -3.5))):
     o.location.x = x - 2.0 + (0.97 if o.name in ('carton_long', 'carton_big') else 0)
+    o.location.y = y

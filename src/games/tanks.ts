@@ -5,9 +5,11 @@
 import { PLAYER_PAINTS } from '../lib/tanks3d/theme.ts';
 export const T = 40, COLS = 20, ROWS = 14, AW = COLS * T, AH = ROWS * T;
 export const TANK_R = 15, SHELL_R = 4, MINE_R = 9, BLAST = 66;
+/** The boss tank: bigger body (collision radius in px) and how many hits it takes. */
+export const BOSS_R = 23, BOSS_HP = 6;
 
 export type Team = 'p' | 'e';
-export type Kind = 'player' | 'dummy' | 'rust' | 'patrol' | 'arrow' | 'sapper' | 'hunter' | 'sniper' | 'commander' | 'phantom' | 'shadow' | 'bot';
+export type Kind = 'player' | 'dummy' | 'rust' | 'patrol' | 'arrow' | 'sapper' | 'hunter' | 'sniper' | 'commander' | 'phantom' | 'shadow' | 'bot' | 'boss';
 type Spec = {
   speed: number; turn: number; cd: [number, number]; max: number; bounce: number; shell: number; rocket?: boolean;
   mines?: number; mineCd?: number; aim: 'direct' | 'lead' | 'bank'; move: 'still' | 'wander' | 'chase'; dodge?: boolean; stealth?: boolean; noise?: number;
@@ -24,25 +26,35 @@ export const SPEC: Record<Kind, Spec> = {
   sniper: { speed: 0, turn: 2.6, cd: [1.8, 2.8], max: 1, bounce: 2, shell: 320, rocket: true, aim: 'bank', move: 'still' },
   commander: { speed: 96, turn: 3.6, cd: [0.35, 0.8], max: 4, bounce: 1, shell: 195, mines: 2, mineCd: 5, aim: 'lead', move: 'chase', dodge: true },
   phantom: { speed: 78, turn: 2.8, cd: [0.9, 1.8], max: 2, bounce: 1, shell: 190, aim: 'lead', move: 'chase', dodge: true, stealth: true },
+  /** Boss of every fifth mission: big, slow, heavily armoured (BOSS_HP hits), fires bursts of shells and lays mines. */
+  boss: { speed: 38, turn: 1.4, cd: [0.35, 1.6], max: 4, bounce: 1, shell: 175, mines: 3, mineCd: 7, aim: 'lead', move: 'chase', noise: 0.08 },
   /** Versus opponent (not in the campaign): a quick, dodging hunter that also lays a few mines. */
   bot: { speed: 82, turn: 3, cd: [0.6, 1.2], max: 3, bounce: 1, shell: 190, mines: 2, mineCd: 6, aim: 'lead', move: 'chase', dodge: true },
   shadow: { speed: 128, turn: 4.2, cd: [0.5, 1.1], max: 3, bounce: 0, shell: 340, rocket: true, mines: 2, mineCd: 4, aim: 'lead', move: 'chase', dodge: true },
 };
-export const KIND_OF: Record<string, Kind> = { d: 'dummy', b: 'rust', g: 'patrol', t: 'arrow', y: 'sapper', r: 'hunter', s: 'sniper', p: 'commander', w: 'phantom', k: 'shadow' };
+export const KIND_OF: Record<string, Kind> = { B: 'boss', d: 'dummy', b: 'rust', g: 'patrol', t: 'arrow', y: 'sapper', r: 'hunter', s: 'sniper', p: 'commander', w: 'phantom', k: 'shadow' };
 export const NAMES: Record<Kind, [string, string]> = {
   player: ['Du', 'You'], dummy: ['Zielscheibe', 'Target'], rust: ['Rostlaube', 'Rust Bucket'], patrol: ['Patrouille', 'Patrol'], arrow: ['Pfeil', 'Dart'], sapper: ['Pionier', 'Sapper'],
-  hunter: ['Jäger', 'Hunter'], sniper: ['Scharfschütze', 'Marksman'], commander: ['Kommandant', 'Commander'], phantom: ['Phantom', 'Phantom'], shadow: ['Schatten', 'Shadow'], bot: ['Bot', 'Bot'],
+  hunter: ['Jäger', 'Hunter'], sniper: ['Scharfschütze', 'Marksman'], commander: ['Kommandant', 'Commander'], phantom: ['Phantom', 'Phantom'], shadow: ['Schatten', 'Shadow'], bot: ['Bot', 'Bot'], boss: ['Boss', 'Boss'],
 };
 
 export type Tank = {
   id: number; pid?: string; kind: Kind; team: Team; x: number; y: number; body: number; turret: number; alive: boolean;
   cool: number; mineCool: number; vx: number; vy: number; goal: { x: number; y: number }[]; think: number; want: number; aimOk: boolean;
   odo: number; seen: number; spawn: number; key: number;
+  /** Seconds of invulnerability left after a hit (boss). */
+  inv?: number;
   /** Lacquer key in TANK_PAINT (tanks3d/theme.ts) when it is not given by the kind: chosen player colours, versus bots. */
   paint?: string;
   /** Versus: the side (team index) this tank fights for; tanks of the same side are friends. Unset outside versus. */
   side?: number;
+  /** Hits left before it is destroyed (boss); unset = one hit. */
+  hp?: number;
 };
+/** Collision radius of a tank in px (the boss is bigger). */
+export const radiusOf = (t: { kind: Kind }) => (t.kind === 'boss' ? BOSS_R : TANK_R);
+/** Hits the boss of the nth boss mission takes (index of the boss mission, 0 = mission 5): one more every time, at most 9. */
+export const bossHp = (bossNo: number) => Math.min(9, BOSS_HP + Math.max(0, bossNo));
 export type Shell = { id: number; x: number; y: number; vx: number; vy: number; b: number; owner: number; team: Team; rocket: boolean; age: number; side?: number };
 export type Mine = { id: number; x: number; y: number; owner: number; team: Team; t: number; side?: number };
 export type Boom = { x: number; y: number; t: number; big: boolean };
@@ -83,7 +95,27 @@ export const MISSIONS: string[][] = [
   ['.........#..........', '..s......#......s...', '.........#..........', '...ccc...#...ccc....', '...c.c.......c.c....', '...ccc..k.k..ccc....', '..P......#..........', '...ccc..p.p..ccc....', '...c.c.......c.c....', '...ccc...#...ccc....', '.........#..........', '..w......#......w...', '.........#..........', '..Q......#..........'],
   ['....................', '..#######..#######..', '..#..k.........k.#..', '..#..............#..', '..#..##cccccc##..#..', '.....#........#.....', '..P..#..kppk..#.....', '.....#........#.....', '..#..##cccccc##..#..', '..#..............#..', '..#..w.........w.#..', '..#######..#######..', '....................', '..Q.................'],
 ];
-/** Missions after the 20th are built at random, harder every time. */
+/** Boss arenas: 'B' the boss, '?' the places for its escort (filled from the first, as many as the mission has). Aisles at least 2 tiles wide. */
+export const BOSS_ARENAS: string[][] = [
+  ['....................', '....................', '...##..........##...', '...#.....?......#...', '....................', '......c..?...?......', '..P...c.....B..?....', '......c..?...?......', '....................', '...#............#...', '...##..........##...', '....................', '....................', '..Q.................'],
+  ['....................', '...#................', '...#....?.........?.', '....................', '.......oo...cc......', '.......oo...cc...?..', '..P..............B..', '.......oo...cc...?..', '.......oo...cc......', '....................', '...#....?.........?.', '...#................', '....................', '..Q.................'],
+  ['....................', '.....##......##.....', '.....#..?.....#.....', '.........?..........', '..c..........c..?...', '....................', '..P.........B.......', '....................', '..c..........c..?...', '.........?..........', '.....#..?.....#.....', '.....##......##.....', '....................', '..Q.................'],
+];
+/** Every fifth mission (display number 5, 10, 15 ...) is a boss mission. `n` is the 0-based mission index. */
+export const isBossMission = (n: number) => n >= 0 && (n + 1) % 5 === 0;
+/** Which boss mission it is (0 for mission 5, 1 for mission 10, ...). */
+export const bossNo = (n: number) => Math.floor(n / 5);
+/** The 0-based mission index of the normal (non-boss) mission k: the bosses are slotted in after every fourth one. */
+export const missionOfNormal = (k: number) => k + Math.floor(k / 4);
+/** The normal mission number behind mission index n (n must not be a boss mission). */
+export const normalOf = (n: number) => n - Math.floor(n / 5);
+/** The boss arena of boss mission b: its escort grows (2, 3, 4, 5, then 6) and gets tougher with every boss. */
+export function bossMission(b: number): string[] {
+  const pool = b < 1 ? 'gt' : b < 2 ? 'yrs' : b < 3 ? 'rpw' : 'pwk', count = Math.min(6, 2 + b);
+  let i = 0;
+  return BOSS_ARENAS[b % BOSS_ARENAS.length].map((r) => r.replace(/\?/g, () => (i < count ? pool[i++ % pool.length] : '.')));
+}
+/** Normal missions after the 20th are built at random, harder every time. */
 export function genMission(n: number, rnd = Math.random): string[] {
   const g = Array.from({ length: ROWS }, () => Array(COLS).fill('.'));
   const put = (x: number, y: number, c: string) => { if (x >= 0 && y >= 0 && x < COLS && y < ROWS) { g[y][x] = c; g[ROWS - 1 - y][COLS - 1 - x] = c === 'c' || c === '#' || c === 'o' ? c : g[ROWS - 1 - y][COLS - 1 - x]; } };
@@ -101,7 +133,12 @@ export function genMission(n: number, rnd = Math.random): string[] {
   }
   return g.map((r) => r.join(''));
 }
-export const missionMap = (n: number, rnd = Math.random) => (n < MISSIONS.length ? MISSIONS[n] : genMission(n, rnd));
+/** The map of mission index n (0-based): every fifth one is a boss arena, the 20 hand-built missions fill the rest, then random ones. */
+export const missionMap = (n: number, rnd = Math.random) => {
+  if (isBossMission(n)) return bossMission(bossNo(n));
+  const k = normalOf(n);
+  return k < MISSIONS.length ? MISSIONS[k] : genMission(k, rnd);
+};
 export const enemyCount = (rows: string[]) => rows.join('').split('').filter((c) => KIND_OF[c]).length;
 /** Lives: 3 to start, one more for every 5 missions cleared. */
 export const bonusLife = (cleared: number) => cleared > 0 && cleared % 5 === 0;
@@ -133,15 +170,17 @@ export function newWorld(n: number, players: string[], gone: number[] = [], rnd 
   return w;
 }
 function mk(w: World, kind: Kind, team: Team, gx: number, gy: number, a: number, spawn: number): Tank {
-  return { id: w.seq++, kind, team, x: gx * T + T / 2, y: gy * T + T / 2, body: a, turret: a, alive: true, cool: team === 'p' ? 0 : 1 + Math.random(), mineCool: team === 'p' ? 0 : 2, vx: 0, vy: 0, goal: [], think: 0, want: a, aimOk: false, odo: 0, seen: 0, spawn, key: 0 };
+  const t: Tank = { id: w.seq++, kind, team, x: gx * T + T / 2, y: gy * T + T / 2, body: a, turret: a, alive: true, cool: team === 'p' ? 0 : 1 + Math.random(), mineCool: team === 'p' ? 0 : 2, vx: 0, vy: 0, goal: [], think: 0, want: a, aimOk: false, odo: 0, seen: 0, spawn, key: 0 };
+  if (kind === 'boss') t.hp = bossHp(bossNo(w.mission));
+  return t;
 }
 const cell = (w: World, x: number, y: number) => { const gx = Math.floor(x / T), gy = Math.floor(y / T); return gx < 0 || gy < 0 || gx >= COLS || gy >= ROWS ? '#' : w.grid[gy][gx]; };
 /** Blocks shells: tin blocks and crates. */
 export const hard = (w: World, x: number, y: number) => { const c = cell(w, x, y); return c === '#' || c === 'c'; };
 /** Blocks tanks: also holes. */
 const blocked = (w: World, x: number, y: number) => { const c = cell(w, x, y); return c === '#' || c === 'c' || c === 'o'; };
-function tankFits(w: World, x: number, y: number) {
-  const r = TANK_R - 1;
+function tankFits(w: World, x: number, y: number, rad = TANK_R) {
+  const r = rad - 1;
   return !blocked(w, x - r, y - r) && !blocked(w, x + r, y - r) && !blocked(w, x - r, y + r) && !blocked(w, x + r, y + r) && !blocked(w, x, y);
 }
 const ang = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -155,7 +194,7 @@ export function trace(w: World, x: number, y: number, a: number, bounces: number
     if (hard(w, nx, y)) { if (b-- <= 0) return null; vx = -vx; } else x = nx;
     const ny = y + vy;
     if (hard(w, x, ny)) { if (b-- <= 0) return null; vy = -vy; } else y = ny;
-    for (const t of w.tanks) if (t.alive && t.id !== skip && (x - t.x) ** 2 + (y - t.y) ** 2 < (TANK_R + 2) ** 2) return t;
+    for (const t of w.tanks) if (t.alive && t.id !== skip && (x - t.x) ** 2 + (y - t.y) ** 2 < (radiusOf(t) + 2) ** 2) return t;
   }
   return null;
 }
@@ -169,12 +208,12 @@ export function shellPath(w: World, x: number, y: number, a: number, bounces: nu
     if (hard(w, nx, y)) { if (b-- <= 0) break; vx = -vx; pts.push({ x, y }); } else x = nx;
     const ny = y + vy;
     if (hard(w, x, ny)) { if (b-- <= 0) break; vy = -vy; pts.push({ x, y }); } else y = ny;
-    if (w.tanks.some((t) => t.alive && t.id !== skip && (x - t.x) ** 2 + (y - t.y) ** 2 < (TANK_R + 2) ** 2)) break;
+    if (w.tanks.some((t) => t.alive && t.id !== skip && (x - t.x) ** 2 + (y - t.y) ** 2 < (radiusOf(t) + 2) ** 2)) break;
   }
   pts.push({ x, y });
   return pts;
 }
-const muzzle = (t: Tank) => ({ x: t.x + Math.cos(t.turret) * 24, y: t.y + Math.sin(t.turret) * 24 });
+const muzzle = (t: Tank) => ({ x: t.x + Math.cos(t.turret) * (radiusOf(t) + 9), y: t.y + Math.sin(t.turret) * (radiusOf(t) + 9) });
 
 function fire(w: World, t: Tank) {
   const s = SPEC[t.kind];
@@ -199,7 +238,7 @@ function explode(w: World, x: number, y: number) {
   w.scorch.push({ x, y, r: BLAST * 0.7 });
   w.events.push('boom');
   w.shake = Math.max(w.shake, 0.35);
-  for (const t of w.tanks) if (t.alive && (t.x - x) ** 2 + (t.y - y) ** 2 < (BLAST + TANK_R * 0.4) ** 2) kill(w, t);
+  for (const t of w.tanks) if (t.alive && (t.x - x) ** 2 + (t.y - y) ** 2 < (BLAST + radiusOf(t) * 0.4) ** 2) hit(w, t, 2, t.x, t.y);
   w.shells = w.shells.filter((s) => (s.x - x) ** 2 + (s.y - y) ** 2 > BLAST * BLAST);
   // cardboard crates inside the blast are gone
   for (let gy = 0; gy < ROWS; gy++) for (let gx = 0; gx < COLS; gx++) {
@@ -212,13 +251,27 @@ function explode(w: World, x: number, y: number) {
   w.mines = w.mines.filter((m) => !chain.includes(m));
   for (const m of chain) explode(w, m.x, m.y);
 }
+/** A hit of `n` points at (x, y). Ordinary tanks die at once; the boss (hp set) loses hp, flashes and is safe for a moment. Returns true when it was destroyed. */
+function hit(w: World, t: Tank, n: number, x: number, y: number) {
+  if (t.hp === undefined) { kill(w, t); return true; }
+  if (!t.alive || (t.inv ?? 0) > 0) return false;
+  t.hp -= n;
+  if (t.hp <= 0) { t.hp = 0; kill(w, t); return true; }
+  t.inv = 0.15;
+  w.booms.push({ x, y, t: 0, big: false });
+  w.shake = Math.max(w.shake, 0.15);
+  w.events.push('armor');
+  return false;
+}
 function kill(w: World, t: Tank) {
   if (!t.alive) return;
   t.alive = false;
+  const boss = t.kind === 'boss';
   w.booms.push({ x: t.x, y: t.y, t: 0, big: true });
-  w.scorch.push({ x: t.x, y: t.y, r: 30 });
-  scraps(w, t.x, t.y, t.paint ?? (t.kind === 'player' && t.spawn === -2 ? 'player2' : t.kind), 12, 30);
-  w.shake = Math.max(w.shake, t.team === 'p' ? 0.7 : 0.4);
+  if (boss) for (const [dx, dy] of [[-18, -10], [16, 12], [4, -20]]) w.booms.push({ x: t.x + dx, y: t.y + dy, t: 0.12, big: true });
+  w.scorch.push({ x: t.x, y: t.y, r: boss ? 48 : 30 });
+  scraps(w, t.x, t.y, t.paint ?? (t.kind === 'player' && t.spawn === -2 ? 'player2' : t.kind), boss ? 34 : 12, boss ? 46 : 30);
+  w.shake = Math.max(w.shake, boss ? 0.9 : t.team === 'p' ? 0.7 : 0.4);
   w.events.push(t.team === 'p' ? 'lost' : 'kill');
 }
 /** Leaves n scraps of kind k scattered within r around (x, y). */
@@ -232,6 +285,7 @@ type Camp = { team: Team; side?: number };
 /** Who fights whom: in versus every side for itself (same side = friends), otherwise player team against enemies. */
 export const hostile = (w: World, a: Camp, b: Camp) => (w.versus ? a.side !== b.side : a.team !== b.team);
 function pathTo(w: World, from: Tank, tx: number, ty: number): { x: number; y: number }[] {
+  const rad = radiusOf(from), wide = rad > T / 2 - 1; // a fat tank only takes cells it fits into
   const sx = Math.floor(from.x / T), sy = Math.floor(from.y / T), gx = Math.floor(tx / T), gy = Math.floor(ty / T);
   const prev = new Map<number, number>(), q = [sy * COLS + sx];
   prev.set(q[0], -1);
@@ -241,7 +295,7 @@ function pathTo(w: World, from: Tank, tx: number, ty: number): { x: number; y: n
     const x = c % COLS, y = Math.floor(c / COLS);
     for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
       const nx = x + dx, ny = y + dy, k = ny * COLS + nx;
-      if (nx < 0 || ny < 0 || nx >= COLS || ny >= ROWS || prev.has(k) || '#co'.includes(w.grid[ny][nx])) continue;
+      if (nx < 0 || ny < 0 || nx >= COLS || ny >= ROWS || prev.has(k) || '#co'.includes(w.grid[ny][nx]) || (wide && !tankFits(w, nx * T + T / 2, ny * T + T / 2, rad))) continue;
       if (w.mines.some((m) => Math.abs(m.x - (nx * T + T / 2)) < T && Math.abs(m.y - (ny * T + T / 2)) < T)) continue;
       prev.set(k, c); q.push(k);
     }
@@ -260,7 +314,7 @@ function brain(w: World, t: Tank, dt: number, rnd: () => number) {
   // aiming
   if (t.think <= 0) {
     t.think = s.aim === 'bank' ? 0.45 : 0.25;
-    const hitsFoe = (a: number) => { const m = { x: t.x + Math.cos(a) * 24, y: t.y + Math.sin(a) * 24 }; const h = trace(w, m.x, m.y, a, s.bounce, 1400, t.id); return !!h && hostile(w, t, h); };
+    const hitsFoe = (a: number) => { const r = radiusOf(t) + 9, m = { x: t.x + Math.cos(a) * r, y: t.y + Math.sin(a) * r }; const h = trace(w, m.x, m.y, a, s.bounce, 1400, t.id); return !!h && hostile(w, t, h); };
     let want = Math.atan2(foe.y - t.y, foe.x - t.x);
     if (s.aim === 'lead') {
       const d = Math.hypot(foe.x - t.x, foe.y - t.y), time = d / s.shell;
@@ -326,6 +380,7 @@ export function step(w: World, dt: number, inputs: Record<string, Input>, rnd = 
   for (const t of w.tanks) {
     if (!t.alive) continue;
     t.cool -= dt;
+    if (t.inv) t.inv = Math.max(0, t.inv - dt);
     if (t.team === 'p') {
       const i = inputs[t.pid ?? ''];
       t.mineCool -= dt;
@@ -346,8 +401,9 @@ export function step(w: World, dt: number, inputs: Record<string, Input>, rnd = 
       t.body = turnTo(t.body, target, 7 * dt);
       const nx = t.x + t.vx * dt, ny = t.y + t.vy * dt;
       const ox = t.x, oy = t.y;
-      if (tankFits(w, nx, t.y)) t.x = nx;
-      if (tankFits(w, t.x, ny)) t.y = ny;
+      const rad = radiusOf(t);
+      if (tankFits(w, nx, t.y, rad)) t.x = nx;
+      if (tankFits(w, t.x, ny, rad)) t.y = ny;
       const moved = Math.hypot(t.x - ox, t.y - oy);
       t.odo += moved; t.key += moved * 0.08;
       if (t.odo > 9) { t.odo = 0; w.tracks.push({ x: t.x, y: t.y, a: t.body, t: w.t }); }
@@ -358,11 +414,11 @@ export function step(w: World, dt: number, inputs: Record<string, Input>, rnd = 
   // tanks push each other apart
   for (const a of w.tanks) for (const b of w.tanks) {
     if (a.id >= b.id || !a.alive || !b.alive) continue;
-    const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy), min = TANK_R * 2;
+    const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy), min = radiusOf(a) + radiusOf(b);
     if (d > 0 && d < min) {
       const p = (min - d) / 2, ux = dx / d, uy = dy / d;
-      if (tankFits(w, a.x - ux * p, a.y - uy * p)) { a.x -= ux * p; a.y -= uy * p; }
-      if (tankFits(w, b.x + ux * p, b.y + uy * p)) { b.x += ux * p; b.y += uy * p; }
+      if (tankFits(w, a.x - ux * p, a.y - uy * p, radiusOf(a))) { a.x -= ux * p; a.y -= uy * p; }
+      if (tankFits(w, b.x + ux * p, b.y + uy * p, radiusOf(b))) { b.x += ux * p; b.y += uy * p; }
     }
   }
   // shells
@@ -376,7 +432,7 @@ export function step(w: World, dt: number, inputs: Record<string, Input>, rnd = 
       if (hard(w, s.x, s.y + sy)) { if (s.b-- <= 0) { dead.add(s.id); w.booms.push({ x: s.x, y: s.y, t: 0, big: false }); w.events.push('pop'); break; } s.vy = -s.vy; w.events.push('bounce'); } else s.y += sy;
       for (const t of w.tanks) {
         if (!t.alive || (t.id === s.owner && s.age < 0.25)) continue;
-        if ((t.x - s.x) ** 2 + (t.y - s.y) ** 2 < (TANK_R + SHELL_R) ** 2) { kill(w, t); dead.add(s.id); break; }
+        if ((t.x - s.x) ** 2 + (t.y - s.y) ** 2 < (radiusOf(t) + SHELL_R) ** 2) { if (t.kind !== 'boss' || s.team === 'p' || w.versus) hit(w, t, 1, s.x, s.y); dead.add(s.id); break; } // the boss shrugs off its escort's shells
       }
       for (const m of w.mines) if ((m.x - s.x) ** 2 + (m.y - s.y) ** 2 < (MINE_R + SHELL_R) ** 2) { dead.add(s.id); m.t = 1e9; }
     }
@@ -393,7 +449,7 @@ export function step(w: World, dt: number, inputs: Record<string, Input>, rnd = 
   const going: Mine[] = [];
   for (const m of w.mines) {
     m.t += dt;
-    const near = m.t > 0.6 && w.tanks.some((t) => t.alive && hostile(w, t, m) && (t.x - m.x) ** 2 + (t.y - m.y) ** 2 < 42 * 42);
+    const near = m.t > 0.6 && w.tanks.some((t) => t.alive && hostile(w, t, m) && (t.x - m.x) ** 2 + (t.y - m.y) ** 2 < (42 + radiusOf(t) - TANK_R) ** 2);
     if (near || m.t > 10) going.push(m);
   }
   if (going.length) { w.mines = w.mines.filter((m) => !going.includes(m)); for (const m of going) explode(w, m.x, m.y); }
@@ -402,6 +458,9 @@ export function step(w: World, dt: number, inputs: Record<string, Input>, rnd = 
   if (w.tracks.length > 900) w.tracks.splice(0, w.tracks.length - 900);
   if (w.scorch.length > 60) w.scorch.splice(0, w.scorch.length - 60);
 }
+/** The round is decided and the scene holds still (after HOLD_S): nothing may fly or blow up any more. */
+export const HOLD_S = 0.35;
+export function freezeWorld(w: World) { w.shells = []; w.mines = []; }
 export const cleared = (w: World) => !w.tanks.some((t) => t.alive && t.team === 'e');
 export const wiped = (w: World) => !w.tanks.some((t) => t.alive && t.team === 'p');
 /** Enemy slots destroyed so far (they stay destroyed when the mission is tried again). */
@@ -462,7 +521,7 @@ export const LESSONS: Lesson[] = [
   { map: open({ 6: '..P.................' }), goal: 'reach', flag: [16, 6], de: ['Fahren', 'Fahr mit WASD oder den Pfeiltasten zur Fahne. Am Handy mit dem Stick unten links.'], en: ['Driving', 'Drive to the flag with WASD or the arrow keys. On a phone use the stick bottom left.'] },
   { map: open({ 6: '..P...........d.....' }), goal: 'kill', de: ['Schiessen', 'Der Turm folgt der Maus. Ziel auf die Zielscheibe und klick (am Handy: tippen).'], en: ['Shooting', 'The turret follows the mouse. Aim at the target and click (on a phone: tap).'] },
   { map: open({ 2: '........#...........', 3: '........#...........', 4: '........#...........', 5: '........#...........', 6: '..P.....#.....d.....', 7: '........#...........', 8: '........#...........', 9: '........#...........', 10: '........#...........', 11: '........#...........' }), goal: 'kill', de: ['Abpraller', 'Die Wand ist im Weg. Schiess schräg an den oberen oder unteren Rand: Geschosse prallen einmal ab.'], en: ['Bank shots', 'The wall is in the way. Fire at an angle off the top or bottom edge: shells bounce once.'] },
-  { map: open({ 4: '..........cc........', 5: '..........cc........', 6: '..P.......cc........', 7: '..........cc........', 8: '..........cc........' }), goal: 'crates', de: ['Minen', 'Fahr an die Schaumstoffblöcke, leg mit Leertaste (oder Rechtsklick, 💣) eine Mine und fahr schnell weg. Sprenge alle Blöcke.'], en: ['Mines', 'Drive up to the foam blocks, lay a mine with Space (or right click, 💣) and get away fast. Blow up all blocks.'] },
+  { map: open({ 4: '..........cc........', 5: '..........cc........', 6: '..P.......cc........', 7: '..........cc........', 8: '..........cc........' }), goal: 'crates', de: ['Minen', 'Fahr an die Kartons, leg mit Leertaste (oder Rechtsklick, 💣) eine Mine und fahr schnell weg. Sprenge alle Kartons.'], en: ['Mines', 'Drive up to the cardboard boxes, lay a mine with Space (or right click, 💣) and get away fast. Blow up all boxes.'] },
   { map: open({ 3: '......#.....#.......', 6: '..P...........b.....', 9: '......#.....#.......' }), goal: 'kill', de: ['Ernstfall', 'Diese Rostlaube schiesst zurück. Schiess ihre Geschosse ab oder weich aus, dann erwisch sie.'], en: ['For real', 'This one shoots back. Shoot its shells down or dodge them, then get it.'] },
 ];
 export function lessonWorld(i: number, player: string, paints?: Record<string, string>): World {
