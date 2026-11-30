@@ -8,14 +8,18 @@ export const TANK_R = 15, SHELL_R = 4, SHELL_R_HEAVY = 7, MINE_R = 9, BLAST = 66
 /** The boss tank: bigger body (collision radius in px) and how many hits it takes. */
 export const BOSS_R = 23, BOSS_HP = 5;
 /** Smallest pause between two shots of a human player (s), whatever happened to the earlier shells: no reloading by hitting or bouncing. */
-export const PLAYER_CD = 0.32;
+export const PLAYER_CD = 0.22;
 /** The scout: small and quick (collision radius in px) and the first normal mission it shows up in (1-based, as in the encyclopedia). */
 export const SCOUT_R = 11, SCOUT_AT = 8;
 /** Hits a heavy (boss) shell takes from normal shells before it is gone. */
 export const HEAVY_HP = 2;
 /** Armour plates of every boss: a hit on an intact plate breaks it (no hp damage) and the boss is safe for ARMOR_INV s (shells bounce off);
  *  a plate grows back after ARMOR_REGEN s without a hit. Only with armor 0 do hits cost hp. */
-export const BOSS_ARMOR = 3, ARMOR_REGEN = 7, ARMOR_INV = 0.45;
+export const BOSS_ARMOR = 3, ARMOR_REGEN = 7, ARMOR_INV = 0.5;
+/** Boss ram: seconds before the same victim can be rammed again. Boss flare: radius (px) in which hostile shells are destroyed, active time and cooldown (s). */
+export const RAM_CD = 1, FLARE_R = 110, FLARE_TIME = 0.35, FLARE_CD = 7;
+/** Hits a sapper takes. */
+export const SAPPER_HP = 2;
 /** A human-driven boss (2vs1): quicker than the AI boss, a steadier gun, a little more armour. Overrides SPEC.boss while `pid` is set. */
 export const BOSS_PLAYER = { speed: 62, cd: [0.45, 0.45] as [number, number], max: 3, hp: 6 };
 
@@ -66,7 +70,11 @@ export type Tank = {
   /** Versus: the side (team index) this tank fights for; tanks of the same side are friends. Unset outside versus. */
   side?: number;
   /** Hits left before it is destroyed (boss); unset = one hit. */
-  hp?: number;
+  hp?: number; hpMax?: number;
+  /** Boss: seconds of flare left (hostile shells within FLARE_R are destroyed) and until it can flare again; ram: seconds until a victim (by id) can be rammed again; lunge: seconds of a deliberate ramming run left / until the next one. */
+  flare?: number; flareCd?: number; ram?: Record<number, number>; lunge?: number; lungeCd?: number;
+  /** Seconds the current dodge direction is held (scout), and that direction. */
+  dodgeT?: number; dmx?: number; dmy?: number;
   /** Lobby practice target: seconds until it is back after being shot. */
   respawn?: number;
   /** AI memory (no jitter): chosen foe id, seconds before it may switch, seconds before the next route plan, side it dodged to last. */
@@ -98,7 +106,7 @@ export type World = {
 /** Versus match state: `wins` per side (2 sides, or 4 in a free-for-all), the round being played, rounds needed to win. */
 export type VsMode = '1v1' | '2v2' | 'ffa' | '2v1';
 export type Versus = { mode: VsMode; wins: number[]; round: number; target: number };
-export type Input = { mx: number; my: number; aim: number; fire: boolean; mine: boolean };
+export type Input = { mx: number; my: number; aim: number; fire: boolean; mine: boolean; alt?: boolean };
 
 // ---------- missions: 20 x 14, '#' tin block, 'c' cardboard crate, 'o' hole, P/Q players, letters enemies ----------
 export const MISSIONS: string[][] = [
@@ -199,7 +207,8 @@ export function newWorld(n: number, players: string[], gone: number[] = [], rnd 
 }
 function mk(w: World, kind: Kind, team: Team, gx: number, gy: number, a: number, spawn: number): Tank {
   const t: Tank = { id: w.seq++, kind, team, x: gx * T + T / 2, y: gy * T + T / 2, body: a, turret: a, alive: true, cool: team === 'p' ? 0 : 1 + Math.random(), mineCool: team === 'p' ? 0 : 2, vx: 0, vy: 0, goal: [], think: 0, want: a, aimOk: false, odo: 0, seen: 0, spawn, key: 0 };
-  if (kind === 'boss') { t.hp = bossHp(bossNo(w.mission)); t.armor = t.armorMax = BOSS_ARMOR; t.armorT = 0; }
+  if (kind === 'sapper') t.hp = t.hpMax = SAPPER_HP;
+  if (kind === 'boss') { t.hp = bossHp(bossNo(w.mission)); t.hpMax = t.hp; t.armor = t.armorMax = BOSS_ARMOR; t.armorT = 0; t.flare = 0; t.flareCd = 0; }
   return t;
 }
 const cell = (w: World, x: number, y: number) => { const gx = Math.floor(x / T), gy = Math.floor(y / T); return gx < 0 || gy < 0 || gx >= COLS || gy >= ROWS ? '#' : w.grid[gy][gx]; };
@@ -303,10 +312,10 @@ function hit(w: World, t: Tank, n: number, x: number, y: number) {
   }
   t.hp -= n;
   if (t.hp <= 0) { t.hp = 0; kill(w, t); return true; }
-  t.inv = 0.15;
+  t.inv = t.kind === 'boss' ? 0.15 : 0.1;
   w.booms.push({ x, y, t: 0, big: false });
   w.shake = Math.max(w.shake, 0.15);
-  w.events.push('hurt'); // hp lost (armour gone)
+  w.events.push(t.kind === 'boss' ? 'hurt' : 'dent'); // hp lost (boss: armour gone; others: a dent, still alive)
   return false;
 }
 function kill(w: World, t: Tank) {
@@ -368,6 +377,24 @@ function salvo(w: World, t: Tank, rnd: () => number) {
   t.burst--;
   t.cool = t.burst ? 0.2 : 2.6 + rnd() * 1.4;
 }
+/** Boss flare: shells of the other camp within FLARE_R are destroyed for FLARE_TIME s; then FLARE_CD s of rest. */
+function flareOn(w: World, t: Tank) {
+  if (t.kind !== 'boss' || (t.flareCd ?? 0) > 0 || (t.flare ?? 0) > 0) return;
+  t.flare = FLARE_TIME; t.flareCd = FLARE_CD; w.events.push('flare');
+}
+/** Looks `reach` px along the flight of shell `sh` (wall bounces included, as trace()): where it would pass tank t,
+ *  as the distance flown and the direction it has there; null when it does not come close. */
+function incoming(w: World, t: Tank, sh: Shell, reach: number): { d: number; x: number; y: number; dx: number; dy: number } | null {
+  const sp = Math.hypot(sh.vx, sh.vy) || 1;
+  let x = sh.x, y = sh.y, vx = (sh.vx / sp) * 4, vy = (sh.vy / sp) * 4, b = sh.b;
+  const r2 = (radiusOf(t) + shellR(sh) + 14) ** 2;
+  for (let d = 0; d < reach; d += 4) {
+    if (hard(w, x + vx, y)) { if (b-- <= 0) return null; vx = -vx; } else x += vx;
+    if (hard(w, x, y + vy)) { if (b-- <= 0) return null; vy = -vy; } else y += vy;
+    if ((x - t.x) ** 2 + (y - t.y) ** 2 < r2) return { d, x, y, dx: vx / 4, dy: vy / 4 };
+  }
+  return null;
+}
 function brain(w: World, t: Tank, dt: number, rnd: () => number) {
   const s = SPEC[t.kind];
   const foes = w.tanks.filter((x) => x.alive && hostile(w, t, x));
@@ -378,6 +405,11 @@ function brain(w: World, t: Tank, dt: number, rnd: () => number) {
   let foe = foes.find((x) => x.id === t.foeId);
   t.foeHold = (t.foeHold ?? 0) - dt;
   if (!foe || (t.foeHold <= 0 && near !== foe && dist(near) < dist(foe) * 0.7)) { foe = near; t.foeId = near.id; t.foeHold = 2; }
+  if (t.kind === 'boss') { // flare against shells arriving within half a second: at once against two, now and then against one
+    let n = 0;
+    for (const sh of w.shells) if (hostile(w, t, sh) && incoming(w, t, sh, Math.hypot(sh.vx, sh.vy) * 0.5)) n++;
+    if (n >= 2 || (n === 1 && rnd() < dt * 2)) flareOn(w, t);
+  }
   t.think -= dt;
   // aiming
   if (t.think <= 0) {
@@ -413,19 +445,26 @@ function brain(w: World, t: Tank, dt: number, rnd: () => number) {
   if (s.mines && t.mineCool <= 0 && rnd() < dt * 0.6) layMine(w, t);
   // driving
   if (!s.speed) { t.vx = t.vy = 0; return; }
+  if (t.kind === 'boss') { // now and then a ramming run at a near foe it cannot shoot at
+    t.lungeCd = (t.lungeCd ?? 0) - dt;
+    if ((t.lunge ?? 0) > 0) { t.lunge! -= dt; const d = dist(foe) || 1; t.vx = ((foe.x - t.x) / d) * 62; t.vy = ((foe.y - t.y) / d) * 62; return; }
+    if (w.t > 1.5 && !t.aimOk && t.lungeCd <= 0 && dist(foe) < 150 && rnd() < dt * 0.8) { t.lunge = 1.2; t.lungeCd = 7; }
+  }
   let mx = 0, my = 0;
-  // dodge incoming shells and keep away from mines (impulses tapered, dodge side remembered: no jitter)
+  // dodge incoming shells (flight path incl. wall bounces, so also after a rebound) and keep away from mines (dodge side remembered: no jitter)
   let dodging = false;
-  if (s.dodge) for (const sh of w.shells) {
-    if (!hostile(w, t, sh)) continue;
-    const rx = t.x - sh.x, ry = t.y - sh.y, sp = Math.hypot(sh.vx, sh.vy), along = (rx * sh.vx + ry * sh.vy) / sp;
-    if (along < 0 || along > 160) continue;
-    const side = (rx * sh.vy - ry * sh.vx) / sp;
-    if (Math.abs(side) < 34) {
+  if (t.kind === 'scout' && (t.dodgeT ?? 0) > 0) { t.dodgeT! -= dt; mx += t.dmx!; my += t.dmy!; dodging = true; } // a scout holds its sprint for 0.4 s
+  else if (s.dodge || t.kind === 'scout') {
+    for (const sh of w.shells) {
+      if (!hostile(w, t, sh)) continue;
+      const h = incoming(w, t, sh, 240);
+      if (!h) continue;
+      const side = (t.x - h.x) * h.dy - (t.y - h.y) * h.dx; // which side of the flight line (at the point where it comes close)
       if (Math.abs(side) > 4) t.dsign = Math.sign(side);
       const sg = t.dsign ?? 1;
-      mx += (sh.vy / sp) * sg * 2; my += (-sh.vx / sp) * sg * 2; dodging = true;
+      mx += h.dy * sg * 2; my += -h.dx * sg * 2; dodging = true;
     }
+    if (dodging && t.kind === 'scout') { t.dodgeT = 0.4; t.dmx = mx; t.dmy = my; }
   }
   for (const m of w.mines) { const d = Math.hypot(t.x - m.x, t.y - m.y) || 1; if (d < BLAST + 20) { const k = 2 * Math.min(1, (BLAST + 20 - d) / 25); mx += (t.x - m.x) / d * k; my += (t.y - m.y) / d * k; dodging = true; } }
   let hold = false;
@@ -466,6 +505,9 @@ export function step(w: World, dt: number, inputs: Record<string, Input>, rnd = 
     }
     t.cool -= dt;
     if (t.inv) t.inv = Math.max(0, t.inv - dt);
+    if (t.flare) t.flare = Math.max(0, t.flare - dt);
+    if (t.flareCd) t.flareCd = Math.max(0, t.flareCd - dt);
+    if (t.ram) for (const k in t.ram) t.ram[k] = Math.max(0, t.ram[k] - dt);
     if (t.armorMax && t.armor! < t.armorMax && (t.armorT = (t.armorT ?? 0) + dt) >= ARMOR_REGEN) { t.armor!++; t.armorT = 0; w.events.push('armorup'); }
     if (t.team === 'p') {
       const i = inputs[t.pid ?? ''];
@@ -477,6 +519,7 @@ export function step(w: World, dt: number, inputs: Record<string, Input>, rnd = 
         t.turret = i.aim;
         if (i.fire) fire(w, t);
         if (i.mine) layMine(w, t);
+        if (i.alt) flareOn(w, t);
       } else t.vx = t.vy = 0;
     } else brain(w, t, dt, rnd);
     // drive: the body turns towards where it goes, the tread links roll along (key)
@@ -498,6 +541,17 @@ export function step(w: World, dt: number, inputs: Record<string, Input>, rnd = 
     }
     t.seen = SPEC[t.kind].stealth && w.t > 2.5 ? Math.max(0, t.seen - dt) : 1;
   }
+  // a boss that touches a foe rams it: one hit for the foe, one hp for the boss (never its last one)
+  if (!w.lobby) for (const b of w.tanks) {
+    if (!b.alive || b.kind !== 'boss') continue;
+    for (const v of w.tanks) {
+      if (v === b || !v.alive || !hostile(w, b, v) || (b.ram?.[v.id] ?? 0) > 0 || Math.hypot(v.x - b.x, v.y - b.y) > radiusOf(b) + radiusOf(v) + 2) continue;
+      (b.ram ??= {})[v.id] = RAM_CD;
+      w.events.push('ram'); w.shake = Math.max(w.shake, 0.3);
+      hit(w, v, 1, (v.x + b.x) / 2, (v.y + b.y) / 2);
+      if (b.hp! > 1) { b.hp!--; w.events.push('hurt'); }
+    }
+  }
   // tanks push each other apart
   for (const a of w.tanks) for (const b of w.tanks) {
     if (a.id >= b.id || !a.alive || !b.alive) continue;
@@ -510,6 +564,10 @@ export function step(w: World, dt: number, inputs: Record<string, Input>, rnd = 
   }
   // shells
   const dead = new Set<number>();
+  for (const b of w.tanks) if (b.alive && (b.flare ?? 0) > 0) for (const s of w.shells) { // flare: hostile shells close to the boss are destroyed
+    if (dead.has(s.id) || !hostile(w, b, s) || (s.x - b.x) ** 2 + (s.y - b.y) ** 2 > FLARE_R * FLARE_R) continue;
+    dead.add(s.id); w.booms.push({ x: s.x, y: s.y, t: 0, big: false }); w.events.push('pop');
+  }
   for (const s of w.shells) {
     s.age += dt;
     const n = Math.ceil((Math.hypot(s.vx, s.vy) * dt) / 3);
@@ -609,7 +667,7 @@ export function newVersusWorld(mode: VsMode, map: number, humans: string[], pain
     const [gx, gy] = at[slot], human = !!mine[i], boss = mode === '2v1' && side === 1;
     const t = mk(w, boss ? 'boss' : human ? 'player' : 'bot', human ? 'p' : 'e', gx, gy, Math.atan2(AH / 2 - (gy * T + T / 2), AW / 2 - (gx * T + T / 2)), human ? -1 - i : i);
     if (human) t.pid = humans[i];
-    if (boss) t.hp = BOSS_PLAYER.hp; // armour comes from mk()
+    if (boss) t.hp = t.hpMax = BOSS_PLAYER.hp; // armour comes from mk()
     t.paint = human ? mine[i] : pick(); t.side = side;
     w.tanks.push(t);
   });
@@ -637,7 +695,7 @@ export function newRushWorld(wave: number, players: string[], rnd = Math.random,
   const rows = BOSS_ARENAS[(wave - 1) % BOSS_ARENAS.length].map((r) => r.replace(/\?/g, () => (i++ < nb - 1 ? 'B' : e < ne ? pool[e++ % pool.length] : '.')));
   const w = newWorld(wave - 1, players, [], rnd, rows, paints);
   w.rush = wave;
-  for (const t of w.tanks) if (t.kind === 'boss') t.hp = rushHp(wave);
+  for (const t of w.tanks) if (t.kind === 'boss') t.hp = t.hpMax = rushHp(wave);
   return w;
 }
 

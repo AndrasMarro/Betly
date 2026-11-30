@@ -34,8 +34,8 @@
   }
   function global(e: KeyboardEvent) {
     const typing = (e.target as HTMLElement).closest('input, textarea, select, [contenteditable]');
-    // F as well, except at the poker tables where F folds
-    const f = (e.key === 'f' || e.key === 'F') && !e.metaKey && !e.ctrlKey && !e.altKey && !/^#\/(holdem|threecard)/.test(location.hash);
+    // F as well, except at the poker tables where F folds and in the tanks where F fires the boss flare
+    const f = (e.key === 'f' || e.key === 'F') && !e.metaKey && !e.ctrlKey && !e.altKey && !/^#\/(holdem|threecard|tanks)/.test(location.hash);
     if ((e.key === 'k' && (e.metaKey || e.ctrlKey)) || ((e.key === '/' || f) && !typing)) {
       e.preventDefault();
       viaKeys = true;

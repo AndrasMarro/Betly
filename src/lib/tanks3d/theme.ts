@@ -14,7 +14,7 @@ export const ARENA = {
   background: '#120b07',
   /** The studio table: walnut grain (light/dark tone), texture size in pixels, and the vignette: it starts `vignetteFrom` tiles
    *  beyond the tray and is completely dark `vignetteTo` tiles beyond it (the table ends there, background colour behind it). */
-  table: { light: '#4c2f1b', dark: '#33200f', edge: '#4c2f1b', roughness: 0.5, grain: 0.95, texels: 1024, vignetteFrom: 0.5, vignetteTo: 8 },
+  table: { light: '#3b2515', dark: '#2c1a0d', edge: '#3b2515', roughness: 0.6, grain: 0.5, relief: 0.35, texels: 1024, vignetteFrom: 0.2, vignetteTo: 6.5 }, // calm: dark, little grain contrast, `relief` = strength of its normal map
   /** Soft dark contact shadow on the table around the tray: how far it spreads beyond it (tiles) and how dark (0..1). */
   contact: { spread: 1.5, strength: 0.7 },
 
@@ -43,11 +43,15 @@ export const ARENA = {
 
   // ---------- shadows ----------
   shadow: {
-    mapSize: 2048, // sharper = higher; 2048 is plenty for the arena and cheap on integrated GPUs
+    mapSize: 2048, // sharper = higher; 2048 is plenty once the shadow camera is fitted tightly to the arena
     liteMapSize: 1024, // the light preview mode (createView lite: true)
-    bias: -0.0001, // against shadow acne on flat surfaces
-    normalBias: 0.012, // against acne on rounded surfaces (blocks, frame); small = crisp shadow edges
-    radius: 1, // blur of the shadow edge in texels (PCF); small = crisp
+    touchMapSize: 1024, // phones and tablets (coarse pointer): a quarter of the texels, still clean thanks to the soft filter
+    bias: -0.0004, // against shadow acne on flat surfaces (floor, block tops)
+    normalBias: 0.02, // against acne on rounded surfaces and edges (about one texel); more would lift the shadow off its caster (peter panning)
+    radius: 2.2, // blur of the shadow edge in texels: hides the texel steps of the map on close-ups; small = crisper
+    soft: true, // PCFSoftShadowMap (smooth, bilinear filtered edges) instead of plain PCF
+    margin: 1.4, // tiles of table beyond the tray that still get the tray's shadow; the shadow camera is fitted to tray + this, no more
+    reach: 1.8, // how high above the field things that cast shadows can reach (blocks 1.3, boss shells 1.0, tanks, flag): the camera's top
   },
   /** Inner shadow of the frame on the field's rim, so the field looks sunk into the box: width (tiles) and darkness (0..1). */
   rimShadow: { width: 0.7, strength: 0.6 },
@@ -117,18 +121,19 @@ export const WOOD = {
 export const BLOCK = {
   shade: 0.04, // per block: darker by up to this (lightness), so rows of blocks do not look like one slab
   /** One wood per shape: `color` multiplies the oak photo texture (and the baked wear of the GLB), `rough` = roughness factor (on top of the roughness map: lower = oiled and glossier,
-   *  higher = dry and matt), `normal` = grain relief. Warm woods only, but clearly apart in lightness and hue so every shape reads at a glance and shows its depth:
-   *  plain a/b/c = oak (light, walnut, honey), round = cherry, arch = pale maple, tri = dark walnut, low = oiled grey-brown, step = honey beech, cross = mahogany. */
+   *  higher = dry and matt), `normal` = grain relief. The plain shapes (a, b, c, low, step) are the frame's maple family (FRAME.tones) a step darker, so the field and its frame
+   *  belong together (oak photo × these tints lands at about 70-85 % of the frame's tones); only the accents round (cherry), arch (pale maple), tri (walnut) and cross (mahogany)
+   *  keep their own, muted wood. */
   tints: {
-    a: { color: '#cdb89c', rough: 1, normal: 0.6 },
-    b: { color: '#9a8068', rough: 1, normal: 0.65 },
-    c: { color: '#bfa684', rough: 0.95, normal: 0.6 },
-    round: { color: '#b4735c', rough: 0.72, normal: 0.5 },
-    arch: { color: '#e8dabf', rough: 0.9, normal: 0.55 },
-    tri: { color: '#7a6250', rough: 0.85, normal: 0.75 },
-    low: { color: '#988a7c', rough: 0.68, normal: 0.45 },
-    step: { color: '#d8b27c', rough: 0.85, normal: 0.6 },
-    cross: { color: '#8c5846', rough: 0.75, normal: 0.65 },
+    a: { color: '#dcba88', rough: 1, normal: 0.6 },
+    b: { color: '#c0a076', rough: 1, normal: 0.65 },
+    c: { color: '#d0ae80', rough: 0.95, normal: 0.6 },
+    low: { color: '#b69870', rough: 0.8, normal: 0.5 },
+    step: { color: '#d8b886', rough: 0.85, normal: 0.6 },
+    round: { color: '#b98f70', rough: 0.75, normal: 0.5 },
+    arch: { color: '#e6d3a8', rough: 0.9, normal: 0.55 },
+    tri: { color: '#8d7255', rough: 0.85, normal: 0.7 },
+    cross: { color: '#a67f66', rough: 0.78, normal: 0.65 },
   } as Record<string, { color: string; rough: number; normal: number }>,
 };
 
@@ -298,6 +303,33 @@ export const BOSS = {
     /** The gun after a heavy shot: muzzle rings glow (colour, strength, seconds to cool); the first shot after `gap` s of silence is a salvo: `puffs` smoke puffs and a charge glow. */
     heat: { color: '#ff5a18', strength: 0.6, life: 1.8, gap: 1.2, puffs: 6 },
   },
+};
+
+/** The boss's flare (game: Tank.flare / flareCd, radius FLARE_R): a protective pulse that destroys every hostile shell inside the radius. The look is plain hot white, never coloured.
+ *  Trigger: a dome and a floor ring expand to FLARE_R (`pool` pulses at once, `life` s in all, `expand` = share of it until full size, `color`), `dome` = height as a share of the radius,
+ *  rim sharpness (`power`) and brightness, `ring` = ring width (share of the radius) and peak opacity, `flash` = size factor of the halo flash at the boss, `sparks` = glowing sparks thrown out
+ *  (count, speed range tiles/s, life range s, size), `catch` = sparks of a shell destroyed inside the pulse. `lamp` = the ready indicator on the boss's turret: lit when the flare is ready
+ *  and from `warm` seconds before that (fading in), blinking slowly at `pulse` rad/s; `strength` = glow of the lamp, `halo` / `haloAlpha` = its soft halo (tiles, opacity), `at` = place on the turret roof (model units: x, z). */
+export const FLARE = {
+  pool: 3, life: 0.5, expand: 0.55, color: '#fff4d6',
+  dome: { height: 0.4, power: 2.4, strength: 0.9 }, ring: { width: 0.07, opacity: 0.85 },
+  flash: 1.5, sparks: { count: 26, speed: [3.2, 7] as const, life: [0.35, 0.7] as const, size: 0.1 }, catch: { count: 5, flash: 0.9 },
+  lamp: { color: '#fff1c8', strength: 1.5, warm: 1.4, pulse: 3.2, halo: 0.34, haloAlpha: 0.5, at: [0.07, 0] as const },
+};
+
+/** The boss ramming a tank (game event 'ram'; the boss loses an hp, the victim is hit): seen as the boss losing hp with another tank right at it. A hard flash at the contact,
+ *  `sparks` spark lines flung sideways, `dust` puffs of floor dust (size range in tiles, opacity, colours from/to), a short camera jolt `kick` (tiles) and a `touch` margin (arena px) added to both hit circles
+ *  to decide that a tank was at the boss. */
+export const RAM = { flash: 1.5, sparks: 10, dust: 7, dustSize: [0.15, 0.5] as const, dustAlpha: 0.4, dustColors: ['#8a7860', '#d8cdbd'] as const, kick: 0.12, touch: 4 };
+
+/** What a tank with more than one hit point (sapper, ...) shows once it has lost some (game: Tank.hp < hpMax): a dark scorch on the deck, a torn flap of plating sticking up, and a
+ *  thin plume of smoke every `gap` s (grey, size range, rise speed, life s, opacity), a spark now and then (`embers`, chance per puff). A fresh hit throws `sparks` spark lines, `puffs` puffs of
+ *  smoke and a flash of `flash` size. `scorch` = deck patch (model units: length, width, x, z), `flap` = plating (length, thickness, width), where it sits on the rear deck (x, z) and how steeply it is bent up (`tilt`, rad). */
+export const WOUND = {
+  scorch: { size: [0.4, 0.3] as const, at: [-0.2, 0.14] as const, opacity: 0.9, color: '#080504' },
+  flap: { size: [0.2, 0.014, 0.13] as const, at: [-0.3, 0.19] as const, tilt: 0.7, color: '#6a7079' },
+  smoke: { gap: 0.12, size: [0.16, 0.75] as const, rise: 0.9, life: 1.4, alpha: 0.7, from: '#1e1c1b', to: '#7e776e' },
+  embers: 0.3, sparks: 12, puffs: 5, flash: 1.3,
 };
 
 /** The enemy list pictures (tankPictures): `span` = tiles of floor in view across the picture (smaller = the tank fills more; ~0.75 of the width),

@@ -14,7 +14,7 @@
   import FullscreenButton, { fs, toggleFullscreen, canFullscreen } from '../components/FullscreenButton.svelte';
   import { Room } from '../lib/net.svelte';
   import type { ComponentProps } from 'svelte';
-  import { newWorld, step, cleared as isCleared, wiped, goneSlots, enemyCount, missionMap, multFor, bonusLife, lessonWorld, lessonDone, LESSONS, NAMES, SPEC, AW, AH, isBossMission, bossNo, rushHp, newRushWorld, rushBosses, BOSS_PLAYER, bossHp, missionOfNormal, freezeWorld, HOLD_S, newVersus, newVersusWorld, newLobbyWorld, SCOUT_AT, HEAVY_HP, roundWinner, matchWinner, VS_MAPS, type World, type Input, type Kind, type Versus, type VsMode } from '../games/tanks';
+  import { newWorld, step, cleared as isCleared, wiped, goneSlots, enemyCount, missionMap, multFor, bonusLife, lessonWorld, lessonDone, LESSONS, NAMES, SPEC, AW, AH, isBossMission, bossNo, rushHp, newRushWorld, rushBosses, BOSS_PLAYER, bossHp, missionOfNormal, freezeWorld, HOLD_S, newVersus, newVersusWorld, newLobbyWorld, SCOUT_AT, HEAVY_HP, FLARE_CD, roundWinner, matchWinner, VS_MAPS, type World, type Input, type Kind, type Versus, type VsMode } from '../games/tanks';
   import { PLAYER_PAINTS, TANK_PAINT } from '../lib/tanks3d/theme';
   import { drawStatic, drawWorld, drawAim, drawTank } from '../lib/tankDraw';
   import { createView, tankPictures, type View3D } from '../lib/tanks3d';
@@ -52,8 +52,8 @@
     if (world) for (const t of world.tanks) if (t.pid === id) { if (share.vs) Object.assign(t, { kind: t.kind === 'boss' ? 'boss' : 'bot', team: 'e', pid: undefined, cool: 1 + Math.random(), mineCool: 2, goal: [], think: 0 }); else t.alive = false; }
   });
   const isHost = $derived(room.role !== 'guest');
-  let guestIn: Input & { f: number; m: number } = { mx: 0, my: 0, aim: 0, fire: false, mine: false, f: 0, m: 0 };
-  let seenF = 0, seenM = 0;
+  let guestIn: Input & { f: number; m: number; a: number } = { mx: 0, my: 0, aim: 0, fire: false, mine: false, f: 0, m: 0, a: 0 };
+  let seenF = 0, seenM = 0, seenA = 0;
   let snap: any = null, prevSnap: any = null, snapAt = 0;
   function onMsg(m: any, from: string) {
     if (room.role === 'guest') {
@@ -62,7 +62,7 @@
       return;
     }
     if (m.t === 'hello') { guest = { id: from, name: String(m.name || 'Guest').slice(0, 20), stake: Math.max(0, Math.min(100000, Number(m.stake) || 0)) }; guestWant = String(m.paint || ''); syncPaints(); }
-    else if (m.t === 'in' && from === guest?.id) guestIn = { mx: clamp(m.mx), my: clamp(m.my), aim: Number(m.aim) || 0, fire: false, mine: false, f: Number(m.f) || 0, m: Number(m.m) || 0 };
+    else if (m.t === 'in' && from === guest?.id) guestIn = { mx: clamp(m.mx), my: clamp(m.my), aim: Number(m.aim) || 0, fire: false, mine: false, f: Number(m.f) || 0, m: Number(m.m) || 0, a: Number(m.a) || 0 };
   }
   const clamp = (v: unknown) => Math.max(-1, Math.min(1, Number(v) || 0));
   function push() { if (room.role === 'host') untrack(() => room.broadcast({ t: 'state', s: $state.snapshot(share) })); }
@@ -164,9 +164,9 @@
     if (share.phase === 'count' && now - phaseAt > countMs()) setPhase('play');
     if (share.phase === 'play') {
       const inputs: Record<string, Input> = { [room.myId]: myInput() };
-      if ((share.coop || share.vs) && guest) { inputs[guest.id] = { ...guestIn, fire: guestIn.f > seenF, mine: guestIn.m > seenM }; seenF = guestIn.f; seenM = guestIn.m; }
+      if ((share.coop || share.vs) && guest) { inputs[guest.id] = { ...guestIn, fire: guestIn.f > seenF, mine: guestIn.m > seenM, alt: guestIn.a > seenA }; seenF = guestIn.f; seenM = guestIn.m; seenA = guestIn.a; }
       step(world, dt, inputs);
-      fireQueued = mineQueued = false;
+      fireQueued = mineQueued = flareQueued = false;
       share.left = world.tanks.filter((t) => t.team === 'e' && t.alive).length;
       const won = share.vs ? roundWinner(world) : null;
       if (share.vs) {
@@ -256,7 +256,7 @@
   const keys = new Set<string>();
   // the cross hair in arena pixels, always kept inside the arena (no matter where the pointer is)
   let aimPt = { x: AW / 2, y: AH / 2 };
-  let fireQueued = false, mineQueued = false, fireN = 0, mineN = 0;
+  let fireQueued = false, mineQueued = false, flareQueued = false, fireN = 0, mineN = 0, flareN = 0;
   let joy = $state({ on: false, x: 0, y: 0 });
   let touchUi = $state(false);
   let paused = $state(false);
@@ -293,7 +293,7 @@
     if (menu) mx = my = 0; // a menu in a room does not stop the battle, but the tank stands
     const me = ((world ?? lobbyW)?.tanks ?? []).find((t) => t.pid === room.myId) ?? snapMe();
     const aim = me ? Math.atan2(aimPt.y - me.y, aimPt.x - me.x) : 0;
-    return { mx, my, aim, fire: fireQueued, mine: mineQueued };
+    return { mx, my, aim, fire: fireQueued, mine: mineQueued, alt: flareQueued };
   }
   const snapMe = () => snap?.tanks?.map(unpack).find((t: any) => t.pid === room.myId);
   /** reactive twin of practising() for the template (the lobby playground runs) */
@@ -316,6 +316,7 @@
     if (!down || e.repeat) return;
     // the shot counters are for the host's tick only (a guest's lobby shots stay local)
     if (k === ' ' || k === 'k' || k === 'shift') { mineQueued = true; if (playing()) mineN++; }
+    if (k === 'f') { flareQueued = true; if (playing()) flareN++; }
     if (k === 'j') { fireQueued = true; if (playing()) fireN++; }
   }
 
@@ -356,7 +357,7 @@
   }
   function unlockPointer() { if (document.pointerLockElement) document.exitPointerLock(); }
   /** Let go of everything that is held: keys, the stick, queued shots. */
-  function release() { keys.clear(); joy = { on: false, x: 0, y: 0 }; fireQueued = mineQueued = false; }
+  function release() { keys.clear(); joy = { on: false, x: 0, y: 0 }; fireQueued = mineQueued = flareQueued = false; }
   function pauseSolo() { if (room.role === 'solo' && ['play', 'count'].includes(share.phase)) paused = true; }
   $effect(() => {
     const lockChange = () => {
@@ -405,7 +406,7 @@
   });
   let armFlash = $state(false), armFlashT: ReturnType<typeof setTimeout> | undefined;
   function sound(e: string) {
-    const map: Record<string, string> = { fire: 'pop', rocket: 'pump', bounce: 'bounce', pop: 'tick', boom: 'boom', kill: 'boom', mine: 'chip', hurt: 'bounce', armor: 'armor', shellhit: 'shellhit', armorbreak: 'armorbreak', armorup: 'armorup', salvo: 'salvo' };
+    const map: Record<string, string> = { fire: 'pop', rocket: 'pump', bounce: 'bounce', pop: 'tick', boom: 'boom', kill: 'boom', mine: 'chip', hurt: 'bounce', armor: 'armor', shellhit: 'shellhit', armorbreak: 'armorbreak', armorup: 'armorup', salvo: 'salvo', ram: 'ram', flare: 'flare', dent: 'dent' };
     if (map[e]) sfx(map[e] as any);
     if (e === 'armorbreak') { armFlash = true; clearTimeout(armFlashT); armFlashT = setTimeout(() => (armFlash = false), 1800); dipBgm(); }
     if (e === 'fire' || e === 'rocket' || e === 'boom' || e === 'kill' || e === 'mine') dipBgm();
@@ -428,7 +429,7 @@
     if (room.role === 'guest' && ts - lastSend > 33 && playing()) {
       lastSend = ts;
       const i = myInput();
-      room.send({ t: 'in', mx: i.mx, my: i.my, aim: i.aim, f: fireN, m: mineN });
+      room.send({ t: 'in', mx: i.mx, my: i.my, aim: i.aim, f: fireN, m: mineN, a: flareN });
     }
     if (!dialogOpen && !rosterOpen && !document.hidden) render();
     // soft rolling sound: mostly my own tank, a little for the others
@@ -454,7 +455,7 @@
       lobbyW = newLobbyWorld(takenKey ? [room.myId, 'other'] : [room.myId], { [room.myId]: myKey, ...(takenKey ? { other: takenKey } : {}) });
     }
     lobbyAcc += dt;
-    while (lobbyAcc >= 1 / 60) { step(lobbyW, 1 / 60, { [room.myId]: myInput() }); fireQueued = mineQueued = false; lobbyAcc -= 1 / 60; }
+    while (lobbyAcc >= 1 / 60) { step(lobbyW, 1 / 60, { [room.myId]: myInput() }); fireQueued = mineQueued = flareQueued = false; lobbyAcc -= 1 / 60; }
     const heard = new Set<string>();
     for (const e of lobbyW.events.splice(0)) if (!heard.has(e)) { heard.add(e); sound(e); }
   }
@@ -462,7 +463,7 @@
     frames++;
     const r = (v: number) => Math.round(v * 10) / 10;
     const out: any = {
-      t: r(w.t), sh: r(w.shake), tanks: w.tanks.filter((t) => t.alive).map((t) => [t.id, t.kind, t.team, r(t.x), r(t.y), r(t.body * 100) / 100, r(t.turret * 100) / 100, r(t.key), Math.round(t.seen * 10) / 10, t.pid ?? '', t.paint ?? '', t.side ?? -1, t.hp ?? -1, t.armor ?? -1, t.armorMax ?? -1]),
+      t: r(w.t), sh: r(w.shake), tanks: w.tanks.filter((t) => t.alive).map((t) => [t.id, t.kind, t.team, r(t.x), r(t.y), r(t.body * 100) / 100, r(t.turret * 100) / 100, r(t.key), Math.round(t.seen * 10) / 10, t.pid ?? '', t.paint ?? '', t.side ?? -1, t.hp ?? -1, t.armor ?? -1, t.armorMax ?? -1, t.hpMax ?? -1, r(t.flare ?? 0), r(t.flareCd ?? 0)]),
       shells: w.shells.map((s) => [r(s.x), r(s.y), r(s.vx), r(s.vy), s.rocket ? 1 : 0, s.team, s.heavy ? 1 : 0, s.hp ?? (s.heavy ? HEAVY_HP : 1)]), mines: w.mines.map((m) => [r(m.x), r(m.y), r(m.t)]),
       booms: w.booms.map((b) => [r(b.x), r(b.y), r(b.t), b.big ? 1 : 0]), scorch: w.scorch.slice(-30).map((s) => [r(s.x), r(s.y), s.r]),
       debris: w.debris.slice(-160).map((d) => [r(d.x), r(d.y), r(d.a), r(d.s), d.k]), ev,
@@ -471,7 +472,7 @@
     if (gid !== sentGrid || frames % 40 === 0) { out.grid = w.grid.map((row) => row.join('')); sentGrid = gid; }
     return out;
   }
-  const unpack = (a: any[]) => ({ id: a[0], kind: a[1], team: a[2], x: a[3], y: a[4], body: a[5], turret: a[6], key: a[7], seen: a[8], pid: a[9], paint: a[10] || undefined, side: a[11] >= 0 ? a[11] : undefined, hp: a[12] >= 0 ? a[12] : undefined, armor: a[13] >= 0 ? a[13] : undefined, armorMax: a[14] >= 0 ? a[14] : undefined, alive: true, odo: 0, vx: 0, vy: 0 });
+  const unpack = (a: any[]) => ({ id: a[0], kind: a[1], team: a[2], x: a[3], y: a[4], body: a[5], turret: a[6], key: a[7], seen: a[8], pid: a[9], paint: a[10] || undefined, side: a[11] >= 0 ? a[11] : undefined, hp: a[12] >= 0 ? a[12] : undefined, armor: a[13] >= 0 ? a[13] : undefined, armorMax: a[14] >= 0 ? a[14] : undefined, hpMax: a[15] >= 0 ? a[15] : undefined, flare: a[16] || 0, flareCd: a[17] || 0, alive: true, odo: 0, vx: 0, vy: 0 });
   const gTracks: { x: number; y: number; a: number; t: number }[] = [];
   const lastMark = new Map<number, { x: number; y: number }>();
   let guestW: World | null = null;
@@ -534,12 +535,16 @@
   /** Boss armour plates (sum over the living bosses; 0 = no armour) and the one-time hint "break the armour" */
   let armNow = $state(0), armMax = $state(0), armHint = $state(false), armHinted = false;
   const bossMax = $derived(share.vs ? BOSS_PLAYER.hp : share.rush ? rushHp(share.rush) * rushBosses(share.rush) : bossHp(bossNo(share.mission)));
+  /** my own boss (human boss in 2vs1): flare readiness 0..1 (1 = ready) */
+  let flareRdy = $state(-1);
   function render() {
     const w = isHost ? world : guestWorld();
     const lw = !w && practising() ? lobbyW : null;
     const shown = w ?? lw ?? lobbyWorld();
     const bh = w ? w.tanks.filter((t) => t.kind === 'boss' && t.alive).reduce((a, t) => a + Math.max(1, t.hp ?? 1), 0) : 0; // rush: all bosses together
     if (bh !== bossNow) bossNow = bh;
+    const mb = w?.tanks.find((t) => t.kind === 'boss' && t.alive && t.pid === room.myId), fr = mb ? Math.round((1 - (mb.flareCd ?? 0) / FLARE_CD) * 20) / 20 : -1;
+    if (fr !== flareRdy) flareRdy = fr;
     const bosses = w ? w.tanks.filter((t) => t.kind === 'boss' && t.alive) : [];
     const an = bosses.reduce((a, t) => a + (t.armor ?? 0), 0), am = bosses.reduce((a, t) => a + (t.armorMax ?? 0), 0);
     if (an !== armNow) armNow = an;
@@ -588,7 +593,7 @@
     { k: 'rust', at: 1, de: ['Steht still, dreht langsam und schiesst selten.', 'Gut zum Üben: komm von der Seite, dann dreht sie zu langsam.'], en: ['Stands still, turns slowly and rarely fires.', 'Good for practice: come in from the side, it turns too slowly.'] },
     { k: 'patrol', at: 3, de: ['Fährt gemächlich Streife und schiesst einfache Geschosse.', 'Fahr hinter ihr her und schiess aus der Entfernung.'], en: ['Patrols slowly and fires plain shells.', 'Follow it from behind and fire from a distance.'] },
     { k: 'arrow', at: 4, de: ['Steht still und feuert schnelle Raketen, die nicht abprallen.', 'Geh hinter einen Block: die Rakete platzt an der Wand.'], en: ['Stands still and fires fast rockets that do not bounce.', 'Duck behind a block: the rocket bursts on the wall.'] },
-    { k: 'sapper', at: 5, de: ['Fährt umher und legt fleissig Minen.', 'Schau auf den Boden, bevor du abbiegst. Minen kannst du aus der Ferne anschiessen.', ], en: ['Roams around and lays mines everywhere.', 'Watch the floor before you turn. You can shoot mines from afar.'] },
+    { k: 'sapper', at: 5, de: ['Fährt umher und legt fleissig Minen. Hält 2 Treffer aus.', 'Schau auf den Boden, bevor du abbiegst. Minen kannst du aus der Ferne anschiessen.', ], en: ['Roams around and lays mines everywhere. Takes 2 hits.', 'Watch the floor before you turn. You can shoot mines from afar.'] },
     { k: 'sniper', at: 6, de: ['Rührt sich nicht, trifft aber über zwei Banden.', 'Meide lange freie Linien, auch um die Ecke. Eine Bande ist keine Deckung.'], en: ['Never moves, but hits off two walls.', 'Avoid long open lines, even around corners. A wall is no cover.'] },
     { k: 'hunter', at: 7, de: ['Jagt dich, zielt voraus und schiesst mehrmals hintereinander.', 'Bleib in Bewegung und wechsle oft die Richtung, dann geht sein Vorhalt daneben.'], en: ['Hunts you, leads its aim and fires several shells in a row.', 'Keep moving and change direction often: its lead aim then misses.'] },
     { k: 'scout', at: SCOUT_AT, de: ['Klein, flach und flink: flitzt kreuz und quer und schiesst schnelle Geschosse, die nicht abprallen.', 'Sein Schuss prallt nicht ab: bleib hinter Wänden. Warte, bis er geradeaus fährt, und schiess voraus.'], en: ['Small, low and quick: darts about and fires fast shells that do not bounce.', 'Its shots do not bounce, so wait behind walls. Wait until it runs straight and fire ahead of it.'] },
@@ -596,7 +601,7 @@
     { k: 'phantom', at: 11, de: ['Wird unsichtbar und zeigt sich nur kurz, wenn er schiesst.', 'Achte auf seine Kettenspuren am Boden: sie verraten, wo er fährt.'], en: ['Turns invisible and shows itself only when it fires.', 'Watch the tread marks on the floor: they show where it drives.'] },
     { k: 'shadow', at: 13, de: ['Der Schnellste: Raketen, Minen und Ausweichen.', 'Nicht weglaufen. Schiess mehrere Geschosse gleichzeitig, dann hat er kaum Platz zum Ausweichen.'], en: ['The fastest: rockets, mines and dodging.', 'Do not run. Fire several shells at once and it has little room to dodge.'] },
   ];
-  const BOSS_ENTRY = { k: 'boss' as Kind, at: 5, de: ['Gross, langsam und gepanzert. Hält mehrere Treffer aus, feuert Salven und legt Minen. Kommt jede 5. Mission mit Eskorte.', 'Schalte zuerst die Eskorte aus, dann beschiess den Boss aus der Deckung. Eine Mine zählt doppelt.'] as [string, string], en: ['Big, slow and armoured. Takes several hits, fires bursts and lays mines. Comes every 5th mission with an escort.', 'Take out the escort first, then shoot the boss from cover. A mine counts double.'] as [string, string] };
+  const BOSS_ENTRY = { k: 'boss' as Kind, at: 5, de: ['Gross, langsam und gepanzert. Hält mehrere Treffer aus, rammt dich, feuert Salven, legt Minen und wehrt mit einem Schutzimpuls Geschosse ab. Kommt jede 5. Mission mit Eskorte.', 'Halt Abstand zum Rammen. Schalte zuerst die Eskorte aus, dann beschiess den Boss, wenn sein Schutzimpuls ruht. Eine Mine zählt doppelt.'] as [string, string], en: ['Big, slow and armoured. Takes several hits, rams you, fires bursts, lays mines and swats shells away with a flare. Comes every 5th mission with an escort.', 'Take out the escort first, keep your distance so it cannot ram you, then shoot the boss while its flare recharges. A mine counts double.'] as [string, string] };
   /** Entries with their numbers: the mission it first shows up in, how far you got (locked until reached), the stat bars and chips */
   const roster = $derived([...ENTRIES.map((e) => ({ ...e, from: missionOfNormal(e.at - 1) + 1 })), { ...BOSS_ENTRY, from: BOSS_ENTRY.at }].map((e) => {
     const sp = SPEC[e.k], rate = 2 / (sp.cd[0] + sp.cd[1]);
@@ -692,9 +697,12 @@
     if (goOff) return;
     if (pick === 'train') start(!!guest, true); else if (pick === 'versus') startVersus(vsMode); else if (pick === 'two') startVersus('2v1'); else if (pick === 'rush') start(!!guest, false, true); else start(pick === 'coop');
   }
-  const twoHint = $derived(vsBoss === 'me' ? (guest ? L(`Du bist der Boss; ${guest.name} und ein Bot sind das Team.`, `You are the boss; ${guest.name} and a bot are the team.`) : L('Du bist der Boss gegen zwei Bots.', 'You are the boss against two bots.'))
-    : vsBoss === 'friend' ? L(`${guest?.name ?? 'Dein Freund'} ist der Boss; du und ein Bot sind das Team.`, `${guest?.name ?? 'Your friend'} is the boss; you and a bot are the team.`)
-    : guest ? L(`Du und ${guest.name} gegen den KI-Boss.`, `You and ${guest.name} against the AI boss.`) : L('Du und ein Bot gegen den KI-Boss.', 'You and a bot against the AI boss.'));
+  /** 2vs1 role cards: who sits where (me / friend / AI); the friend seat is an AI if nobody joined */
+  const ROLES = $derived<{ k: 'me' | 'friend' | 'ai'; de: string; en: string; sde: string; sen: string; team: ('me' | 'fr' | 'ai')[]; boss: 'me' | 'fr' | 'ai' }[]>([
+    { k: 'me', de: 'Ich bin Boss', en: 'I am boss', sde: 'Du steuerst den Boss gegen 2 Panzer.', sen: 'You drive the boss against 2 tanks.', team: [guest ? 'fr' : 'ai', 'ai'], boss: 'me' },
+    { k: 'friend', de: 'Freund ist Boss', en: 'Friend is boss', sde: 'Du und eine KI jagt den Boss deines Freundes.', sen: 'You and an AI hunt your friend\'s boss.', team: ['me', 'ai'], boss: 'fr' },
+    { k: 'ai', de: 'KI ist Boss', en: 'AI is boss', sde: guest ? 'Du und dein Freund gegen den KI-Boss.' : 'Du und eine KI gegen den KI-Boss.', sen: guest ? 'You and your friend against the AI boss.' : 'You and an AI against the AI boss.', team: ['me', guest ? 'fr' : 'ai'], boss: 'ai' },
+  ]);
   const vsHint = $derived(guest
     ? vsMode === '1v1' ? L(`${guest.name} ist dein Gegner.`, `${guest.name} is your opponent.`) : vsMode === '2v2' ? L(`${guest.name} ist dein Teamkollege.`, `${guest.name} is your teammate.`) : L(`${guest.name} spielt mit, jeder gegen jeden.`, `${guest.name} joins, every tank for itself.`)
     : L('Freie Plätze füllt die KI.', 'Empty seats are filled by bots.'));
@@ -752,12 +760,21 @@
           </div>
         {:else if pick === 'two'}
           <div class="versus">
-            <div class="row3" role="group" aria-label={L('Wer ist der Boss', 'Who is the boss')}>
-              <button class="btn" class:on={vsBoss === 'me'} aria-pressed={vsBoss === 'me'} onclick={() => (vsBoss = 'me')}>{L('Ich bin Boss', 'I am boss')}</button>
-              <button class="btn" class:on={vsBoss === 'friend'} aria-pressed={vsBoss === 'friend'} disabled={!guest} title={guest ? '' : L('Kein Freund im Raum', 'No friend in the room')} onclick={() => (vsBoss = 'friend')}>{L('Freund ist Boss', 'Friend is boss')}</button>
-              <button class="btn" class:on={vsBoss === 'ai'} aria-pressed={vsBoss === 'ai'} onclick={() => (vsBoss = 'ai')}>{L('KI-Boss', 'AI boss')}</button>
+            <div class="roles" role="group" aria-label={L('Wer ist der Boss', 'Who is the boss')}>
+              {#each ROLES as r (r.k)}
+                {@const off = r.k === 'friend' && !guest}
+                <button class="role" class:on={vsBoss === r.k} aria-pressed={vsBoss === r.k} disabled={off} onclick={() => (vsBoss = r.k)}>
+                  <b>{L(r.de, r.en)}</b>
+                  <small>{off ? L('Raum öffnen und Freund einladen', 'Open a room to invite a friend') : L(r.sde, r.sen)}</small>
+                  <span class="teams" aria-hidden="true">
+                    <span class="team">{#each r.team as c}{@render seat(c)}{/each}</span>
+                    <em>vs</em>
+                    <span class="team boss">{@render seat(r.boss, true)}</span>
+                  </span>
+                </button>
+              {/each}
             </div>
-            <small class="muted">{twoHint} {L('Ohne Einsatz. Wer zuerst 3 Runden gewinnt.', 'No stake. First to win 3 rounds.')}</small>
+            <small class="muted">{L('Ohne Einsatz. Wer zuerst 3 Runden gewinnt.', 'No stake. First to win 3 rounds.')}</small>
           </div>
         {:else if pick === 'rush'}<p class="muted small">{L('Welle um Welle Bosse, ab Welle 3 mehrere. Drei Leben, ohne Einsatz.', 'Wave after wave of bosses, several from wave 3. Three lives, no stake.')}</p>
         {:else if pick === 'coop' && !guest}<p class="muted small">{L('Teile den Raumcode (oben rechts) mit einem Freund.', 'Share the room code (top right) with a friend.')}</p>
@@ -780,11 +797,12 @@
           <small class="muted">{L('Jede geschaffte Mission erhöht deinen Gewinn. Zwischen den Missionen kannst du auszahlen. Sind alle Leben weg, ist der Einsatz verloren.', 'Every cleared mission raises your win. Cash out between missions. Lose all lives and the stake is gone.')}</small>
         {/if}
       {:else}
-        {#if touchUi}<p class="muted small">{L('Stick unten links fährt, Tippen schiesst,', 'Stick bottom left drives, tap fires,')} <TankIcon name="bomb" size={15} /> {L('legt eine Mine.', 'lays a mine.')}</p>
+        {#if touchUi}<p class="muted small">{L('Stick unten links fährt, Tippen schiesst,', 'Stick bottom left drives, tap fires,')} <TankIcon name="bomb" size={15} /> {L('legt eine Mine.', 'lays a mine.')}{#if flareRdy >= 0} <TankIcon name="spark" size={15} /> {L('Schutzimpuls wehrt Geschosse ab.', 'Flare destroys shells nearby.')}{/if}</p>
         {:else}
           <div class="keys">
             <span><kbd>WASD</kbd> {L('fahren', 'drive')}</span><span><kbd><TankIcon name="mouse" size={13} label={L('Maus', 'Mouse')} /></kbd> {L('zielen, Klick schiesst', 'aim, click fires')}</span>
             <span><kbd>{L('Leertaste', 'Space')}</kbd> / <kbd>{L('Rechtsklick', 'Right click')}</kbd> {L('Mine', 'mine')}</span>
+            {#if flareRdy >= 0}<span><kbd>F</kbd> {L('Schutzimpuls (wehrt Geschosse ab)', 'flare (destroys shells nearby)')}</span>{/if}
             <span><kbd>P</kbd> {room.role === 'solo' ? L('Pause', 'pause') : L('Menü', 'menu')}</span>
           </div>
         {/if}
@@ -832,6 +850,7 @@
             <b>BOSS</b><span class="segs">{#each Array(Math.max(bossMax, bossNow)) as _, i (i)}<i class:on={i < bossNow}></i>{/each}</span>
             {#if armMax > 0}<span class="plates" role="img" aria-label={L(`Panzerung ${armNow} von ${armMax}`, `Armour ${armNow} of ${armMax}`)}>{#if armMax <= 8}{#each Array(armMax) as _, i (i)}<span class:gone={i >= armNow}><TankIcon name={i < armNow ? 'shield' : 'shield-broken'} size={15} /></span>{/each}{:else}<TankIcon name="shield" size={15} /><span class="pn">{armNow}/{armMax}</span>{/if}</span>{/if}
           </div>
+          {#if flareRdy >= 0}<div class="flarehud" class:ready={flareRdy >= 1} class:touch={touchUi} role="meter" aria-label={L('Schutzimpuls', 'Flare')} aria-valuemin="0" aria-valuemax="1" aria-valuenow={flareRdy}><TankIcon name="spark" size={15} /><span>{L('Schutzimpuls', 'Flare')}</span><span class="fbar"><i style="width:{flareRdy * 100}%"></i></span>{#if !touchUi}<kbd>F</kbd>{/if}</div>{/if}
           {#if armHint && armNow > 0}<div class="armhint" class:touch={touchUi} role="status" in:fly={{ y: -8 }} out:fade><TankIcon name="shield" size={16} /> {L('Panzerung brechen!', 'Break the armour!')}</div>{/if}
           {#if armFlash}<div class="armflash" role="status" in:scale={{ start: 0.8, duration: 250 }} out:fade><TankIcon name="shield-broken" size={22} /> {L('Panzerung gebrochen', 'Armour broken')}</div>{/if}
         {/if}
@@ -916,6 +935,7 @@
         {/if}
         {#if touchUi && (share.phase === 'play' || lobbyOn)}
           <div class="stick" bind:this={stickEl} onpointerdown={stick} onpointermove={stick} onpointerup={stick} onpointercancel={stick} role="presentation"><i style="transform: translate({joy.x * 30}px, {joy.y * 30}px)"></i></div>
+          {#if flareRdy >= 0}<button class="minebtn flarebtn" class:ready={flareRdy >= 1} aria-label={L('Schutzimpuls', 'Flare')} onpointerdown={(e) => { e.stopPropagation(); flareQueued = true; if (playing()) flareN++; }}><TankIcon name="spark" size={32} /></button>{/if}
           <button class="minebtn" aria-label={L('Mine legen', 'Lay a mine')} onpointerdown={(e) => { e.stopPropagation(); mineQueued = true; if (playing()) mineN++; }}><TankIcon name="bomb" size={34} /></button>
         {/if}
       </div>
@@ -923,6 +943,9 @@
   </div>
 </section>
 
+{#snippet seat(c: 'me' | 'fr' | 'ai', boss = false)}
+  <span class="seat {c}" class:boss>{#if boss}<span class="crown"><TankIcon name="crown" size={13} /></span>{/if}<TankIcon name={c === 'me' ? 'tank' : c === 'fr' ? 'users' : 'spark'} size={boss ? 26 : 22} /><small>{c === 'me' ? L('Du', 'You') : c === 'fr' ? L('Freund', 'Friend') : L('KI', 'AI')}</small></span>
+{/snippet}
 {#snippet head(icon: IconName, title: string, tone: 'win' | 'lose')}
   <div class="chead {tone}"><span class="badge"><TankIcon name={icon} size={26} /></span><h2>{title}</h2></div>
 {/snippet}
@@ -1006,6 +1029,23 @@
   .pt.on { box-shadow: 0 0 0 3px var(--text); transform: scale(1.1); }
   .pt:disabled { opacity: 0.3; cursor: not-allowed; }
   .versus { display: grid; gap: 6px; padding: 10px; border-radius: 14px; background: var(--surface-2); }
+  .roles { display: grid; gap: 8px; }
+  .role { display: grid; gap: 2px; text-align: left; padding: 10px 12px; border-radius: 14px; border: 2px solid transparent; background: var(--surface); color: var(--text); cursor: pointer; transition: transform .2s var(--ease-snap), border-color .2s; }
+  .role:hover:not(:disabled) { transform: translateY(-1px); }
+  .role.on { border-color: var(--gold); box-shadow: 0 0 0 2px var(--gold), 0 4px 14px rgba(0,0,0,.18); }
+  .role:disabled { opacity: .45; cursor: not-allowed; }
+  .role b { font-size: .95rem; }
+  .role small { color: var(--muted); font-size: .78rem; line-height: 1.25; }
+  .role .teams { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+  .role .teams em { font-style: normal; font-weight: 800; font-size: .7rem; color: var(--muted); }
+  .role .team { display: flex; gap: 4px; padding: 4px; border-radius: 10px; background: var(--surface-2); }
+  .role .team.boss { background: rgba(214,54,31,.16); }
+  .seat { position: relative; display: grid; justify-items: center; gap: 1px; min-width: 38px; padding: 3px 4px; border-radius: 8px; color: var(--muted); }
+  .seat small { font-size: .62rem; font-weight: 800; line-height: 1; color: inherit; }
+  .seat.me { background: var(--gold); color: #2a180b; }
+  .seat.fr { color: #3d8fd1; }
+  .seat.ai { color: #8a8f98; }
+  .seat.boss .crown { position: absolute; top: -9px; right: -4px; color: #d6361f; }
   .row3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
   .row3 .btn { min-height: 44px; padding-inline: 4px; font-size: 0.85rem; }
   .stats { display: flex; justify-content: space-between; padding: 10px 14px; border-radius: 14px; background: var(--surface-2); font-size: 0.88rem; }
@@ -1141,6 +1181,15 @@
   .stick { position: absolute; left: 18px; bottom: 18px; width: 120px; height: 120px; border-radius: 50%; background: rgba(243,230,207,.12); box-shadow: inset 0 0 0 2px rgba(243,230,207,.4); display: grid; place-items: center; touch-action: none; z-index: 3; }
   .stick i { width: 52px; height: 52px; border-radius: 50%; background: rgba(243,230,207,.85); box-shadow: 0 4px 10px rgba(0,0,0,.3); }
   .minebtn { position: absolute; right: 18px; bottom: 18px; width: 72px; height: 72px; border-radius: 50%; border: 0; background: rgba(245,217,10,.9); color: #2a180b; display: grid; place-items: center; padding: 0; box-shadow: 0 6px 14px rgba(0,0,0,.35); z-index: 3; }
+  .minebtn.flarebtn { right: 100px; bottom: 30px; width: 58px; height: 58px; background: rgba(120,140,160,.8); color: #fff; opacity: .7; }
+  .minebtn.flarebtn.ready { background: rgba(120,220,255,.95); color: #06303f; opacity: 1; }
+  .flarehud { position: absolute; left: 50%; top: 50px; translate: -50% 0; display: flex; align-items: center; gap: 7px; padding: 4px 10px; border-radius: 10px; border: 1px solid rgba(140,210,255,.4); background: rgba(8,24,36,.78); color: #cfeeff; font-size: .8rem; font-weight: 800; pointer-events: none; z-index: 2; }
+  .flarehud.touch { top: 84px; }
+  .flarehud .fbar { width: 70px; height: 7px; border-radius: 4px; background: rgba(255,255,255,.14); overflow: hidden; }
+  .flarehud .fbar i { display: block; height: 100%; background: #6cc8ee; transition: width .1s linear; }
+  .flarehud.ready { border-color: #8fe0ff; box-shadow: 0 0 10px rgba(120,210,255,.55); }
+  .flarehud.ready .fbar i { background: #bff0ff; }
+  .flarehud kbd { font-size: .7rem; }
   .minebtn:active { transform: scale(0.92); }
 
   .roster { width: min(980px, calc(100vw - 24px)); max-height: 86dvh; padding: 0; border: 0; border-radius: 18px; background: rgba(32,20,12,.94); backdrop-filter: blur(10px); color: #fff3df; box-shadow: 0 40px 80px -20px rgba(0,0,0,.7), inset 0 0 0 1px rgba(255,228,184,.22), inset 0 3px 0 #f0c98a; }

@@ -463,25 +463,13 @@ cross = [dict(S, h=0.12, uvoff=(0.3, 0.7), panel=None),
 objs += [build('block_round', rnd, M_BLOCK), build('block_arch', arch, M_BLOCK), build('block_tri', tri, M_BLOCK),
          build('block_low', low, M_BLOCK), build('block_step', step, M_BLOCK), build('block_cross', cross, M_BLOCK)]
 
-# ---------- Rahmen: Sockelleiste, eingezogener Körper mit Paneelen, Kranzleiste mit versenktem Deckfeld ----------
-FB = dict(bevel=0.045, segs=1, rows=(), ao=0.5)
-
-
-def frame(n, w, uv, cut=None):
-    cu = dict(cut=cut) if cut else {}
-    out = [dict(FB, sx=w, sy=0.72, h=0.10, z0=0.0, uvoff=uv, **cu)]
-    bsy = 0.64
-    for k in range(int(round(w))) if not cut else [0]:
-        bw = 1.0 if not cut else w
-        dx = (k - (round(w) - 1) / 2) if not cut else 0.0
-        out.append(dict(FB, sx=bw, sy=bsy, h=0.85, z0=0.10, dx=dx, uvoff=(uv[0] + 0.3 * k, uv[1] + 0.1), panel=(0.09, 0.02), ptop=False, ao=0.8,
-                        **(dict(cut=cut) if cut else {})))
-    out.append(dict(FB, sx=w, sy=0.72, h=0.10, z0=0.95, uvoff=(uv[0], uv[1] + 0.2), panel=(0.09, 0.015), ao=1.0, **cu))
-    return out
-
-
-objs += [build('frame_1', frame('1', 1.0, (0.12, 0.0)), M_FRAME), build('frame_2', frame('2', 2.0, (0.41, 0.2)), M_FRAME),
-         build('frame_corner', frame('c', 0.72, (0.66, 0.4), cut=0.245), M_FRAME)]
+# ---------- Rahmen: schlichter Klotz wie v2.42.0 (Fase, umlaufende V-Nut), ohne Paneele/Sockel/Kranz ----------
+FR = dict(bevel=0.045, segs=2, groove=(0.08, 0.03, 0.02), rows=(), ao=0.5, tone=0.84 / FLAT)  # tone: gleiche Flächenhelligkeit wie v2.42.0
+objs += [
+    build('frame_1', [dict(FR, sx=1.0, sy=0.72, h=1.05, uvoff=(0.12, 0.0))], M_FRAME),
+    build('frame_2', [dict(FR, sx=2.0, sy=0.72, h=1.05, uvoff=(0.41, 0.2))], M_FRAME),
+    build('frame_corner', [dict(FR, sx=0.72, sy=0.72, h=1.05, cut=0.245, uvoff=(0.66, 0.4))], M_FRAME),
+]
 
 # ---------- Export ----------
 for o in scene.objects:

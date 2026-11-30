@@ -12,7 +12,7 @@
 // Game angles turn x towards y (screen down = +z), so a model facing +X is turned by -angle around Y.
 import type * as THREE_NS from 'three';
 import { SPEC, TANK_R, BOSS_R, SCOUT_R, type Kind } from '../../games/tanks';
-import { TANK, TANK_PAINT, BOSS, SCOUT, type TankPaint } from './theme';
+import { TANK, TANK_PAINT, BOSS, SCOUT, FLARE, WOUND, type TankPaint } from './theme';
 import { maskByHoles } from './materials';
 
 type THREE = typeof THREE_NS;
@@ -32,6 +32,12 @@ export type TankModel = {
   lastPlate: { x: number; y: number; z: number; nx: number; nz: number };
   /** A heavy shot: the muzzle rings of the boss glow and cool down again. */
   heat(): void;
+  /** Boss flare lamp: 0 = dark, 1 = lit (ready); more than 1 = flaring up. Models without the lamp ignore it. */
+  lamp(k: number): void;
+  /** The shield shimmer flares up for a moment (the boss fired its flare). Models without a shield ignore it. */
+  pulse(): void;
+  /** Battle damage on a tank with more than one hit point: a scorch on the turret and deck and a torn flap of plating (built on first use, shared geometry). */
+  wound(on: boolean): void;
   /** Height (scene units) of the gun: where the shells fly (lower on the flat scout). */
   gunY: number;
   /** 1 = solid; the phantom fades towards 0. */
@@ -120,6 +126,26 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGeome
     armorFront: keep(new RoundedBoxGeometry(0.3, 0.035, 0.36, 3, 0.012)),
     armorSide: keep(new RoundedBoxGeometry(0.5, 0.19, 0.035, 3, 0.012)),
     dome: keep(new THREE.SphereGeometry(1, 32, 18)),
+    // the boss's flare lamp (a small glass dome on a ring) and the battle damage of a tank that lost hit points (scorch patch, torn flap)
+    flareLamp: keep(new THREE.SphereGeometry(0.036, 12, 8)),
+    lampBase: keep(new THREE.CylinderGeometry(0.048, 0.056, 0.02, 14)),
+    scorch: keep(new THREE.PlaneGeometry(...WOUND.scorch.size).rotateX(-Math.PI / 2)),
+    flap: keep(new RoundedBoxGeometry(...WOUND.flap.size, 1, WOUND.flap.size[1] * 0.35)),
+  };
+  // soot patch (alpha = a ragged dark blotch) and the plating of the torn flap: made once, when the first damaged tank needs them
+  let woundMats: { scorch: THREE_NS.MeshBasicMaterial; flap: THREE_NS.MeshStandardMaterial } | null = null;
+  const woundKit = () => woundMats ??= {
+    scorch: keep(new THREE.MeshBasicMaterial({
+      color: WOUND.scorch.color, transparent: true, opacity: WOUND.scorch.opacity, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+      alphaMap: keep(tex(THREE, 64, 48, (c) => {
+        c.fillStyle = '#000'; c.fillRect(0, 0, 64, 48);
+        const g = c.createRadialGradient(32, 24, 0, 32, 24, 30); g.addColorStop(0, '#fff'); g.addColorStop(0.55, 'rgba(255,255,255,.6)'); g.addColorStop(1, '#000');
+        c.fillStyle = g; c.fillRect(0, 0, 64, 48);
+        let sd = 5; const rnd = () => ((sd = (sd * 16807) % 2147483647) / 2147483647);
+        for (let i = 0; i < 14; i++) { const x = 8 + rnd() * 48, y = 6 + rnd() * 36, r = 3 + rnd() * 6, h = c.createRadialGradient(x, y, 0, x, y, r); h.addColorStop(0, 'rgba(255,255,255,.55)'); h.addColorStop(1, 'rgba(255,255,255,0)'); c.fillStyle = h; c.fillRect(0, 0, 64, 48); }
+      }, false)),
+    })),
+    flap: keep(new THREE.MeshStandardMaterial({ color: WOUND.flap.color, roughness: 0.45, metalness: 0.7 })),
   };
   // brushed steel for the plates: fine light/dark streaks along the long side and a lighter rim (made once, when the first boss is built)
   let armorTex: THREE_NS.CanvasTexture | null = null;
@@ -186,6 +212,7 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGeome
     let pal = own ? undefined : palettes.get(key);
     if (!pal) { pal = palette(paint); if (!own) palettes.set(key, pal); }
     const mats: THREE_NS.Material[] = own ? [...pal.mats] : []; // what this tank owns (and fades)
+    let lampMat: THREE_NS.MeshStandardMaterial | null = null; // the boss's flare lamp (own material, driven by lamp())
     const { body, bodyFacets, shade, shadeFacets, trim, hazard, rubber, steel, gun, dark, lamp, lens } = pal, barrelMat = pal.barrel, skirtMat = pal.skirt;
     const tread = treadTex.clone(); tread.needsUpdate = true;
     const belt = new THREE.MeshStandardMaterial({ map: tread, roughness: K.rubber.roughness });
@@ -315,6 +342,12 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGeome
       }
       add(G.bossBumper, hazard, xs + 0.02, 0.32, 0); add(G.bossBumper, hazard, -xs - 0.03, 0.3, 0); // warning stripes front and rear
       add(G.bossBustle, shade, -R * 1.0, 0.045 + 0.11, 0, turret);
+      if (boss) { // the flare lamp on the turret roof: dark glass that glows pale when the flare is ready
+        lampMat = new THREE.MeshStandardMaterial({ color: '#3a3a36', emissive: FLARE.lamp.color, emissiveIntensity: 0, roughness: 0.25 });
+        mats.push(lampMat);
+        add(G.lampBase, gun, FLARE.lamp.at[0], topY + 0.03, FLARE.lamp.at[1], turret);
+        add(G.flareLamp, lampMat, FLARE.lamp.at[0], topY + 0.045, FLARE.lamp.at[1], turret);
+      }
     }
     if (d === 'dart') { // wedge nose, two leaning whip antennas with bright tips and two racing stripes
       add(G.spike, shade, xs + 0.02, 0.3, 0).scale.set(...SCOUT.wedge);
@@ -423,12 +456,13 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGeome
 
     // ---------- hit flash (own materials only): all emissive colours lerp to white and back ----------
     const white = new THREE.Color(1, 1, 1);
-    const glowing = own ? (mats.filter((m) => 'emissive' in m && m !== hot) as THREE_NS.MeshStandardMaterial[]).map((m) => ({ m, c: m.emissive.clone(), i: m.emissiveIntensity })) : [];
+    const glowing = own ? (mats.filter((m) => 'emissive' in m && m !== hot && m !== lampMat) as THREE_NS.MeshStandardMaterial[]).map((m) => ({ m, c: m.emissive.clone(), i: m.emissiveIntensity })) : [];
     let flashK = 0;
     const paintFlash = () => { for (const g of glowing) { g.m.emissive.copy(g.c).lerp(white, flashK); g.m.emissiveIntensity = g.i + (BOSS.flash.strength - g.i) * flashK; } };
 
     // ---------- moving ----------
     let kick = 0, lastRolled = 0;
+    const woundBits: THREE_NS.Mesh[] = []; // scorch patches and flap of a damaged tank (see wound())
     return {
       root,
       pose(bodyA, turretA, rolled, dt) {
@@ -465,6 +499,20 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGeome
         return changed;
       },
       heat() { heatK = 1; if (hot) hot.emissiveIntensity = AR.heat.strength; },
+      lamp(k) { if (lampMat) lampMat.emissiveIntensity = FLARE.lamp.strength * k; },
+      pulse() { flare = 1; },
+      wound(on) {
+        if (on && !woundBits.length) { // first damage: a scorch on the turret roof and on the rear deck, and a torn flap bent up from the deck (shared geometry and materials, nothing to dispose)
+          const W = woundKit();
+          const bit = (geo: THREE_NS.BufferGeometry, mat: THREE_NS.Material, parent: THREE_NS.Object3D, x: number, y: number, z: number, ry: number, k: number) => {
+            const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.y = ry; m.scale.setScalar(k); parent.add(m); woundBits.push(m); return m;
+          };
+          for (const [parent, x, y, z, ry, k] of [[turret, 0.02, 0.045 + K.turretHeight + 0.034, 0.03, 0.5, 0.8], [root, -0.35, top + 0.014, 0.1, -0.3, 0.7]] as const) bit(G.scorch, W.scorch, parent, x, y, z, ry, k).renderOrder = 2;
+          const f = bit(G.flap, W.flap, root, WOUND.flap.at[0], top + 0.03, WOUND.flap.at[1], 0.5, 1);
+          f.rotation.set(0.35, 0.5, WOUND.flap.tilt); f.castShadow = true;
+        }
+        for (const m of woundBits) m.visible = on;
+      },
       fire() { kick = 1; },
       hit() { if (!glowing.length) return; flashK = 1; paintFlash(); },
       setOpacity(a) {

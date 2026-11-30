@@ -39,7 +39,7 @@ export function buildArena(THREE: THREE, RoundedBoxGeometry: RoundedBox, assets:
 
   // ---------- renderer, environment and surroundings ----------
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFShadowMap; // crisper edges than the soft variant
+  renderer.shadowMap.type = ARENA.shadow.soft ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = L.exposure;
   scene.background = new THREE.Color(ARENA.background);
@@ -74,7 +74,7 @@ export function buildArena(THREE: THREE, RoundedBoxGeometry: RoundedBox, assets:
   // ---------- the studio table: walnut grain, dark vignette, soft contact shadow under the tray ----------
   const T = ARENA.table, reach = T.vignetteTo;
   const tw = trayW + 2 * reach, td = trayD + 2 * reach;
-  const tableMat = keep(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, normalScale: new THREE.Vector2(0.7, 0.7) }));
+  const tableMat = keep(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, normalScale: new THREE.Vector2(T.relief, T.relief) }));
   {
     const maps = woodMaps(THREE, { ...T, roughness: T.roughness }, { size: lite ? ARENA.lite.tableTexels : T.texels, seed: 3, rings: 0.45, tile: false });
     tableMat.map = keep(maps.map); tableMat.normalMap = keep(maps.normal); tableMat.roughnessMap = keep(maps.rough);
@@ -191,12 +191,22 @@ export function buildArena(THREE: THREE, RoundedBoxGeometry: RoundedBox, assets:
   const key = new THREE.DirectionalLight(L.key, L.keyIntensity);
   key.position.set(...L.keyPosition);
   key.castShadow = true;
-  const Sh = ARENA.shadow, sreach = Math.max(trayW, trayD) / 2 + 1.5;
-  const ms = lite ? Sh.liteMapSize : Sh.mapSize;
+  const Sh = ARENA.shadow;
+  const ms = lite ? Sh.liteMapSize : matchMedia('(pointer: coarse)').matches ? Sh.touchMapSize : Sh.mapSize;
   key.shadow.mapSize.set(ms, ms);
   key.shadow.radius = Sh.radius;
-  Object.assign(key.shadow.camera, { left: -sreach, right: sreach, top: sreach, bottom: -sreach, near: 4, far: key.position.length() + sreach * 2 });
-  key.shadow.camera.updateProjectionMatrix();
+  { // fit the shadow camera to the arena: the box (tray + margin, from the table up to the highest caster) projected into the light's view, nothing wasted
+    const cam = key.shadow.camera, hx = trayW / 2 + Sh.margin, hz = trayD / 2 + Sh.margin, P = new THREE.Vector3();
+    cam.position.copy(key.position); cam.lookAt(0, 0, 0); cam.updateMatrixWorld();
+    cam.matrixWorldInverse.copy(cam.matrixWorld).invert();
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+    for (let i = 0; i < 8; i++) {
+      P.set(i & 1 ? hx : -hx, i & 2 ? Sh.reach : trayBottom, i & 4 ? hz : -hz).applyMatrix4(cam.matrixWorldInverse);
+      x0 = Math.min(x0, P.x); x1 = Math.max(x1, P.x); y0 = Math.min(y0, P.y); y1 = Math.max(y1, P.y); z0 = Math.min(z0, P.z); z1 = Math.max(z1, P.z);
+    }
+    Object.assign(cam, { left: x0, right: x1, bottom: y0, top: y1, near: Math.max(0.1, -z1 - 0.5), far: -z0 + 0.5 });
+    cam.updateProjectionMatrix();
+  }
   key.shadow.bias = Sh.bias;
   key.shadow.normalBias = Sh.normalBias;
   scene.add(key, key.target);

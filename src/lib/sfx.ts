@@ -248,6 +248,25 @@ const recipes = {
     burst(c, o, t, 0.02, 1500, 1.4, 0.28, 'lowpass');
     bell(c, o, vary(1250, 0.03), t + 0.01, 0.22, 0.07, 3.4); bell(c, o, vary(1900, 0.03), t + 0.01, 0.16, 0.04, 2.6);
   },
+  // boss rams a tank: dull metal crash, low thud and scraping scrap
+  ram: (c: AudioContext, o: AudioNode, t: number) => {
+    tone(c, o, 95, t, 0.35, 'sine', 0.42, 40);
+    burst(c, o, t, 0.12, 900, 0.8, 0.34, 'lowpass', 150);
+    bell(c, o, vary(310, 0.03), t, 0.4, 0.09, 2.3);
+    for (let i = 0; i < 5; i++) burst(c, o, t + 0.05 + Math.random() * 0.25, 0.03, 1200 + Math.random() * 2200, 3, 0.1);
+  },
+  // boss flare: rising hiss with a bright ping
+  flare: (c: AudioContext, o: AudioNode, t: number) => {
+    burst(c, o, t, 0.35, 5500, 0.9, 0.16, 'highpass', 1500);
+    tone(c, o, 500, t, 0.3, 'sawtooth', 0.05, 1500);
+    bell(c, o, 2400, t + 0.04, 0.4, 0.08, 3); bell(c, o, 3600, t + 0.04, 0.25, 0.04, 2.5);
+  },
+  // sapper takes a non-fatal hit: tinny rattle, higher and shorter than the shell hit
+  dent: (c: AudioContext, o: AudioNode, t: number) => {
+    tone(c, o, 260, t, 0.06, 'square', 0.1, 180);
+    burst(c, o, t, 0.02, 2800, 2, 0.26, 'bandpass');
+    bell(c, o, vary(1700, 0.04), t, 0.18, 0.06, 4.1); bell(c, o, vary(2300, 0.04), t + 0.03, 0.12, 0.04, 3.7);
+  },
   // a plate grows back: soft latch
   armorup: (c: AudioContext, o: AudioNode, t: number) => { tone(c, o, 330, t, 0.05, 'triangle', 0.08, 260); burst(c, o, t + 0.05, 0.02, 2200, 3, 0.07); tone(c, o, 520, t + 0.07, 0.07, 'sine', 0.06); },
   // boss salvo warning: a short double click

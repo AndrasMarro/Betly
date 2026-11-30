@@ -996,7 +996,7 @@ import * as TK from '../src/games/tanks.ts';
     assert(bw.shells.length > 0 && bw.shells.every((x) => x.hp === 2), 'boss shells start with 2 hp');
   }
   { // PLAYER_CD: no faster than one shot per PLAYER_CD, even when the shell vanishes at once
-    assert(TK.PLAYER_CD >= 0.25);
+    assert.equal(TK.PLAYER_CD, 0.22);
     const w = TK.newWorld(0, ['me'], [], Math.random, Array.from({ length: TK.ROWS }, (_, y) => (y === 6 ? '#P..................' : '....................')));
     const me = w.tanks.find((t) => t.pid === 'me')!; me.x = 200; me.y = 6 * TK.T + 20; // the shell is removed again at once
     let shots = 0;
@@ -1180,6 +1180,70 @@ import * as TK from '../src/games/tanks.ts';
     const g = TK.newVersusWorld('1v1', 0, ['a']), b = g.tanks[1];
     g.tanks[0].x = b.x - 160; g.tanks[0].y = b.y; g.tanks[0].cool = 1e9; b.cool = 1e9;
     assert(flips(g, b) < 6, 'bot does not zigzag');
+  }
+  { // boss ram, flare, sapper armour, scout and bank-shot dodging
+    const rows = (m: Record<number, string>) => Array.from({ length: TK.ROWS }, (_, y) => m[y] ?? '....................');
+    const shell = (w: TK.World, x: number, y: number, vx: number, vy: number, b = 0): TK.Shell => { const s: TK.Shell = { id: w.seq++, x, y, vx, vy, b, owner: -99, team: 'p', rocket: false, age: 1 }; w.shells.push(s); return s; };
+    const quiet = (t: TK.Tank) => { t.cool = 1e9; t.mineCool = 1e9; };
+    { // ram
+      const w = TK.newWorld(0, ['me'], [], () => 0.5, rows({ 6: '..P.B...............' }));
+      const me = w.tanks.find((t) => t.pid === 'me')!, b = w.tanks.find((t) => t.kind === 'boss')!;
+      quiet(b); const hp0 = b.hp!; me.hp = 9;
+      const rams = () => w.events.filter((e) => e === 'ram').length;
+      const touch = (n: number) => { for (let i = 0; i < n; i++) { me.x = b.x - 30; me.y = b.y; TK.step(w, 1 / 60, {}, () => 0.5); } };
+      touch(3);
+      assert.equal(rams(), 1, 'one ram, then the victim cooldown'); assert.equal(me.hp, 8); assert.equal(b.hp, hp0 - 1);
+      touch(30); assert.equal(rams(), 1, 'no second ram within 1 s');
+      touch(40); assert.equal(rams(), 2, 'a second ram after the cooldown');
+      const w2 = TK.newWorld(0, ['me'], [], () => 0.5, rows({ 6: '..P.B...............' }));
+      const me2 = w2.tanks.find((t) => t.pid === 'me')!, b2 = w2.tanks.find((t) => t.kind === 'boss')!;
+      quiet(b2); b2.hp = 1; me2.x = b2.x - 30; me2.y = b2.y; TK.step(w2, 1 / 60, {}, () => 0.5);
+      assert(!me2.alive && w2.events.includes('ram') && b2.alive && b2.hp === 1, 'a normal tank dies, ramming never takes the last boss hp');
+    }
+    { // flare: AI reacts to two shells, destroys them, then rests; a human triggers it with alt
+      const w = TK.newWorld(0, ['me'], [], () => 0.5, rows({ 6: '..P.B...............', 12: '..................P.' }));
+      const b = w.tanks.find((t) => t.kind === 'boss')!; quiet(b); w.tanks.find((t) => t.pid === 'me')!.y = 12 * TK.T;
+      shell(w, b.x - 70, b.y - 6, 190, 0); shell(w, b.x - 70, b.y + 6, 190, 0);
+      TK.step(w, 1 / 60, {}, () => 0.5);
+      assert(w.events.includes('flare') && b.flare! > 0 && w.shells.length === 0, 'two incoming shells: flare, shells gone');
+      assert(Math.abs(b.flareCd! - TK.FLARE_CD) < 0.1);
+      for (let i = 0; i < 40; i++) TK.step(w, 1 / 60, {}, () => 0.5);
+      assert(b.flare === 0 && b.flareCd! > 5);
+      w.events = []; shell(w, b.x - 70, b.y - 6, 190, 0); shell(w, b.x - 70, b.y + 6, 190, 0);
+      TK.step(w, 1 / 60, {}, () => 0.5);
+      assert(!w.events.includes('flare') && w.shells.length === 2, 'no flare during the cooldown');
+      const hw = TK.newVersusWorld('2v1', 0, ['a', '', 'c']), hb = hw.tanks[2];
+      hw.tanks = [hb];
+      const far = shell(hw, hb.x - 60, hb.y, 190, 0); far.side = 0; const out = shell(hw, hb.x - 160, hb.y, 190, 0); out.side = 0;
+      TK.step(hw, 1 / 60, { c: { mx: 0, my: 0, aim: 0, fire: false, mine: false, alt: true } });
+      assert(hw.events.includes('flare') && hw.shells.length === 1 && hw.shells[0] === out, 'alt: flare destroys the shell inside FLARE_R only');
+    }
+    { // sapper: two hits
+      const w = TK.newWorld(0, ['me'], [], () => 0.5, rows({ 2: '..........y.........', 12: '..P.................' }));
+      const y = w.tanks.find((t) => t.kind === 'sapper')!; quiet(y);
+      assert.equal(y.hp, 2); assert.equal(y.hpMax, 2);
+      const shoot = () => { shell(w, y.x - 40, y.y, 190, 0); for (let i = 0; i < 12; i++) TK.step(w, 1 / 60, {}, () => 0.5); };
+      shoot(); assert(y.alive && y.hp === 1 && w.events.includes('dent'), 'first hit: survives with a dent');
+      for (let i = 0; i < 20; i++) TK.step(w, 1 / 60, {}, () => 0.5);
+      shoot(); assert(!y.alive, 'second hit destroys it');
+    }
+    { // scout sidesteps a direct shell; a hunter dodges a shell that comes back off the wall
+      const w = TK.newWorld(0, ['me'], [], () => 0.5, rows({ 6: '..........f.........', 12: '..P.................' }));
+      const f = w.tanks.find((t) => t.kind === 'scout')!; quiet(f);
+      shell(w, f.x - 170, f.y, 200, 0);
+      for (let i = 0; i < 90; i++) { TK.step(w, 1 / 60, {}, () => 0.5); assert(f.alive, 'scout dodged (tick ' + i + ')'); }
+      const run = (dodge: boolean) => {
+        const h = TK.newWorld(0, ['me'], [], () => 0.5, rows({ 2: '...........r........', 12: '..................P.' }));
+        const hu = h.tanks.find((t) => t.kind === 'hunter')!; quiet(hu);
+        shell(h, 320, 30, 190, -190, 1);
+        const old = TK.SPEC.hunter.speed; if (!dodge) TK.SPEC.hunter.speed = 0; // control: a hunter that stands still
+        for (let i = 0; i < 120; i++) TK.step(h, 1 / 60, {}, () => 0.5);
+        TK.SPEC.hunter.speed = old;
+        return hu.alive;
+      };
+      assert(!run(false), 'control: standing still the rebound hits the hunter');
+      assert(run(true), 'with dodge the rebound misses it');
+    }
   }
   console.log('versus checks passed');
 }

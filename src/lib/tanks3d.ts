@@ -3,9 +3,9 @@
 // Arena pixels (800 × 560) map to scene units of one tile (40 px): x → X, y → Z, height is Y.
 // Effects (muzzle flash, sparks, explosions, smoke) come from what changes between two frames.
 import type * as THREE_NS from 'three';
-import { T, COLS, ROWS, AW, AH, TANK_R, BOSS_R, SCOUT_R, SPEC, KIND_OF, newWorld, shellPath, type World, type Kind } from '../games/tanks';
+import { T, COLS, ROWS, AW, AH, TANK_R, BOSS_R, SCOUT_R, SPEC, KIND_OF, FLARE_R, newWorld, shellPath, radiusOf, type World, type Kind } from '../games/tanks';
 import { buildArena } from './tanks3d/arena';
-import { ARENA, HOLES, TANK, TANK_PAINT, IDLE_BREATH, WOOD, BLOCK, BLOCK_SHAPES, CARTON, CARTON_MARKS, SHELL, TRACKS, FX, GLOW, POST, AIM, MARKS, DECALS, SCUFF, BOSS, PICTURE, CARTON_DAMAGE, LOBBY, SCOUT } from './tanks3d/theme';
+import { ARENA, HOLES, TANK, TANK_PAINT, IDLE_BREATH, WOOD, BLOCK, BLOCK_SHAPES, CARTON, CARTON_MARKS, SHELL, TRACKS, FX, GLOW, POST, AIM, MARKS, DECALS, SCUFF, BOSS, PICTURE, CARTON_DAMAGE, LOBBY, SCOUT, FLARE, RAM, WOUND } from './tanks3d/theme';
 import { treadPrint, maskByHoles, paintDecals } from './tanks3d/materials';
 import { loadAssets, BLOCK_PIECES } from './tanks3d/assets';
 import { tankKit, gunGeometry, type TankModel } from './tanks3d/tank';
@@ -323,7 +323,7 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
   const kit = tankKit(THREE, RoundedBoxGeometry, mergeGeometries, lite);
   const gun = gunGeometry();
   // armor/max: boss plates last seen; pend: plates were lost this frame (hit side = nearest shell that vanished: hx, hz, hd); smoke: seconds to the next puff of the bare hull; shot: clock of the last heavy shot
-  type Obj = { model: TankModel; kind: string; alpha: number; hp?: number; big: boolean; k: number; born: number; sx: number; sy: number; armor?: number; max: number; pend: boolean; hx: number; hz: number; hd: number; smoke: number; shot: number };
+  type Obj = { model: TankModel; kind: string; alpha: number; hp?: number; big: boolean; k: number; born: number; sx: number; sy: number; armor?: number; max: number; pend: boolean; hx: number; hz: number; hd: number; smoke: number; shot: number; flare: number; flareUntil: number; wound: boolean };
   const tanks = new Map<number, Obj>();
   let nPend = 0; // bosses with `pend` this frame
   function dropTank(id: number) {
@@ -613,6 +613,52 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
     }
   }
   const lampCol = { fast: new THREE.Color(GLOW.fast.color), mine: new THREE.Color(GLOW.mine.color), hot: new THREE.Color(GLOW.mine.hot) };
+
+  // ---------- the boss's flare (FLARE): a dome and a floor ring swell to FLARE_R, hot white, and glowing sparks fly out; a shell destroyed inside gives a small spark ----------
+  const FLR = FLARE, flareR = FLARE_R / T; // radius in tiles
+  const flareDomeGeo = keep(new THREE.SphereGeometry(1, 32, 12, 0, Math.PI * 2, 0, Math.PI / 2));
+  const flareRingGeo = keep(new THREE.RingGeometry(1 - FLR.ring.width, 1, 64).rotateX(-Math.PI / 2));
+  const flareColor = new THREE.Color(FLR.color), flareLampColor = new THREE.Color(FLR.lamp.color);
+  const flares = Array.from({ length: FLR.pool }, () => {
+    const dome = new THREE.Mesh(flareDomeGeo, keep(new THREE.ShaderMaterial({
+      uniforms: { uColor: { value: flareColor }, uK: { value: 0 } },
+      vertexShader: 'varying vec3 vN; varying vec3 vV; void main() { vec4 mv = modelViewMatrix * vec4(position, 1.0); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }',
+      fragmentShader: `uniform vec3 uColor; uniform float uK; varying vec3 vN; varying vec3 vV;
+        void main() { float f = pow(1.0 - abs(dot(normalize(vN), normalize(vV))), ${FLR.dome.power.toFixed(2)}); gl_FragColor = vec4(uColor, (0.1 + f) * uK);
+          #include <colorspace_fragment>
+        }`,
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false,
+    })));
+    const ring = new THREE.Mesh(flareRingGeo, keep(new THREE.MeshBasicMaterial({ color: FLR.color, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, clippingPlanes: fieldClip })));
+    dome.renderOrder = 7; ring.renderOrder = 4; dome.visible = ring.visible = false; dome.frustumCulled = ring.frustumCulled = false; scene.add(dome, ring);
+    return { dome, ring, age: -1 };
+  });
+  let nextFlare = 0, anyFlare = false; // anyFlare: some boss has its flare on this frame (shells vanishing near it were shot down by it)
+  function flareBurst(x: number, z: number) {
+    const f = flares[nextFlare++ % flares.length];
+    f.age = 0; f.dome.position.set(x, 0, z); f.ring.position.set(x, 0.035, z); f.dome.visible = f.ring.visible = true;
+    flash(x, 0.7, z, F.bounce, FLR.flash);
+    glow.spawn(x, 0.6, z, 0, 0, 0, 0.14, 1.2, 2.4, '#ffffff', FLR.color, 1);
+    const S = FLR.sparks;
+    for (let i = 0, n = many(S.count); i < n; i++) { const a = R() * 6.283, s = between(S.speed), c = Math.cos(a), sn = Math.sin(a); glow.spawn(x + c * 0.5, 0.3 + R() * 0.6, z + sn * 0.5, c * s, 0.5 + R() * 2, sn * s, between(S.life), S.size, 0.02, '#ffffff', '#ffe2a0', 1, 4, 1.8, 0.7); }
+  }
+  /** A hostile shell destroyed inside the pulse: a bright pinpoint and a few pale sparks. */
+  function flareCatch(x: number, y: number, z: number) {
+    flash(x, y, z, F.pop, FLR.catch.flash);
+    for (let i = 0, n = many(FLR.catch.count); i < n; i++) { const a = R() * 6.283, s = 1.5 + R() * 2.5; glow.spawn(x, y, z, Math.cos(a) * s, 0.4 + R() * 1.2, Math.sin(a) * s, 0.2 + R() * 0.2, 0.09, 0.02, '#ffffff', '#ffe2a0', 1, 5, 2, 0.7); }
+  }
+  function clearFlares() { for (const f of flares) { f.age = -1; f.dome.visible = f.ring.visible = false; } }
+  function updateFlares(dt: number) {
+    for (const f of flares) {
+      if (f.age < 0) continue;
+      f.age += dt;
+      const k = f.age / FLR.life;
+      if (k >= 1) { f.age = -1; f.dome.visible = f.ring.visible = false; continue; }
+      const u = Math.min(1, k / FLR.expand), r = flareR * (1 - (1 - u) ** 3), fade = (1 - k) ** 1.5;
+      f.dome.scale.set(r, r * FLR.dome.height, r); (f.dome.material as THREE_NS.ShaderMaterial).uniforms.uK.value = FLR.dome.strength * fade;
+      f.ring.scale.setScalar(r); (f.ring.material as THREE_NS.MeshBasicMaterial).opacity = FLR.ring.opacity * fade;
+    }
+  }
 
   // ---------- fireballs: a big blast is several swelling, jagged balls with slightly shifted timing; each is three nested layers (deep red-orange shell,
   // orange-yellow middle, white-hot core), the first one also leaves a dark smoke ring on the floor and drives one of two pooled warm lights ----------
@@ -981,6 +1027,20 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
     for (let i = 0; i < many(HU.hit.sparks); i++) { const s = between(SP.speed) * 1.1, a = R() * 6.28; sparkEmit(x, y, z, Math.cos(a) * s - ux * s * 0.2, between(SP.lift) + 0.5, Math.sin(a) * s - uz * s * 0.2); }
     for (let i = 0; i < 3; i++) smoke.spawn(x + spread(0.08), y, z + spread(0.08), spread(0.5), 0.3 + R() * 0.4, spread(0.5), 0.5 + R() * 0.3, 0.2, 0.7, HU.smoke, HV.puff.to, 0.7, -0.1, 1.8);
   }
+  /** A tank with more hit points (sapper, ...) takes a hit and survives: a flash, spark lines and a few puffs of dark smoke at the tank (the dent itself stays on the model, see TankModel.wound). */
+  function tankDent(x: number, z: number, y: number) {
+    flash(x, y, z, F.bounce, WOUND.flash);
+    for (let i = 0; i < many(WOUND.sparks); i++) { const a = R() * 6.28, s = between(SP.speed) * 0.8; sparkEmit(x + Math.cos(a) * 0.2, y, z + Math.sin(a) * 0.2, Math.cos(a) * s, between(SP.lift) + 0.6, Math.sin(a) * s); }
+    for (let i = 0; i < WOUND.puffs; i++) smoke.spawn(x + spread(0.3), y, z + spread(0.3), spread(0.6), 0.4 + R() * 0.5, spread(0.6), 0.6 + R() * 0.4, 0.15, 0.6, WOUND.smoke.from, WOUND.smoke.to, 0.65, -0.1, 1.8);
+  }
+  /** The boss rams a tank: a hard flash where they touch, spark lines flung sideways (across the line between them), a ring of floor dust and a short jolt of the camera. (ux, uz) = from the boss towards the other tank. */
+  function ramHit(x: number, z: number, ux: number, uz: number) {
+    flash(x, 0.45, z, F.bounce, RAM.flash);
+    glow.spawn(x, 0.45, z, 0, 0, 0, 0.12, 0.8, 1.6, '#ffffff', '#ffc060', 1);
+    for (let i = 0; i < many(RAM.sparks); i++) { const s = between(SP.speed) * 1.1, side = R() < 0.5 ? 1 : -1, k = 0.3 + R() * 0.7; sparkEmit(x + spread(0.2), 0.3 + R() * 0.3, z + spread(0.2), -uz * side * s * k + ux * spread(s * 0.5), between(SP.lift), ux * side * s * k + uz * spread(s * 0.5)); }
+    for (let i = 0; i < RAM.dust; i++) { const a = R() * 6.283, s = 0.6 + R() * 1.1; smoke.spawn(x + Math.cos(a) * 0.3, 0.12, z + Math.sin(a) * 0.3, Math.cos(a) * s, 0.2 + R() * 0.4, Math.sin(a) * s, 0.5 + R() * 0.4, RAM.dustSize[0], RAM.dustSize[0] + R() * (RAM.dustSize[1] - RAM.dustSize[0]), RAM.dustColors[0], RAM.dustColors[1], RAM.dustAlpha, -0.1, 2.4); }
+    kick = Math.max(kick, RAM.kick);
+  }
   function muzzle(x: number, y: number, z: number, a: number, heavy = false) {
     const ux = Math.cos(a), uz = Math.sin(a);
     if (heavy) { // the boss's gun: a big flash with a few fire puffs thrown forward and a cloud of dark smoke
@@ -1075,7 +1135,7 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
 
   /** A new round: every running effect and mark goes (particles, fire, pieces, flashes, shock waves, flames, tread prints, scorch, crosses, shells, spins). */
   function wipe() {
-    glow.clear(); smoke.clear(); clearWaves(); clearChunks(); clearBalls(); fragNose.clear(); fragBody.clear();
+    glow.clear(); smoke.clear(); clearWaves(); clearFlares(); clearChunks(); clearBalls(); fragNose.clear(); fragBody.clear();
     for (const o2 of flashes) o2.t = 1;
     fragPlate.clear(); clearSparks(); scuffN = 0; scuffMesh.count = 0;
     nFlame = 0; flames.count = 0;
@@ -1193,7 +1253,7 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
     if (decalsDirty) { decalsDirty = false; decals?.paint(w); }
     buildGrid(w);
     // tanks
-    alive.clear();
+    alive.clear(); anyFlare = false;
     const p2 = o.p2Id ?? -1;
     let humans = 0, versus = false;
     for (const t of w.tanks) {
@@ -1202,7 +1262,7 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
       const key = paintKeyOf(t, p2), mk = t.kind + '|' + key; // the model depends on the kind and the paint
       let obj = tanks.get(t.id);
       if (obj && obj.kind !== mk) { dropTank(t.id); obj = undefined; }
-      if (!obj) { obj = { model: kit.make(t.kind, key), kind: mk, alpha: 1, big: t.kind === 'boss', k: sizeOf(t.kind), born: w.lobby ? 0 : 1, sx: 1, sy: 1, max: 0, pend: false, hx: 0, hz: 0, hd: 9, smoke: 0, shot: -9 }; tanks.set(t.id, obj); scene.add(obj.model.root); obj.sx = obj.model.root.scale.x; obj.sy = obj.model.root.scale.y; if (!obj.born) lobbyPop(SX(t.x), SZ(t.y), obj.k); }
+      if (!obj) { obj = { model: kit.make(t.kind, key), kind: mk, alpha: 1, big: t.kind === 'boss', k: sizeOf(t.kind), born: w.lobby ? 0 : 1, sx: 1, sy: 1, max: 0, pend: false, hx: 0, hz: 0, hd: 9, smoke: 0, shot: -9, flare: 0, flareUntil: -9, wound: false }; tanks.set(t.id, obj); scene.add(obj.model.root); obj.sx = obj.model.root.scale.x; obj.sy = obj.model.root.scale.y; if (!obj.born) lobbyPop(SX(t.x), SZ(t.y), obj.k); }
       if (obj.born < 1) { // lobby target that is back: it pops up out of a puff of dust (grows from LOBBY.from with a small overshoot)
         obj.born = dt > 0 ? Math.min(1, obj.born + dt / LOBBY.pop) : obj.born;
         const e = obj.born - 1, f = obj.born >= 1 ? 1 : LOBBY.from + (1 - LOBBY.from) * (1 + 2.2 * e * e * e + 1.2 * e * e);
@@ -1211,9 +1271,30 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
       let sn = seenT.get(t.id);
       if (!sn) seenT.set(t.id, (sn = { x: 0, z: 0, paint: key, k: 1 }));
       sn.x = SX(t.x); sn.z = SZ(t.y); sn.paint = key; sn.k = obj.k;
+      let rammed = false;
       if (t.hp !== undefined) { // hit points: a drop is a hit (not while frozen: nothing may start then)
-        if (obj.hp !== undefined && t.hp < obj.hp && !o.freeze) { obj.model.hit(); bossHit(sn.x, sn.z, !t.armorMax); }
+        if (obj.hp !== undefined && t.hp < obj.hp && !o.freeze) {
+          obj.model.hit();
+          if (t.kind !== 'boss') tankDent(sn.x, sn.z, 0.5 * obj.model.root.scale.y);
+          else {
+            // a boss that lost hp but no armour with another tank right at it was ramming (the game's 'ram'): knock, dust, sparks and a jolt instead of the plate of a shot
+            const armorDrop = !!t.armorMax && obj.armor !== undefined && (t.armor ?? t.armorMax) < obj.armor;
+            if (!armorDrop) for (const v of w.tanks) if (v !== t && Math.hypot(v.x - t.x, v.y - t.y) < radiusOf(t) + radiusOf(v) + RAM.touch) {
+              const dx = SX(v.x) - sn.x, dz = SZ(v.y) - sn.z, d = Math.hypot(dx, dz) || 1, kk = radiusOf(t) / (radiusOf(t) + radiusOf(v));
+              ramHit(sn.x + dx * kk, sn.z + dz * kk, dx / d, dz / d); rammed = true; break;
+            }
+            if (!rammed) bossHit(sn.x, sn.z, !t.armorMax);
+          }
+        }
         obj.hp = t.hp;
+        const hurt = t.kind !== 'boss' && t.hpMax !== undefined && t.hp < t.hpMax; // lost hit points: scorch and torn plating on the model, a thin plume of smoke
+        if (hurt !== obj.wound) { obj.wound = hurt; obj.model.wound(hurt); }
+        if (hurt && !lite && dt > 0 && (obj.smoke -= dt) <= 0) {
+          const WS = WOUND.smoke, sc = obj.model.root.scale.x, bc = Math.cos(t.body), bs = Math.sin(t.body), lx = -0.3 * sc;
+          obj.smoke = WS.gap * (0.5 + t.hp / t.hpMax!) * (0.7 + R() * 0.6);
+          smoke.spawn(sn.x + lx * bc + spread(0.05), (TANK.hullTop + 0.04) * obj.model.root.scale.y, sn.z + lx * bs + spread(0.05), spread(0.12), WS.rise * (0.8 + R() * 0.4), spread(0.12), WS.life * (0.8 + R() * 0.4), WS.size[0], between(WS.size), WS.from, WS.to, WS.alpha, -0.1, 1.2);
+          if (R() < WOUND.embers) glow.spawn(sn.x + lx * bc, (TANK.hullTop + 0.05) * obj.model.root.scale.y, sn.z + lx * bs, spread(0.5), 0.5 + R() * 0.7, spread(0.5), 0.3 + R() * 0.2, 0.06, 0.02, '#ffd27a', '#ff4a10', 1, 3, 1);
+        }
       }
       if (t.armorMax) { // boss plates: a drop is a hit (resolved after the shells, which tell the side), a gain a plate growing back; the guest sees the same in its snapshots
         const a = t.armor ?? t.armorMax;
@@ -1226,6 +1307,18 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
           const S = AR.smoke, bc = Math.cos(t.body), bs = Math.sin(t.body);
           obj.smoke = S.gap * (0.7 + R() * 0.6);
           smoke.spawn(sn.x - bc * S.back + spread(0.08), S.height, sn.z - bs * S.back + spread(0.08), spread(0.1), 0.55 + R() * 0.4, spread(0.1), S.life * (0.8 + R() * 0.4), S.size[0], between(S.size), S.from, S.to, S.alpha, -0.1, 1.2);
+        }
+      }
+      if (t.kind === 'boss' && t.flareCd !== undefined) { // the flare: a new pulse the moment it starts; the lamp on the turret shows when the next one is ready (glows up shortly before, blinks slowly while ready)
+        const fl = t.flare ?? 0, FLM = FLARE.lamp, cd = t.flareCd, sc = obj.model.root.scale.x;
+        if (fl > 0 && obj.flare <= 0 && !o.freeze) { flareBurst(sn.x, sn.z); obj.model.pulse(); }
+        if (fl > 0) { anyFlare = true; obj.flareUntil = clock + 0.15; }
+        obj.flare = fl;
+        const k = fl > 0 ? 1.8 : cd <= 0 ? 0.75 + 0.25 * Math.sin(clock * FLM.pulse) : 0.4 * Math.max(0, 1 - cd / FLM.warm); // (dark during the rest, then a faint glow that builds up)
+        obj.model.lamp(k);
+        if (k > 0.01) {
+          const ca = Math.cos(t.turret), sa = Math.sin(t.turret);
+          halos.add(sn.x + (FLM.at[0] * ca - FLM.at[1] * sa) * sc, (TANK.hullTop + 0.045 + TANK.turretHeight + 0.06) * sc, sn.z + (FLM.at[0] * sa + FLM.at[1] * ca) * sc, FLM.halo * sc, flareLampColor, FLM.haloAlpha * Math.min(1, k));
         }
       }
       if (t.pid) humans++;
@@ -1325,6 +1418,7 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
         const dx = o2.m.position.x - ob.model.root.position.x, dz = o2.m.position.z - ob.model.root.position.z, d = Math.hypot(dx, dz);
         if (d < AR.reach && d < ob.hd) { ob.hd = d; ob.hx = dx; ob.hz = dz; }
       }
+      if (anyFlare && !o.freeze) for (const ob of tanks.values()) if (ob.flareUntil >= clock && Math.hypot(o2.m.position.x - ob.model.root.position.x, o2.m.position.z - ob.model.root.position.z) < flareR * 1.1) { flareCatch(o2.m.position.x, o2.m.position.y, o2.m.position.z); break; } // shot down by a boss's flare
       if (!o.freeze) shellBreak(o2.m.position.x, o2.m.position.y, o2.m.position.z, o2.vx, o2.vy, o2.rocket, o2.heavy); if (o2.trail) dropTrail(o2.trail); scene.remove(o2.m); shells.delete(id);
     }
     if (nPend) { for (const ob of tanks.values()) if (ob.pend) { ob.pend = false; armorHit(ob); } nPend = 0; }
@@ -1477,7 +1571,7 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
     if (o.aim && !o.aim.from) for (const r of bounceRings) r.visible = false;
     aimDots.pts.visible = nDots > 0;
 
-    if (dt > 0) { glow.update(dt); smoke.update(dt); updateWaves(dt); updateChunks(dt); updateBalls(dt); fragNose.update(dt); fragBody.update(dt); fragPlate.update(dt); updateSparks(dt); } // (frozen: all of it stands)
+    if (dt > 0) { glow.update(dt); smoke.update(dt); updateWaves(dt); updateFlares(dt); updateChunks(dt); updateBalls(dt); fragNose.update(dt); fragBody.update(dt); fragPlate.update(dt); updateSparks(dt); } // (frozen: all of it stands)
     updateFlashes(dt);
     halos.flush(); flushSpots();
     gainU.value = bloomOn ? POST.glowGain : 1;
