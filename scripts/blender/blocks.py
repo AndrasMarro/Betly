@@ -130,6 +130,41 @@ def dowel(p):
     return bm
 
 
+def circle(r, n):
+    return [(r * m.cos(2 * m.pi * i / n), r * m.sin(2 * m.pi * i / n)) for i in range(n)]
+
+
+def arc(cx, cz, r, a0, a1, n):
+    return [(cx + r * m.cos(a0 + (a1 - a0) * i / n), cz + r * m.sin(a0 + (a1 - a0) * i / n)) for i in range(n + 1)]
+
+
+def extr(p):
+    """Profil-Körper. mode 'z': pts=(x,y) in der Grundfläche, Höhe h. mode 'y': pts=(x,z), Tiefe d entlang y (zentriert).
+    Kanten über ~34 Grad bekommen eine Fase (bevel, 1 Segment); Fasenflächen tragen material_index 1 (nur für paint)."""
+    bm = bmesh.new()
+    if p['mode'] == 'z':
+        vs = [bm.verts.new((x, y, 0)) for x, y in p['pts']]
+        ax = (0, 0, p['h'])
+    else:
+        vs = [bm.verts.new((x, -p['d'] / 2, z)) for x, z in p['pts']]
+        ax = (0, p['d'], 0)
+    f = bm.faces.new(vs)
+    r = bmesh.ops.extrude_face_region(bm, geom=[f])
+    bmesh.ops.translate(bm, verts=[e for e in r['geom'] if isinstance(e, bmesh.types.BMVert)], vec=ax)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    b = p.get('bevel', 0.03)
+    if b > 0:
+        bm.edges.ensure_lookup_table()
+        res = bmesh.ops.bevel(bm, geom=[e for e in bm.edges if len(e.link_faces) == 2 and e.calc_face_angle(0) > 0.6],
+                              offset=b, segments=1, affect='EDGES')
+        for fc in res['faces']:
+            fc.material_index = 1
+    bm.faces.ensure_lookup_table()
+    bmesh.ops.delete(bm, geom=[f for f in bm.faces if f.normal.z < -0.9 and f.calc_center_median().z < 1e-5], context='FACES_ONLY')
+    bm.normal_update()
+    return bm
+
+
 def paint(bm, p):
     """UV (Box-Projektion), scharfe/weiche Kanten und Vertex-Farbe 'Col' aus den Positionen."""
     bm.normal_update()
@@ -158,7 +193,7 @@ def paint(bm, p):
         hits = int(abs(x) > hx - b - 1e-4) + int(abs(y) > hy - b - 1e-4) + int(z > h - b - 1e-4 or z < b + 1e-4)
         if diag:
             hits += int((x - y) / m.sqrt(2) > diag - 1e-4)
-        edge = hits >= 2
+        edge = any(f.material_index == 1 for f in q.link_faces) if p.get('crease') else hits >= 2
         wear = 0.93 + 0.07 * rng.random()
         # sanfte, grossflächige Variation (multiplikativ, +-5 %), keine Punkte
         mott = 1.0 + 0.05 * m.sin(2.1 * x + 3.7 * y + 1.3 * z + off[0] * 7) * m.cos(1.7 * y - 2.3 * z + off[1] * 5)
@@ -190,12 +225,20 @@ def paint(bm, p):
             nb = [o for o in e.link_faces if o is not f]
             if not nb:
                 continue
+            if p.get('crease'):  # Profilkörper: scharf ab ~30 Grad Knick
+                if n.dot(nb[0].normal) < 0.87:
+                    e.smooth = False
+                continue
             nflat = any(nb[0].normal.dot(v) > 0.985 for v in flat_n)
             if flat != nflat or (flat and nflat and n.dot(nb[0].normal) < 0.99):
                 e.smooth = False
         for lp in f.loops:
             x, y, z = lp.vert.co
-            if p.get('dowel') or a == 2:
+            if p.get('cyl') and abs(n.z) < 0.95:  # Zylindermantel: u = Bogenlänge, am Winkel der Flächenmitte abgewickelt
+                fc = f.calc_center_median()
+                th0 = m.atan2(fc.y, fc.x)
+                u, v = (th0 + (m.atan2(y, x) - th0 + m.pi) % (2 * m.pi) - m.pi) * p['cyl'], z
+            elif p.get('dowel') or a == 2:
                 u, v = x, y  # oben: Maserung entlang X
             elif a == 1:
                 u, v = x, z
@@ -204,6 +247,8 @@ def paint(bm, p):
             lp[uvl].uv = (u + off[0], v + off[1])
             c = vcol[lp.vert.index]
             lp[col] = (c, c, c, 1.0)
+    for f in bm.faces:
+        f.material_index = 0
 
 
 def place(bm, p):
@@ -250,6 +295,9 @@ def build(name, pieces, mat):
         elif p.get('dowel'):
             bm = dowel(p)
             paint(bm, dict(p, sx=2 * p['r'], sy=2 * p['r'], bevel=0.0, ao=1.0, wear=False))
+        elif p.get('mode'):
+            bm = extr(p)
+            paint(bm, p)
         else:
             bm = solid(p)
             if p.get('holes'):
@@ -283,7 +331,7 @@ def wood(name, color, rough):
 M_BLOCK = wood('wood_block', (0.55, 0.30, 0.17, 1), 0.55)  # Eiche mit Kirsch-Stich
 M_FRAME = wood('wood_frame', (0.80, 0.58, 0.34, 1), 0.5)  # helles Ahorn
 GAP = 0.03
-R = dict(bevel=0.05, segs=3, rows=())
+R = dict(bevel=0.035, segs=2, rows=())
 
 
 def layers(specs, rots, uv0):
@@ -300,7 +348,7 @@ def layers(specs, rots, uv0):
 # ---------- Klötze ----------
 a = layers([(0.98, 0.68), (0.94, 0.59)], [0.0, 0.03], 0.0)
 b = layers([(0.98, 0.42), (0.95, 0.42), (0.97, 0.40)], [0.0, 0.03, -0.014], 0.31)
-b[-1].update(chip=(0.485, -0.485, 0.13, 0.065), chipcol=(0.485, -0.485, 0.13), segs=3)
+b[-1].update(chip=(0.485, -0.485, 0.13, 0.065), chipcol=(0.485, -0.485, 0.13), segs=3, bevel=0.045)
 for pcs in (b,):
     for q in pcs:
         if not q.get('core'):
@@ -312,8 +360,45 @@ for i, (dx, hh, rot) in enumerate(((-0.255, 0.59, 0.006), (0.255, 0.55, -0.008))
     c.append(dict(R, sx=0.47, sy=0.96, h=hh, z0=0.68 + GAP, dx=dx, rot=rot, uvoff=(0.15 + 0.43 * i, 0.5 + 0.2 * i), ao=0.45, rows=()))
 objs = [build('block_a', a, M_BLOCK), build('block_b', b, M_BLOCK), build('block_c', c, M_BLOCK)]
 
+# ---------- neue Bausteine (Kinder-Holzbaukasten) ----------
+S = dict(R, sx=0.96, sy=0.96, bevel=0.03, ao=0.45)  # quadratischer Sockel
+P = dict(crease=True, ao=0.9, bevel=0.03)
+
+
+def disc(r, h, z0, off, n=16, **k):
+    return dict(P, mode='z', pts=circle(r, n), sx=2 * r, sy=2 * r, h=h, z0=z0, cyl=r, uvoff=off, **k)
+
+
+# Säule: Sockel, Fuss-Ring, Schaft (Ø0.86), Kapitell; Gesamthöhe 1.2
+rnd = [dict(S, h=0.25, uvoff=(0.2, 0.1)), disc(0.46, 0.07, 0.25, (0.5, 0.0)), disc(0.43, 0.83, 0.25, (0.1, 0.3), tone=1.02),
+       disc(0.47, 0.12, 1.08, (0.6, 0.4))]
+# Bogenstein: Körper mit halbrunder Oberseite (r 0.48) und je einem erhabenen Bogenrahmen vorn/hinten; Höhe 1.1
+ring = [(0.35, 0.12)] + arc(0, 0.62, 0.35, 0, m.pi, 7) + [(-0.35, 0.12), (-0.2, 0.12)] + arc(0, 0.62, 0.2, m.pi, 0, 6) + [(0.2, 0.12)]
+arch = [dict(P, mode='y', pts=[(-0.48, 0), (0.48, 0)] + arc(0, 0.62, 0.48, 0, m.pi, 12), sx=0.96, sy=0.92, d=0.92, h=1.1,
+             uvoff=(0.3, 0.2), ao=0.45)]
+for sgn in (1, -1):
+    arch.append(dict(P, mode='y', pts=ring, sx=0.7, sy=0.05, d=0.05, h=0.97, dy=sgn * 0.465, bevel=0, uvoff=(0.8 + sgn, 0.1), tone=0.93))
+# Dachstein: Sockel, Gesims, Giebelprisma (Firstrichtung y); Höhe 1.15
+tri = [dict(S, h=0.2, uvoff=(0.4, 0.3)), dict(R, sx=0.9, sy=0.9, bevel=0.025, h=0.07, z0=0.2, uvoff=(0.9, 0.2), ao=0.8),
+       dict(P, mode='y', pts=[(-0.44, 0), (0.44, 0), (0, 0.88)], sx=0.88, sy=0.86, d=0.86, h=0.88, z0=0.27, uvoff=(0.05, 0.6))]
+# Niedriger Stein: zwei Hälften mit Fuge
+low = [dict(core=(0.06, 0.9, 0.0, 0.5)),
+       dict(R, sx=0.465, sy=0.96, bevel=0.03, h=0.55, dx=-0.2475, rot=0.006, uvoff=(0.1, 0.5), ao=0.45),
+       dict(R, sx=0.465, sy=0.96, bevel=0.03, h=0.53, dx=0.2475, rot=-0.008, uvoff=(0.57, 0.1), ao=0.45, tone=0.97)]
+# Treppenstein: Stufen 0.6 / 1.1, Stufenkante entlang y
+step = [dict(P, mode='y', pts=[(-0.48, 0), (0.48, 0), (0.48, 1.1), (0, 1.1), (0, 0.6), (-0.48, 0.6)], sx=0.96, sy=0.96, d=0.96, h=1.1,
+             uvoff=(0.7, 0.45), ao=0.5)]
+# Kreuzpfeiler: Sockelplatte, Pfeiler mit Kreuzprofil, Deckplatte; Höhe 1.25
+w_, L_ = 0.18, 0.46
+cross = [dict(S, h=0.18, uvoff=(0.3, 0.7)),
+         dict(P, mode='z', pts=[(-w_, -L_), (w_, -L_), (w_, -w_), (L_, -w_), (L_, w_), (w_, w_), (w_, L_), (-w_, L_), (-w_, w_), (-L_, w_),
+                               (-L_, -w_), (-w_, -w_)], sx=0.92, sy=0.92, h=0.94, z0=0.18, uvoff=(0.5, 0.2), bevel=0.025),
+         dict(S, h=0.13, z0=1.12, uvoff=(0.8, 0.9), ao=0.9)]
+objs += [build('block_round', rnd, M_BLOCK), build('block_arch', arch, M_BLOCK), build('block_tri', tri, M_BLOCK),
+         build('block_low', low, M_BLOCK), build('block_step', step, M_BLOCK), build('block_cross', cross, M_BLOCK)]
+
 # ---------- Rahmen ----------
-FR = dict(bevel=0.055, segs=3, groove=(0.08, 0.03, 0.02), rows=(), hole_size=(0.05, 0.035), ao=0.5)
+FR = dict(bevel=0.04, segs=2, groove=(0.08, 0.03, 0.02), rows=(), hole_size=(0.05, 0.035), ao=0.5)
 objs += [
     build('frame_1', [dict(FR, sx=1.0, sy=0.72, h=1.05, uvoff=(0.12, 0.0))], M_FRAME),
     build('frame_2', [dict(FR, sx=2.0, sy=0.72, h=1.05, uvoff=(0.41, 0.2))], M_FRAME),
@@ -347,5 +432,5 @@ for mt, base in ((M_BLOCK, (0.55, 0.30, 0.17, 1)), (M_FRAME, (0.80, 0.58, 0.34, 
     at = next(n for n in nt.nodes if n.type == 'ATTRIBUTE')
     nt.links.new(at.outputs['Color'], mx.inputs['A'])
     nt.links.new(mx.outputs['Result'], nt.nodes['Principled BSDF'].inputs['Base Color'])
-for o, (x, y) in zip(objs, ((0, 0), (1.5, 0), (3.0, 0), (0, -2.2), (2.2, -2.2), (5.0, -2.2))):
-    o.location = (x, y, 0)
+for i, o in enumerate(objs):  # Vorschau-Raster: 5 pro Reihe
+    o.location = ((i % 5) * 2.0, -(i // 5) * 2.2, 0)

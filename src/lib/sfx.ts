@@ -130,6 +130,20 @@ const C5 = 523.25;
 const note = (semis: number) => C5 * 2 ** (semis / 12);
 const PENTA = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24];
 
+/** Military brass note: two detuned saws through a low-pass that opens with the attack. */
+function brass(c: AudioContext, out: AudioNode, f: number, at: number, d: number, v: number) {
+  const g = c.createGain(), lp = c.createBiquadFilter();
+  lp.type = 'lowpass'; lp.Q.value = 1.2;
+  lp.frequency.setValueAtTime(f * 1.6, at); lp.frequency.linearRampToValueAtTime(f * 5, at + 0.08); lp.frequency.exponentialRampToValueAtTime(f * 2, at + d);
+  g.gain.setValueAtTime(0.0001, at); g.gain.linearRampToValueAtTime(v, at + 0.03); g.gain.setValueAtTime(v * 0.8, at + d * 0.6); g.gain.exponentialRampToValueAtTime(0.0001, at + d);
+  for (const det of [-7, 7]) { const os = c.createOscillator(); os.type = 'sawtooth'; os.frequency.value = f; os.detune.value = det; os.connect(lp); os.start(at); os.stop(at + d + 0.05); }
+  lp.connect(g).connect(out);
+}
+/** Countdown tick: a clear wood-block click, `v` = loudness (quieter while the march drums along). */
+const countTick = (v: number) => (c: AudioContext, o: AudioNode, t: number) => { tone(c, o, 1050, t, 0.05, 'sine', 0.2 * v, 780); tone(c, o, 2300, t, 0.02, 'triangle', 0.07 * v); burst(c, o, t, 0.012, 4200, 3, 0.16 * v); };
+/** Bounce counter: consecutive bounces alternate deep / high / deep ("toc tic toc"); a pause starts over. */
+let bounceN = 0, bounceAt = -9;
+
 const recipes = {
   // clay chip: two crisp clacks with a short ceramic ring
   chip: (c: AudioContext, o: AudioNode, t: number) => {
@@ -153,7 +167,8 @@ const recipes = {
     burst(c, o, t, 0.1, 1500, 0.8, 0.26, 'highpass'); burst(c, o, t + 0.035, 0.12, 1500, 0.8, 0.3, 'highpass');
     tone(c, o, 190, t + 0.035, 0.07, 'triangle', 0.16); tone(c, o, 1250, t + 0.035, 0.025, 'square', 0.06);
     tone(c, o, 120, t, 0.22, 'sine', 0.3, 45);
-    for (const f of [196, 294, 392]) { const g = c.createGain(), lp = c.createBiquadFilter(), o1 = c.createOscillator(); o1.type = 'sawtooth'; o1.frequency.value = f; lp.type = 'lowpass'; lp.frequency.value = 1400; env(g, t + 0.035, 0.32, 0.035, 0.03); o1.connect(lp).connect(g).connect(o); o1.start(t + 0.035); o1.stop(t + 0.4); }
+    for (const f of [130.8, 261.6, 392, 523.25]) brass(c, o, f, t + 0.035, 0.5, 0.06); // C major stab
+    burst(c, o, t + 0.035, 0.5, 7000, 0.7, 0.05, 'highpass');
   },
   stop: (c: AudioContext, o: AudioNode, t: number) => { tone(c, o, 190, t, 0.16, 'sine', 0.2, 85); burst(c, o, t, 0.04, 900, 1, 0.12, 'lowpass'); },
   spin: (c: AudioContext, o: AudioNode, t: number) => burst(c, o, t, 0.5, 400, 1.2, 0.14, 'bandpass', 3200),
@@ -203,7 +218,34 @@ const recipes = {
   peg: (c: AudioContext, o: AudioNode, t: number) => bell(c, o, note(12 + PENTA[Math.floor(Math.random() * PENTA.length)]), t, 0.18, 0.025, 2),
   scratch: (c: AudioContext, o: AudioNode, t: number) => burst(c, o, t, 0.07, vary(3600, 0.2), 1.1, 0.08, 'bandpass'),
   // case reel: hard, short mechanical click
-  bounce: (c: AudioContext, o: AudioNode, t: number) => { burst(c, o, t, 0.025, vary(4200), 3, 0.2); tone(c, o, vary(3200), t, 0.04, 'sine', 0.05); },
+  // tank shell off a wall: short wood-block knock, deep "toc" and high "tic" in turn
+  bounce: (c: AudioContext, o: AudioNode, t: number) => {
+    if (t - bounceAt > 1.2) bounceN = 0;
+    bounceAt = t;
+    const hi = bounceN++ % 2 === 1, f = vary(hi ? 1500 : 540, 0.02);
+    tone(c, o, f, t, hi ? 0.06 : 0.1, 'sine', 0.32, f * 0.72);
+    tone(c, o, f * 2.4, t, 0.025, 'triangle', 0.1);
+    burst(c, o, t, 0.015, hi ? 4800 : 2400, 3, hi ? 0.18 : 0.24);
+  },
+  count: countTick(1),
+  countsoft: countTick(0.5),
+  // mission cleared: dominant stab, then a C major chord of brass with timpani and snare (resolving the C minor march)
+  clear: (c: AudioContext, o: AudioNode, t: number) => {
+    for (const f of [196, 246.9, 293.7]) brass(c, o, f, t, 0.2, 0.05);
+    tone(c, o, 100, t, 0.25, 'sine', 0.25, 55); burst(c, o, t, 0.05, 1700, 0.8, 0.14, 'highpass');
+    const r = t + 0.24;
+    for (const f of [130.8, 261.6, 329.6, 392, 523.25]) brass(c, o, f, r, 0.95, 0.055);
+    tone(c, o, 110, r, 0.5, 'sine', 0.4, 48); burst(c, o, r, 0.3, 500, 0.8, 0.2, 'lowpass', 120);
+    burst(c, o, r, 0.1, 1700, 0.8, 0.26, 'highpass'); tone(c, o, 230, r, 0.06, 'triangle', 0.14);
+    burst(c, o, r, 0.8, 7000, 0.7, 0.05, 'highpass');
+  },
+  // versus round won: a short snare flam and a two-chord brass answer
+  round: (c: AudioContext, o: AudioNode, t: number) => {
+    burst(c, o, t, 0.06, 1700, 0.8, 0.2, 'highpass'); burst(c, o, t + 0.035, 0.08, 1700, 0.8, 0.24, 'highpass');
+    for (const f of [196, 246.9]) brass(c, o, f, t + 0.04, 0.2, 0.05);
+    for (const f of [261.6, 329.6, 392]) brass(c, o, f, t + 0.24, 0.5, 0.055);
+    tone(c, o, 110, t + 0.24, 0.35, 'sine', 0.35, 50);
+  },
   // balloon: a puff of air through the pump, and the pop
   pump: (c: AudioContext, o: AudioNode, t: number) => { burst(c, o, t, 0.22, vary(900, 0.15), 1.4, 0.16, 'bandpass', 2200); tone(c, o, vary(140), t + 0.02, 0.12, 'sine', 0.05, 220); },
   pop: (c: AudioContext, o: AudioNode, t: number) => { burst(c, o, t, 0.12, 6000, 0.6, 0.5, 'highpass'); burst(c, o, t, 0.25, 1600, 0.8, 0.3, 'lowpass', 200); tone(c, o, 520, t, 0.08, 'square', 0.06, 90); },

@@ -10,29 +10,33 @@
   import RoomBar from '../components/RoomBar.svelte';
   import BetInput from '../components/BetInput.svelte';
   import MiniTank from '../components/MiniTank.svelte';
+  import TankIcon from '../components/TankIcon.svelte';
   import FullscreenButton, { fs, toggleFullscreen, canFullscreen } from '../components/FullscreenButton.svelte';
   import { Room } from '../lib/net.svelte';
-  import { newWorld, step, cleared as isCleared, wiped, goneSlots, enemyCount, missionMap, multFor, bonusLife, lessonWorld, lessonDone, LESSONS, NAMES, SPEC, AW, AH, isBossMission, bossNo, bossHp, missionOfNormal, freezeWorld, HOLD_S, newVersus, newVersusWorld, roundWinner, matchWinner, VS_MAPS, type World, type Input, type Kind, type Versus, type VsMode } from '../games/tanks';
+  import { newWorld, step, cleared as isCleared, wiped, goneSlots, enemyCount, missionMap, multFor, bonusLife, lessonWorld, lessonDone, LESSONS, NAMES, SPEC, AW, AH, isBossMission, bossNo, rushHp, newRushWorld, rushBosses, BOSS_PLAYER, bossHp, missionOfNormal, freezeWorld, HOLD_S, newVersus, newVersusWorld, roundWinner, matchWinner, VS_MAPS, type World, type Input, type Kind, type Versus, type VsMode } from '../games/tanks';
   import { PLAYER_PAINTS, TANK_PAINT } from '../lib/tanks3d/theme';
   import { drawStatic, drawWorld, drawAim, drawTank } from '../lib/tankDraw';
   import { createView, tankPictures, type View3D } from '../lib/tanks3d';
   import { wallet, settle, stake as takeStake, fmt, settings } from '../lib/state.svelte';
   import { sfx, treads } from '../lib/sfx';
-  import { bgm, startBgm, stopBgm, setBgmLevel, setBgmSilent, dipBgm, bgmCounts, duckBgm, alignBeat, beatMs, countMs, siren, COUNT_BEATS } from '../lib/tanks3d/bgm.svelte';
+  import { bgm, startBgm, stopBgm, setBgmLevel, setBgmSilent, setBgmPlay, dipBgm, bgmCounts, duckBgm, alignBeat, beatMs, countMs, siren, COUNT_BEATS } from '../lib/tanks3d/bgm.svelte';
 
+  /** Stakes, credits and pay-out multipliers: off = the campaign is free play (stake 0, no pay-out, no cash-out). The code stays for later. */
+  const STAKES = false;
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
   const saved = (() => { try { return JSON.parse(localStorage.getItem('betly:tanks') || '{}'); } catch { return {}; } })();
   let best = $state<number>(saved.best ?? 0);
+  let bestRush = $state<number>(saved.bestRush ?? 0); // boss rush: most waves cleared
   let fsPref = $state<boolean>(saved.fs ?? true);
   let trained = $state<boolean>(saved.trained ?? false);
   let bet = $state(10);
   let myPaint = $state<string | null>(saved.paint ?? null); // my chosen tank colour (null: the default of my seat)
-  $effect(() => { const s = { best, fs: fsPref, trained, paint: myPaint }; untrack(() => { try { localStorage.setItem('betly:tanks', JSON.stringify(s)); } catch {} }); });
+  $effect(() => { const s = { best, bestRush, fs: fsPref, trained, paint: myPaint }; untrack(() => { try { localStorage.setItem('betly:tanks', JSON.stringify(s)); } catch {} }); });
 
   type Phase = 'lobby' | 'warn' | 'count' | 'play' | 'boom' | 'clear' | 'between' | 'over';
   /** Versus match: the rules state of the games module plus, per side, the colours of its tanks and who took the last round (-1 draw). */
   type Vs = Versus & { keys: string[][]; last: number };
-  const share = $state({ phase: 'lobby' as Phase, vs: null as Vs | null, pHost: (saved.paint as string | undefined) ?? 'player', pGuest: '', run: 0, mission: 0, lives: 3, cleared: 0, coop: false, tut: false, lesson: 0, hostPid: '', enemies: 0, left: 0, stakes: {} as Record<string, number>, cashed: false });
+  const share = $state({ phase: 'lobby' as Phase, vs: null as Vs | null, pHost: (saved.paint as string | undefined) ?? 'player', pGuest: '', roster: [] as [string, string, number, string][], rush: 0, lobbyPick: '', lobbyBoss: 'ai', run: 0, mission: 0, lives: 3, cleared: 0, coop: false, tut: false, lesson: 0, hostPid: '', enemies: 0, left: 0, stakes: {} as Record<string, number>, cashed: false });
   let world: World | null = null;
   let gone: number[] = [];
   let phaseAt = $state(0);
@@ -40,14 +44,19 @@
 
   // ---------- room (co-op) ----------
   let guest = $state<{ id: string; name: string; stake: number } | null>(null);
-  const room = new Room('tanks', onMsg, (id) => { if (guest?.id === id) { guest = null; syncPaints(); if (world) for (const t of world.tanks) if (t.pid === id) t.alive = false; } });
+  const room = new Room('tanks', onMsg, (id) => {
+    if (guest?.id !== id) return;
+    guest = null; syncPaints();
+    // versus: the seat of the one who left is taken over by a bot (same colour and side); co-op: the tank is just gone
+    if (world) for (const t of world.tanks) if (t.pid === id) { if (share.vs) Object.assign(t, { kind: t.kind === 'boss' ? 'boss' : 'bot', team: 'e', pid: undefined, cool: 1 + Math.random(), mineCool: 2, goal: [], think: 0 }); else t.alive = false; }
+  });
   const isHost = $derived(room.role !== 'guest');
   let guestIn: Input & { f: number; m: number } = { mx: 0, my: 0, aim: 0, fire: false, mine: false, f: 0, m: 0 };
   let seenF = 0, seenM = 0;
   let snap: any = null, prevSnap: any = null, snapAt = 0;
   function onMsg(m: any, from: string) {
     if (room.role === 'guest') {
-      if (m.t === 'state') { const run = share.run, ph = share.phase; Object.assign(share, m.s); if (share.run !== run) paid = false; if (ph !== share.phase) { phaseAt = performance.now(); onPhase(); } afterState(); }
+      if (m.t === 'state') { const run = share.run, ph = share.phase, ms = share.mission; Object.assign(share, m.s); if (share.run !== run) paid = false; if (share.run !== run || share.mission !== ms) { gTracks.length = 0; lastMark.clear(); } if (ph !== share.phase) { phaseAt = performance.now(); onPhase(); } afterState(); }
       else if (m.t === 'snap') { prevSnap = snap; snap = m.w; snapAt = performance.now(); if (m.w.grid) gridCopy = m.w.grid; for (const e of m.w.ev ?? []) sound(e); }
       return;
     }
@@ -56,7 +65,7 @@
   }
   const clamp = (v: unknown) => Math.max(-1, Math.min(1, Number(v) || 0));
   function push() { if (room.role === 'host') untrack(() => room.broadcast({ t: 'state', s: $state.snapshot(share) })); }
-  $effect(() => { if (room.role === 'guest' && room.status === 'open') room.send({ t: 'hello', name: settings.name, stake: bet, paint: myPaint ?? 'player2' }); });
+  $effect(() => { if (room.role === 'guest' && room.status === 'open') room.send({ t: 'hello', name: settings.name, stake: STAKES ? bet : 0, paint: myPaint ?? 'player2' }); });
 
   // ---------- tank colours: every human picks one of PLAYER_PAINTS, never the same as the other ----------
   let guestWant = '';
@@ -77,11 +86,11 @@
 
   // ---------- running a campaign or the training (host or solo) ----------
   let stage = $state<HTMLElement>();
-  function start(coop: boolean, tut = false) {
-    if (!isHost || (coop && !guest) || (!tut && bet > wallet.balance)) return;
+  function start(coop: boolean, tut = false, rush = false) {
+    if (!isHost || (coop && !guest) || (STAKES && !tut && bet > wallet.balance)) return;
     if (fsPref) toggleFullscreen(stage, true);
     gone = [];
-    Object.assign(share, { vs: null, run: share.run + 1, hostPid: room.myId, mission: 0, lesson: 0, tut, lives: 3, cleared: 0, coop, cashed: false, stakes: tut ? {} : { [room.myId]: bet, ...(coop && guest ? { [guest.id]: guest.stake } : {}) } });
+    Object.assign(share, { vs: null, rush: rush ? 1 : 0, run: share.run + 1, hostPid: room.myId, mission: 0, lesson: 0, tut, lives: 3, cleared: 0, coop, cashed: false, stakes: tut || !STAKES ? {} : { [room.myId]: bet, ...(coop && guest ? { [guest.id]: guest.stake } : {}) } });
     paid = false;
     payStake();
     begin();
@@ -94,7 +103,7 @@
     if (fsPref) toggleFullscreen(stage, true);
     gone = [];
     vsMap = Math.floor(Math.random() * VS_MAPS.length);
-    Object.assign(share, { run: share.run + 1, hostPid: room.myId, mission: 0, lesson: 0, tut: false, lives: 3, cleared: 0, coop: false, cashed: false, stakes: {}, vs: { ...newVersus(mode), keys: [], last: -2 } });
+    Object.assign(share, { rush: 0, run: share.run + 1, hostPid: room.myId, mission: 0, lesson: 0, tut: false, lives: 3, cleared: 0, coop: false, cashed: false, stakes: {}, vs: { ...newVersus(mode), keys: [], last: -2 } });
     paid = true;
     begin();
     if (!fsPref) stage?.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -102,18 +111,25 @@
   function begin() {
     const ids = [room.myId, ...((share.coop || share.vs) && guest ? [guest.id] : [])], v = share.vs;
     if (v) {
-      world = newVersusWorld(v.mode, vsMap + v.round - 1, ids, paintsNow(), Math.random, v);
+      // 2 vs 1 seats: team, team, boss ('' = a bot / the AI boss)
+      const role = vsBoss === 'friend' && !guest ? 'ai' : vsBoss, g = guest?.id ?? '';
+      const seats = v.mode !== '2v1' ? ids : role === 'me' ? [g, '', room.myId] : role === 'friend' ? [room.myId, '', g] : [room.myId, g, ''];
+      world = newVersusWorld(v.mode, vsMap + v.round - 1, seats, paintsNow(), Math.random, v);
       share.mission = v.round - 1; v.last = -2;
       v.keys = v.wins.map((_, s) => world!.tanks.filter((t) => t.side === s).map((t) => t.paint!));
       share.enemies = share.left = 0;
+    } else if (share.rush) {
+      world = newRushWorld(share.rush, ids, Math.random, paintsNow());
+      share.enemies = share.left = world.tanks.filter((t) => t.team === 'e').length;
     } else {
       world = share.tut ? lessonWorld(share.lesson, room.myId, paintsNow()) : newWorld(share.mission, ids, gone, Math.random, undefined, paintsNow());
       share.enemies = share.tut ? world.tanks.filter((t) => t.team === 'e').length : enemyCount(missionMap(share.mission));
       share.left = world.tanks.filter((t) => t.team === 'e').length;
     }
+    share.roster = world.tanks.map((t) => [t.kind, t.team, t.side ?? -1, t.paint ?? '']);
     sentGrid = -1;
     // a boss mission starts with a 2 s warning (once per try of the mission series, not again after every lost life)
-    const warnKey = share.run + ':' + share.mission, warn = !share.tut && !v && isBossMission(share.mission) && warned !== warnKey;
+    const warnKey = share.run + ':' + share.mission + ':' + share.rush, warn = !share.tut && !v && (share.rush > 0 || isBossMission(share.mission)) && warned !== warnKey;
     if (warn) warned = warnKey;
     setPhase(warn ? 'warn' : 'count');
   }
@@ -125,14 +141,16 @@
   let warned = '';
   let lastBeat = -1;
   const beat = $derived(share.phase === 'count' ? Math.floor((clock - phaseAt) / beatMs()) : -1);
-  $effect(() => { if (beat >= 0 && beat !== lastBeat) { lastBeat = beat; untrack(() => { if (bgmCounts()) return; /* the march drums the count itself */ sfx('drill'); if (beat === COUNT_BEATS - 1) setTimeout(() => sfx('drill'), beatMs() / 2); }); } if (beat < 0) lastBeat = -1; });
+  $effect(() => { if (beat >= 0 && beat !== lastBeat) { lastBeat = beat; untrack(() => { const march = bgmCounts(); sfx(march ? 'countsoft' : 'count'); /* the march drums along: a quieter tick on top */ if (!march && beat === COUNT_BEATS - 1) setTimeout(() => sfx('drill'), beatMs() / 2); }); } if (beat < 0) lastBeat = -1; });
   let goAt = $state(0);
   const WARN_MS = 2000;
   function onPhase() {
     if (share.phase === 'count') alignBeat(phaseAt); // a beat of the march falls on the start of the countdown
     if (share.phase === 'warn') siren(WARN_MS / 1000);
     if (share.phase === 'play') { goAt = performance.now(); sfx('drillgo'); }
-    if (share.phase === 'clear' && !share.tut) { sfx('fanfare'); duckFor(1800); }
+    if (share.phase === 'clear' && share.vs) { sfx('round'); duckFor(1200); } // versus: a short round jingle, not the mission finale
+    else if (share.phase === 'clear' && !share.tut) { sfx('clear'); duckFor(1800); }
+    setBgmPlay(share.phase === 'play'); // the music steps back while a round is on
     if (share.phase === 'boom') { setTimeout(() => sfx('defeat'), 350); duckFor(2200); }
     if (share.phase !== 'play') stopHum();
   }
@@ -151,7 +169,8 @@
       if (share.vs) {
         if (won !== null) { share.vs.last = won; if (won >= 0) share.vs.wins[won]++; setPhase('clear'); }
       } else if (share.tut ? lessonDone(share.lesson, world) : isCleared(world)) {
-        if (!share.tut) {
+        if (share.rush) { share.cleared++; if (share.cleared > bestRush) bestRush = share.cleared; }
+        else if (!share.tut) {
           share.cleared++;
           if (bonusLife(share.cleared)) { share.lives++; sfx('big'); }
           if (share.cleared > best) best = share.cleared;
@@ -180,7 +199,7 @@
   }
   function next() {
     if (!isHost || share.phase !== 'between') return;
-    if (share.tut) share.lesson++; else { share.mission++; gone = []; }
+    if (share.tut) share.lesson++; else if (share.rush) { share.rush++; share.mission = share.rush - 1; } else { share.mission++; gone = []; }
     begin();
   }
   function cashOut() {
@@ -193,10 +212,21 @@
   function quit() {
     if (!isHost) return;
     if (share.phase !== 'over' && !share.tut && (share.stakes[room.myId] ?? 0)) return;
-    world = null; share.tut = false; share.vs = null;
+    world = null; share.tut = false; share.vs = null; share.coop = false; share.rush = 0; share.roster = [];
+    paused = false; release(); gone = []; fireQueued = mineQueued = false;
     setPhase('lobby');
     toggleFullscreen(null, false);
   }
+  /** Guest: leave the room and drop everything of the match that is still on the screen. */
+  function leaveMatch() {
+    room.leave();
+    snap = prevSnap = gridCopy = guestW = null; gTracks.length = 0; lastMark.clear();
+    Object.assign(share, { phase: 'lobby', vs: null, tut: false, coop: false, rush: 0, roster: [], pHost: myPaint ?? 'player', pGuest: '' });
+    paused = false; release(); stopHum(); setBgmPlay(false);
+    toggleFullscreen(null, false);
+  }
+  /** The host went away (or the connection broke) while a match was on: back to a clean lobby. */
+  $effect(() => { if (room.role === 'solo') untrack(() => { if (!world && share.phase !== 'lobby') leaveMatch(); }); });
   const value = (stakeAmt: number) => Math.round(stakeAmt * multFor(share.cleared) * 100) / 100;
 
   // ---------- money ----------
@@ -403,6 +433,7 @@
   const lastMark = new Map<number, { x: number; y: number }>();
   let guestW: World | null = null;
   function guestWorld(): World | null {
+    if (share.phase === 'lobby') { snap = prevSnap = gridCopy = null; return null; } // the host is back in the lobby: show the lobby, not the last snapshot
     if (!snap || !gridCopy) return null;
     const k = prevSnap ? Math.min(1, (performance.now() - snapAt) / 50) : 1;
     const before = new Map<number, any>((prevSnap?.tanks ?? []).map((a: any[]) => [a[0], unpack(a)]));
@@ -435,21 +466,33 @@
     createView(el).then((v) => { if (gone) v.dispose(); else view = v; }).catch(() => { if (!gone) flat = true; });
     return () => { gone = true; view?.dispose(); view = null; };
   });
-  // the lobby shows a mission with its tanks looking around
-  let preview: World | null = null;
+  // the lobby shows an empty tabletop with my tank (front, middle) in my colour and, in a room, the other player's next to it
+  let preview: World | null = null, previewKey = '';
   function lobbyWorld() {
-    preview ??= newWorld(2, ['me']);
+    const key = myKey + '|' + takenKey;
+    if (!preview || key !== previewKey) {
+      previewKey = key;
+      const two = !!takenKey, rows = Array.from({ length: 14 }, (_, y) => {
+        const r = Array<string>(20).fill('.');
+        if (y === 2 || y === 3) { r[2] = '#'; r[17] = '#'; }
+        if (y === 11 || y === 12) { r[4] = 'c'; r[15] = 'c'; }
+        if (y === 9) { r[two ? 9 : 10] = 'P'; if (two) r[11] = 'Q'; }
+        return r.join('');
+      });
+      preview = newWorld(0, two ? ['a', 'b'] : ['a'], [], Math.random, rows, { a: myKey, b: takenKey });
+      for (const t of preview.tanks) t.body = -Math.PI / 2;
+    }
     preview.t += 0.016;
-    for (const t of preview.tanks) t.turret = t.body + Math.sin(preview.t * 0.3 + t.id) * 0.35; // slow, calm look-around
+    for (const t of preview.tanks) t.turret = t.body + Math.sin(preview.t * 0.3 + t.id * 2) * 0.5; // slow, calm look-around
     return preview;
   }
   /** Boss hit points for the bar at the top (0 = no boss alive) */
   let bossNow = $state(0);
-  const bossMax = $derived(bossHp(bossNo(share.mission)));
+  const bossMax = $derived(share.vs ? BOSS_PLAYER.hp : share.rush ? rushHp(share.rush) * rushBosses(share.rush) : bossHp(bossNo(share.mission)));
   function render() {
     const w = isHost ? world : guestWorld();
     const shown = w ?? lobbyWorld();
-    const bt = w ? w.tanks.find((t) => t.kind === 'boss' && t.alive) : null, bh = bt ? Math.max(1, bt.hp ?? 1) : 0;
+    const bh = w ? w.tanks.filter((t) => t.kind === 'boss' && t.alive).reduce((a, t) => a + Math.max(1, t.hp ?? 1), 0) : 0; // rush: all bosses together
     if (bh !== bossNow) bossNow = bh;
     const orange = w?.tanks.find((t) => t.team === 'p' && t.pid && t.pid !== share.hostPid);
     const me = w?.tanks.find((t) => t.pid === room.myId && t.alive);
@@ -458,7 +501,7 @@
     if (view) { view.render(shown, { p2Id: orange?.id ?? -1, aim: aiming ? { x: aimPt.x, y: aimPt.y, from: me } : null, idle: !w, freeze }); return; }
     if (!ctx) return;
     ctx.setTransform(scaleK, 0, 0, scaleK, 0, 0);
-    ensureStatic(shown, w ? (isHost ? w : JSON.stringify(w.grid)) : 'preview');
+    ensureStatic(shown, w ? (isHost ? w : JSON.stringify(w.grid)) : 'preview' + previewKey);
     drawWorld(ctx, shown, stat, orange?.id ?? -1, paused);
     if (aiming && me) drawAim(ctx, me, aimPt.x, aimPt.y);
   }
@@ -485,7 +528,7 @@
     scaleK = canvas.width / AW;
   });
   onMount(() => { raf = requestAnimationFrame(loop); touchUi = matchMedia('(pointer: coarse)').matches; });
-  onDestroy(() => { cancelAnimationFrame(raf); stopHum(); room.leave(); unlockPointer(); if (fs.on) toggleFullscreen(null, false); });
+  onDestroy(() => { setBgmPlay(false); cancelAnimationFrame(raf); stopHum(); room.leave(); unlockPointer(); if (fs.on) toggleFullscreen(null, false); });
 
   // ---------- bits for the screen ----------
   // the enemy encyclopedia: one entry per kind (first mission it shows up in as the displayed number: the hand-built mission
@@ -554,15 +597,64 @@
   const lesson = $derived(share.tut ? LESSONS[share.lesson] : null);
   const inGame = $derived(share.phase !== 'lobby' && share.phase !== 'over');
   const P1 = '#4f7cff';
+  // ---------- the start menu ----------
+  type Pick = 'camp' | 'coop' | 'train' | 'versus' | 'rush' | 'two';
+  let pick = $state<Pick>('camp');
+  let vsMode = $state<VsMode>('1v1');
+  /** 2 vs 1: who drives the boss (host chooses) */
+  let vsBoss = $state<'me' | 'friend' | 'ai'>('ai');
+  // the guest sees what the host has picked (lobby chips)
+  $effect(() => { const a = pick, b = vsBoss; if (isHost) untrack(() => { if (share.lobbyPick !== a || share.lobbyBoss !== b) { share.lobbyPick = a; share.lobbyBoss = b; push(); } }); });
+  const broke = $derived(STAKES && bet > wallet.balance);
+  const MODES: { k: Pick; icon: 'flag' | 'users' | 'target' | 'versus' | 'crown' | 'duel'; de: string; en: string; soon?: boolean }[] = [
+    { k: 'camp', icon: 'flag', de: 'Feldzug', en: 'Campaign' }, { k: 'coop', icon: 'users', de: 'Koop', en: 'Co-op' }, { k: 'train', icon: 'target', de: 'Training', en: 'Training' },
+    { k: 'versus', icon: 'versus', de: 'Versus', en: 'Versus' }, { k: 'rush', icon: 'crown', de: 'Boss Rush', en: 'Boss Rush' }, { k: 'two', icon: 'duel', de: '2 gegen 1', en: '2 vs 1' },
+  ];
+  const goLabel = $derived(!isHost ? L('Host wählt', 'Host chooses')
+    : pick === 'coop' ? (guest ? L(`Koop mit ${guest.name}`, `Co-op with ${guest.name}`) : L('Koop: Freund in den Raum holen', 'Co-op: get a friend into the room'))
+    : pick === 'train' ? L('Training starten', 'Start training')
+    : pick === 'rush' ? (guest ? L('Boss Rush zu zweit', 'Boss Rush together') : L('Boss Rush starten', 'Start Boss Rush'))
+    : pick === 'two' ? L('2 gegen 1 starten', 'Start 2 vs 1')
+    : pick === 'versus' ? L(`Versus ${vsMode === 'ffa' ? '1v1v1v1' : vsMode} starten`, `Start versus ${vsMode === 'ffa' ? '1v1v1v1' : vsMode}`)
+    : share.phase === 'over' && !share.tut && !share.vs ? L('Neuer Feldzug', 'New campaign') : L('Feldzug starten', 'Start campaign'));
+  const goOff = $derived(!isHost || broke && (pick === 'camp' || pick === 'coop') || pick === 'coop' && !guest);
+  function go() {
+    if (goOff) return;
+    if (pick === 'train') start(false, true); else if (pick === 'versus') startVersus(vsMode); else if (pick === 'two') startVersus('2v1'); else if (pick === 'rush') start(!!guest, false, true); else start(pick === 'coop');
+  }
+  const twoHint = $derived(vsBoss === 'me' ? (guest ? L(`Du bist der Boss; ${guest.name} und ein Bot sind das Team.`, `You are the boss; ${guest.name} and a bot are the team.`) : L('Du bist der Boss gegen zwei Bots.', 'You are the boss against two bots.'))
+    : vsBoss === 'friend' ? L(`${guest?.name ?? 'Dein Freund'} ist der Boss; du und ein Bot sind das Team.`, `${guest?.name ?? 'Your friend'} is the boss; you and a bot are the team.`)
+    : guest ? L(`Du und ${guest.name} gegen den KI-Boss.`, `You and ${guest.name} against the AI boss.`) : L('Du und ein Bot gegen den KI-Boss.', 'You and a bot against the AI boss.'));
+  const vsHint = $derived(guest
+    ? vsMode === '1v1' ? L(`${guest.name} ist dein Gegner.`, `${guest.name} is your opponent.`) : vsMode === '2v2' ? L(`${guest.name} ist dein Teamkollege.`, `${guest.name} is your teammate.`) : L(`${guest.name} spielt mit, jeder gegen jeden.`, `${guest.name} joins, every tank for itself.`)
+    : L('Freie Plätze füllt die KI.', 'Empty seats are filled by bots.'));
+  /** Who is on the other side of this round: the tanks of the world just built, grouped (campaign: by kind, versus: by colour of the other sides) */
+  const foes = $derived.by(() => {
+    const v = share.vs, mine = v ? v.keys.findIndex((ks) => ks.includes(myKey)) : -1, g = new Map<string, { k: string; n: number; c: string; boss: boolean; label: string }>();
+    for (const [kind, team, side, paint] of share.roster) {
+      if (v ? side === mine : team !== 'e') continue;
+      const id = v ? paint : kind;
+      const e = g.get(id) ?? { k: id, n: 0, c: TANK_PAINT[v ? paint : kind]?.body ?? '#888', boss: kind === 'boss', label: v ? colourName(paint) + (kind === 'boss' ? ' (Boss)' : kind === 'bot' ? ' (KI)' : '') : NAMES[kind as Kind]?.[settings.lang === 'de' ? 0 : 1] ?? kind };
+      e.n++; g.set(id, e);
+    }
+    return [...g.values()];
+  });
+  /** the name chips under the lobby scene: me and, in a room, the other player, each in their colour */
+  const lobbyChips = $derived.by(() => {
+    const two = share.lobbyPick === 'two', ai = share.lobbyBoss, tag = (boss: boolean) => (two ? (boss ? 'Boss' : 'Team') : '');
+    const mine = { n: settings.name || L('Du', 'You'), c: TANK_PAINT[myKey]?.body, t: tag(ai === (isHost ? 'me' : 'friend')) || colourName(myKey), boss: two && ai === (isHost ? 'me' : 'friend') };
+    const other = takenKey ? [{ n: isHost ? guest?.name ?? '' : L('Gastgeber', 'Host'), c: TANK_PAINT[takenKey]?.body, t: tag(ai === (isHost ? 'friend' : 'me')) || colourName(takenKey), boss: two && ai === (isHost ? 'friend' : 'me') }] : [];
+    return [mine, ...other, ...(two && ai === 'ai' ? [{ n: L('KI-Boss', 'AI boss'), c: '#c8381f', t: 'Boss', boss: true }] : [])];
+  });
   /** "Blue" in 1v1 and free-for-all, "Team Blue" in 2v2: the colour of the side's first tank */
-  const sideName = (s: number) => { const v = share.vs, c = colourName(v?.keys[s]?.[0] ?? ''); return v?.mode === '2v2' ? L('Team ', 'Team ') + c : c; };
+  const sideName = (s: number) => { const v = share.vs, c = colourName(v?.keys[s]?.[0] ?? ''); return v?.mode === '2v1' ? (s === 1 ? 'Boss' : 'Team ' + c) : v?.mode === '2v2' ? L('Team ', 'Team ') + c : c; };
 </script>
 
 <svelte:window onkeydown={(e) => key(e, true)} onkeyup={(e) => key(e, false)} onblur={() => keys.clear()} />
 
 <section class="tk">
   <header class="head">
-    <div class="h1row"><h1>{L('Pappkameraden', 'Cardboard Tanks')}</h1><span class="eyebrow">{share.tut ? L('Training', 'Training') : share.vs && share.phase !== 'lobby' ? 'Versus' : share.phase === 'lobby' ? 'Arcade' : `Mission ${share.mission + 1}${isBossMission(share.mission) ? ' · Boss' : ''}`}</span><HowTo id="tanks" /></div>
+    <div class="h1row"><h1>{L('Pappkameraden', 'Cardboard Tanks')}</h1><span class="eyebrow">{share.tut ? L('Training', 'Training') : share.vs && share.phase !== 'lobby' ? 'Versus' : share.phase === 'lobby' ? 'Arcade' : share.rush ? `Boss Rush · ${L('Welle', 'Wave')} ${share.rush}` : `Mission ${share.mission + 1}${isBossMission(share.mission) ? ' · Boss' : ''}`}</span><HowTo id="tanks" /></div>
     <div></div>
     <div class="right"><RoomBar {room} /></div>
   </header>
@@ -570,46 +662,62 @@
   <div class="layout">
     <aside class="panel">
       {#if !inGame}
-        <div class="field">{L('Einsatz', 'Stake')}<BetInput bind:value={bet} /></div>
-        {#if isHost}
-          <button class="btn primary big" disabled={bet > wallet.balance} onclick={() => start(false)}>{share.phase === 'over' && !share.tut ? L('Neuer Feldzug', 'New campaign') : L('Feldzug starten', 'Start campaign')}</button>
-          <button class="btn big" disabled={!guest || bet > wallet.balance} onclick={() => start(true)}>👥 {guest ? L(`Koop mit ${guest.name}`, `Co-op with ${guest.name}`) : L('Koop: Freund in den Raum holen', 'Co-op: get a friend into the room')}</button>
-          <div class="row2">
-            <button class="btn" onclick={() => start(false, true)}>🎯 {trained ? L('Training', 'Training') : L('Training', 'Training')}{#if !trained}<em class="new">{L('neu hier?', 'new?')}</em>{/if}</button>
-            <button class="btn" onclick={() => (rosterOpen = true)}>🪖 {L('Gegner', 'Enemies')}</button>
+        {#if STAKES}<div class="field">{L('Einsatz', 'Stake')}<BetInput bind:value={bet} /></div>{/if}
+        <button class="btn primary big go" disabled={goOff} onclick={go}>{goLabel}{#if pick === 'train' && !trained && isHost}<em class="new">{L('neu hier?', 'new?')}</em>{/if}</button>
+        <div class="modes" role="group" aria-label={L('Spielmodus', 'Game mode')}>
+          {#each MODES as m}
+            <button class="mode" class:on={pick === m.k} disabled={!isHost || m.soon} aria-pressed={pick === m.k} onclick={() => (pick = m.k)}>
+              <TankIcon name={m.icon} size={22} /><span>{L(m.de, m.en)}</span>{#if m.soon}<em>{L('bald', 'soon')}</em>{/if}
+            </button>
+          {/each}
+        </div>
+        {#if !isHost}<p class="muted small">{L('Der Gastgeber wählt den Modus und startet.', 'The host picks the mode and starts.')}</p>
+        {:else if pick === 'versus'}
+          <div class="versus">
+            <div class="row3" role="group" aria-label="Versus">
+              {#each [['1v1', '1v1'], ['2v2', '2v2'], ['ffa', '1v1v1v1']] as [k, n]}<button class="btn" class:on={vsMode === k} aria-pressed={vsMode === k} onclick={() => (vsMode = k as VsMode)}>{n}</button>{/each}
+            </div>
+            <small class="muted">{vsHint} {L('Ohne Einsatz. Wer zuerst 3 Runden gewinnt.', 'No stake. First to win 3 rounds.')}</small>
           </div>
-          {#if canFullscreen()}<label class="switch"><span>{L('Im Vollbild spielen', 'Play in full screen')}</span><input type="checkbox" bind:checked={fsPref} /></label>{/if}
-        {:else}<p class="muted small">{L('Der Gastgeber startet den Koop-Feldzug oder ein Versus-Match.', 'The host starts the co-op campaign or a versus match.')}</p>{/if}
+        {:else if pick === 'two'}
+          <div class="versus">
+            <div class="row3" role="group" aria-label={L('Wer ist der Boss', 'Who is the boss')}>
+              <button class="btn" class:on={vsBoss === 'me'} aria-pressed={vsBoss === 'me'} onclick={() => (vsBoss = 'me')}>{L('Ich bin Boss', 'I am boss')}</button>
+              <button class="btn" class:on={vsBoss === 'friend'} aria-pressed={vsBoss === 'friend'} disabled={!guest} title={guest ? '' : L('Kein Freund im Raum', 'No friend in the room')} onclick={() => (vsBoss = 'friend')}>{L('Freund ist Boss', 'Friend is boss')}</button>
+              <button class="btn" class:on={vsBoss === 'ai'} aria-pressed={vsBoss === 'ai'} onclick={() => (vsBoss = 'ai')}>{L('KI-Boss', 'AI boss')}</button>
+            </div>
+            <small class="muted">{twoHint} {L('Ohne Einsatz. Wer zuerst 3 Runden gewinnt.', 'No stake. First to win 3 rounds.')}</small>
+          </div>
+        {:else if pick === 'rush'}<p class="muted small">{L('Welle um Welle Bosse, ab Welle 3 mehrere. Drei Leben, ohne Einsatz.', 'Wave after wave of bosses, several from wave 3. Three lives, no stake.')}</p>
+        {:else if pick === 'coop' && !guest}<p class="muted small">{L('Teile den Raumcode (oben rechts) mit einem Freund.', 'Share the room code (top right) with a friend.')}</p>
+        {:else if pick === 'train'}<p class="muted small">{L('Fünf kurze Lektionen: fahren, zielen, Abpraller, Minen.', 'Five short lessons: driving, aiming, bank shots, mines.')}</p>
+        {:else if pick === 'camp' || pick === 'coop'}<p class="muted small">{pick === 'coop' ? L('Gemeinsam durch den Feldzug. Eigenbeschuss ist an.', 'Through the campaign together. Friendly fire is on.') : L('20 Missionen, alle 5 ein Boss. Drei Leben.', '20 missions, a boss every 5th. Three lives.')}</p>
+        {/if}
+        <div class="row2">
+          <button class="btn" onclick={() => (rosterOpen = true)}><TankIcon name="book" /> {L('Gegner', 'Enemies')}</button>
+          {#if canFullscreen()}<label class="switch"><span>{L('Vollbild', 'Full screen')}</span><input type="checkbox" bind:checked={fsPref} /></label>{/if}
+        </div>
         <div class="paints" role="group" aria-label={L('Panzerfarbe', 'Tank colour')}>
           <span>{L('Deine Farbe', 'Your colour')}: <b>{colourName(myKey)}</b></span>
           <div class="dots">{#each PLAYER_PAINTS as k}<button class="pt" class:on={myKey === k} style="--c:{TANK_PAINT[k].body}" disabled={takenKey === k} aria-pressed={myKey === k} aria-label={colourName(k) + (takenKey === k ? L(' (vergeben)', ' (taken)') : '')} title={colourName(k)} onclick={() => choose(k)}></button>{/each}</div>
         </div>
-        {#if isHost}
-          <div class="versus">
-            <b>Versus</b>
-            <small class="muted">{L('Ohne Einsatz und Auszahlung. Wer zuerst 3 Runden gewinnt. Freie Plätze füllt die KI; ein Freund im Raum ist im 1v1 dein Gegner, im 2v2 dein Teamkollege.', 'No stake, no pay-out. First to win 3 rounds. Empty seats are bots; a friend in the room is your opponent in 1v1 and your teammate in 2v2.')}</small>
-            <div class="row3">
-              <button class="btn" onclick={() => startVersus('1v1')}>1v1</button>
-              <button class="btn" onclick={() => startVersus('2v2')}>2v2</button>
-              <button class="btn" onclick={() => startVersus('ffa')} title={L('Jeder gegen jeden', 'Free for all')}>1v1v1v1</button>
-            </div>
+        <div class="stats"><span>{L('Rekord', 'Best')}</span><b class="mono">{pick === 'rush' ? `${bestRush} ${L('Wellen', 'waves')}` : `${best} ${L('Missionen', 'missions')}`}</b></div>
+        {#if STAKES}
+          <div class="ladder">
+            {#each [1, 3, 5, 10, 15, 20] as k}<span><small>{k}×</small><b class="mono">×{multFor(k).toFixed(2)}</b></span>{/each}
           </div>
+          <small class="muted">{L('Jede geschaffte Mission erhöht deinen Gewinn. Zwischen den Missionen kannst du auszahlen. Sind alle Leben weg, ist der Einsatz verloren.', 'Every cleared mission raises your win. Cash out between missions. Lose all lives and the stake is gone.')}</small>
         {/if}
-        <div class="stats"><span>{L('Rekord', 'Best')}</span><b class="mono">{best} {L('Missionen', 'missions')}</b></div>
-        <div class="ladder">
-          {#each [1, 3, 5, 10, 15, 20] as k}<span><small>{k}×</small><b class="mono">×{multFor(k).toFixed(2)}</b></span>{/each}
-        </div>
-        <small class="muted">{L('Jede geschaffte Mission erhöht deinen Gewinn. Zwischen den Missionen kannst du auszahlen. Sind alle Leben weg, ist der Einsatz verloren.', 'Every cleared mission raises your win. Cash out between missions. Lose all lives and the stake is gone.')}</small>
       {:else}
-        {#if touchUi}<p class="muted small">{L('Stick unten links fährt, Tippen schiesst, 💣 legt eine Mine.', 'Stick bottom left drives, tap fires, 💣 lays a mine.')}</p>
+        {#if touchUi}<p class="muted small">{L('Stick unten links fährt, Tippen schiesst,', 'Stick bottom left drives, tap fires,')} <TankIcon name="bomb" size={15} /> {L('legt eine Mine.', 'lays a mine.')}</p>
         {:else}
           <div class="keys">
-            <span><kbd>WASD</kbd> {L('fahren', 'drive')}</span><span><kbd>🖱️</kbd> {L('zielen, Klick schiesst', 'aim, click fires')}</span>
+            <span><kbd>WASD</kbd> {L('fahren', 'drive')}</span><span><kbd><TankIcon name="mouse" size={13} label={L('Maus', 'Mouse')} /></kbd> {L('zielen, Klick schiesst', 'aim, click fires')}</span>
             <span><kbd>{L('Leertaste', 'Space')}</kbd> / <kbd>{L('Rechtsklick', 'Right click')}</kbd> {L('Mine', 'mine')}</span>
             {#if room.role === 'solo'}<span><kbd>P</kbd> {L('Pause', 'pause')}</span>{/if}
           </div>
         {/if}
-        {#if share.tut}<button class="btn" onclick={quit}>{L('Training beenden', 'Leave training')}</button>{:else if share.vs && isHost}<button class="btn" onclick={quit}>{L('Match beenden', 'Leave match')}</button>{/if}
+        {#if share.tut}<button class="btn" onclick={quit}>{L('Training beenden', 'Leave training')}</button>{:else if share.vs && isHost}<button class="btn" onclick={quit}>{L('Match beenden', 'End match')}</button>{:else if room.role === 'guest'}<button class="btn" onclick={leaveMatch}><TankIcon name="exit" /> {share.vs ? L('Match verlassen', 'Leave match') : L('Raum verlassen', 'Leave room')}</button>{/if}
       {/if}
     </aside>
 
@@ -639,15 +747,15 @@
               <span>{touchUi ? 'R' : L('Runde', 'Round')} {share.vs.round}</span>
               {#each share.vs.keys as ks, s}<span class="side" aria-label={sideName(s)}>{#each ks as k}<i class="dot" style="background:{TANK_PAINT[k]?.body}"></i>{/each}<b>{share.vs.wins[s]}</b></span>{/each}
             {:else}
-            <span class="lives">{#if share.tut}<b>🎯 {share.lesson + 1}/{LESSONS.length}</b>{:else if touchUi || share.lives > 4}<MiniTank color={P1} /><span class="x">×{share.lives}</span>{:else}{#each Array(Math.max(0, share.lives)) as _, i (i)}<MiniTank color={P1} />{/each}{/if}</span>
-            {#if !share.tut}<span>{touchUi ? 'M' : 'Mission'} {share.mission + 1}</span>{/if}
-            {#if !lesson || lesson.goal === 'kill'}<span>{touchUi ? '🎯' : L('Gegner', 'Enemies')} {share.left}/{share.enemies}</span>{/if}
+            <span class="lives">{#if share.tut}<b><TankIcon name="target" size={14} /> {share.lesson + 1}/{LESSONS.length}</b>{:else if touchUi || share.lives > 4}<MiniTank color={P1} /><span class="x">×{share.lives}</span>{:else}{#each Array(Math.max(0, share.lives)) as _, i (i)}<MiniTank color={P1} />{/each}{/if}</span>
+            {#if !share.tut}<span>{share.rush ? (touchUi ? 'W' : L('Welle', 'Wave')) : touchUi ? 'M' : 'Mission'} {share.mission + 1}</span>{/if}
+            {#if !lesson || lesson.goal === 'kill'}<span>{#if touchUi}<TankIcon name="target" size={14} label={L('Gegner', 'Enemies')} />{:else}{L('Gegner', 'Enemies')}{/if} {share.left}/{share.enemies}</span>{/if}
             {#if myStake}<span class="gold">{L('Wert', 'Worth')} {fmt(value(myStake))}</span>{/if}
             {/if}
           </div>
         {/if}
 
-        {#if bossNow > 0 && inGame && !share.vs && !share.tut && share.phase !== 'between'}
+        {#if bossNow > 0 && inGame && (!share.vs || share.vs.mode === '2v1') && !share.tut && share.phase !== 'between'}
           <div class="bossbar" class:touch={touchUi} role="meter" aria-label={L('Boss-Leben', 'Boss health')} aria-valuemin="0" aria-valuemax={bossMax} aria-valuenow={bossNow}>
             <b>BOSS</b><span class="segs">{#each Array(Math.max(bossMax, bossNow)) as _, i (i)}<i class:on={i < bossNow}></i>{/each}</span>
           </div>
@@ -655,13 +763,19 @@
         {#if lesson && (share.phase === 'play' || share.phase === 'count')}
           <div class="lesson" in:fly={{ y: -10 }}><b>{share.lesson + 1}. {lesson[settings.lang === 'de' ? 'de' : 'en'][0]}</b><span>{lesson[settings.lang === 'de' ? 'de' : 'en'][1]}</span></div>
         {/if}
+        {#if (share.phase === 'warn' || share.phase === 'count') && foes.length}
+          <div class="brief" in:fade aria-label={L('Gegner dieser Runde', 'Enemies of this round')}>
+            <TankIcon name="tank" size={16} />
+            {#each foes as f, i (f.k)}{#if i}<span class="sep" aria-hidden="true">·</span>{/if}<span class="fchip" class:boss={f.boss}><i class="dot" style="background:{f.c}"></i>{f.n}× {f.label}</span>{/each}
+          </div>
+        {/if}
         {#if share.phase === 'warn'}
           <div class="alarm"></div>
-          <div class="banner boss" role="alert" in:scale={{ start: 0.8, duration: 350 }}><b>⚠ {L('Boss im Anmarsch', 'Boss incoming')}</b><span>Mission {share.mission + 1} · {L('hält mehrere Treffer aus', 'takes several hits')}</span></div>
+          <div class="banner boss" role="alert" in:scale={{ start: 0.8, duration: 350 }}><b><TankIcon name="warn" size={30} /> {L('Boss im Anmarsch', 'Boss incoming')}</b><span>{share.rush ? `${L('Welle', 'Wave')} ${share.rush} · ${rushBosses(share.rush)}× Boss` : `Mission ${share.mission + 1}`} · {L('hält mehrere Treffer aus', 'takes several hits')}</span></div>
         {:else if share.phase === 'count'}
           {#key countNum}<div class="count" in:scale={{ start: 1.8, duration: 400 }}>{countNum}</div>{/key}
-          {#if share.vs}<div class="sub" in:fade>{L('Runde', 'Round')} {share.vs.round} · {L('Wer zuerst 3 Runden gewinnt', 'First to 3 rounds')}</div>
-          {:else if !share.tut}<div class="sub" in:fade>Mission {share.mission + 1}{isBossMission(share.mission) ? ' · Boss' : ''} · {L('Gegner', 'Enemies')} × {share.left}</div>{/if}
+          {#if share.vs}<div class="sub" in:fade>{L('Runde', 'Round')} {share.vs.round} · {share.vs.mode === '2v1' ? (share.vs.keys.findIndex((ks) => ks.includes(myKey)) === 1 ? L('Du bist der Boss', 'You are the boss') : L('Zu zweit gegen den Boss', 'Two against the boss')) : L('Wer zuerst 3 Runden gewinnt', 'First to 3 rounds')}</div>
+          {:else if !share.tut}<div class="sub" in:fade>{share.rush ? `${L('Welle', 'Wave')} ${share.rush}` : `Mission ${share.mission + 1}${isBossMission(share.mission) ? ' · Boss' : ''}`} · {L('Gegner', 'Enemies')} × {share.left}</div>{/if}
         {:else if showGo}
           <div class="count go" out:fade={{ duration: 200 }}>{L('Los!', 'Go!')}</div>
         {:else if share.phase === 'boom'}
@@ -669,7 +783,7 @@
         {:else if share.phase === 'clear' && share.vs}
           <div class="banner win" style="--ac:{share.vs.last >= 0 ? TANK_PAINT[share.vs.keys[share.vs.last]?.[0]]?.body : '#f0c98a'}" in:scale={{ start: 0.85, duration: 450 }}><b>{share.vs.last >= 0 ? sideName(share.vs.last) : L('Unentschieden', 'Draw')}</b><span>{L(`Runde ${share.vs.round}`, `Round ${share.vs.round}`)} · {share.vs.wins.join(' : ')}</span></div>
         {:else if share.phase === 'clear'}
-          <div class="banner win" in:scale={{ start: 0.85, duration: 450 }}><b>{share.tut ? L('Geschafft!', 'Done!') : L('Mission geschafft!', 'Mission cleared!')}</b>{#if !share.tut && bonusLife(share.cleared)}<span>+1 {L('Leben', 'life')} 🎉</span>{/if}</div>
+          <div class="banner win" in:scale={{ start: 0.85, duration: 450 }}><b>{share.tut ? L('Geschafft!', 'Done!') : share.rush ? L('Welle geschafft!', 'Wave cleared!') : L('Mission geschafft!', 'Mission cleared!')}</b>{#if !share.tut && !share.rush && bonusLife(share.cleared)}<span>+1 {L('Leben', 'life')} <TankIcon name="spark" size={16} /></span>{/if}</div>
         {:else if share.phase === 'between'}
           <div class="card" in:fly={{ y: 16 }}>
             {#if share.tut}
@@ -677,41 +791,53 @@
               <p>{L('Als Nächstes:', 'Next up:')} <b>{LESSONS[share.lesson + 1][settings.lang === 'de' ? 'de' : 'en'][0]}</b></p>
               <div class="row"><button class="btn primary big" onclick={next}>{L('Weiter', 'Next')} →</button><button class="btn big" onclick={quit}>{L('Beenden', 'Stop')}</button></div>
             {:else}
+              {#if share.rush}
+                <h2>{L(`Welle ${share.rush} geschafft`, `Wave ${share.rush} cleared`)}</h2>
+                <p class="bosswarn"><TankIcon name="warn" size={16} /> {L(`Nächste Welle: ${rushBosses(share.rush + 1)}× Boss`, `Next wave: ${rushBosses(share.rush + 1)}× boss`)} <small>{L('Gegner und Boss-Leben nehmen zu.', 'More enemies and tougher bosses.')}</small></p>
+                {#if isHost}<div class="row"><button class="btn primary big" onclick={next}>{L('Weiter zu Welle', 'On to wave')} {share.rush + 1} →</button><button class="btn big" onclick={quit}>{L('Aufhören', 'Stop')}</button></div>
+                {:else}<p class="muted">{L('Der Gastgeber entscheidet: weiter oder aufhören.', 'The host decides: go on or stop.')}</p>{/if}
+              {:else}
               <h2>{L(`${share.cleared} ${share.cleared === 1 ? 'Mission' : 'Missionen'} geschafft`, `${share.cleared} mission${share.cleared === 1 ? '' : 's'} cleared`)}</h2>
               {#if myStake}<p>{L('Dein Einsatz ist jetzt', 'Your stake is now worth')} <b class="mono gold">{fmt(value(myStake))}</b> <small class="mono">(×{multFor(share.cleared).toFixed(2)})</small>. {L('Nächste Mission:', 'Next mission:')} <b class="mono">×{multFor(share.cleared + 1).toFixed(2)}</b></p>{/if}
-              {#if isBossMission(share.mission + 1)}<p class="bosswarn">⚠ {L('Nächste Mission: Boss!', 'Next mission: Boss!')} <small>{L('Gross, gepanzert, hält mehrere Treffer aus.', 'Big, armoured, takes several hits.')}</small></p>{/if}
+              {#if isBossMission(share.mission + 1)}<p class="bosswarn"><TankIcon name="warn" size={16} /> {L('Nächste Mission: Boss!', 'Next mission: Boss!')} <small>{L('Gross, gepanzert, hält mehrere Treffer aus.', 'Big, armoured, takes several hits.')}</small></p>{/if}
               {#if isHost}
-                <div class="row"><button class="btn primary big" onclick={next}>{L('Weiter zu Mission', 'On to mission')} {share.mission + 2} →</button>{#if myStake}<button class="btn big" onclick={cashOut}>💰 {L('Auszahlen', 'Cash out')} {fmt(value(myStake))}</button>{:else}<button class="btn big" onclick={quit}>{L('Aufhören', 'Stop')}</button>{/if}</div>
+                <div class="row"><button class="btn primary big" onclick={next}>{L('Weiter zu Mission', 'On to mission')} {share.mission + 2} →</button>{#if myStake}<button class="btn big" onclick={cashOut}><TankIcon name="coin" /> {L('Auszahlen', 'Cash out')} {fmt(value(myStake))}</button>{:else}<button class="btn big" onclick={quit}>{L('Aufhören', 'Stop')}</button>{/if}</div>
               {:else}<p class="muted">{L('Der Gastgeber entscheidet: weiter oder auszahlen.', 'The host decides: go on or cash out.')}</p>{/if}
+              {/if}
             {/if}
           </div>
         {:else if share.phase === 'over'}
           <div class="card" in:fly={{ y: 16 }}>
             {#if share.vs}
               {@const win = matchWinner(share.vs)}
-              <h2>{L('Match vorbei', 'Match over')}: {win >= 0 ? sideName(win) : ''} 🏆</h2>
+              <h2>{L('Match vorbei', 'Match over')}: {win >= 0 ? sideName(win) : ''} <TankIcon name="trophy" size={24} /></h2>
               <p>{L('Rundenstand', 'Rounds')}: <b class="mono">{share.vs.wins.join(' : ')}</b> · {L('ohne Einsatz', 'no stake')}</p>
-              {#if isHost}<div class="row"><button class="btn primary big" onclick={() => startVersus(share.vs!.mode)}>{L('Nochmal', 'Play again')}</button><button class="btn big" onclick={quit}>{L('Zur Lobby', 'To the lobby')}</button></div>{/if}
+              {#if isHost}<div class="row"><button class="btn primary big" onclick={() => startVersus(share.vs!.mode)}>{L('Nochmal', 'Play again')}</button><button class="btn big" onclick={quit}>{L('Zur Lobby', 'To the lobby')}</button></div>{:else if room.role === 'guest'}<p class="muted">{L('Der Gastgeber startet die nächste Partie.', 'The host starts the next game.')}</p><div class="row"><button class="btn big" onclick={leaveMatch}>{L('Match verlassen', 'Leave match')}</button></div>{/if}
             {:else if share.tut}
-              <h2>{L('Training geschafft! 🎖️', 'Training complete! 🎖️')}</h2>
+              <h2>{L('Training geschafft!', 'Training complete!')} <TankIcon name="medal" size={24} /></h2>
               <p>{L('Du kannst fahren, zielen, über Banden schiessen und Minen legen. Bereit für den Feldzug.', 'You can drive, aim, bank shots and lay mines. Ready for the campaign.')}</p>
-              {#if isHost}<div class="row"><button class="btn primary big" disabled={bet > wallet.balance} onclick={() => start(false)}>{L('Feldzug starten', 'Start campaign')}</button><button class="btn big" onclick={quit}>{L('Zur Lobby', 'To the lobby')}</button></div>{/if}
+              {#if isHost}<div class="row"><button class="btn primary big" disabled={broke} onclick={() => start(false)}>{L('Feldzug starten', 'Start campaign')}</button><button class="btn big" onclick={quit}>{L('Zur Lobby', 'To the lobby')}</button></div>{/if}
+            {:else if share.rush}
+              <h2>{L('Boss Rush vorbei', 'Boss Rush over')}</h2>
+              <p>{L('Erreicht: Welle', 'Reached: wave')} <b class="mono">{share.rush}</b> · {L('geschafft', 'cleared')} <b class="mono">{share.cleared}</b> · {L('Rekord', 'Best')} <b class="mono">{bestRush}</b></p>
+              {#if isHost}<div class="row"><button class="btn primary big" onclick={() => start(share.coop && !!guest, false, true)}>{L('Nochmal', 'Play again')}</button><button class="btn big" onclick={quit}>{L('Zur Lobby', 'To the lobby')}</button></div>{:else if room.role === 'guest'}<div class="row"><button class="btn big" onclick={leaveMatch}>{L('Raum verlassen', 'Leave room')}</button></div>{/if}
             {:else}
               <h2>{share.cashed ? L('Ausgezahlt!', 'Cashed out!') : L('Feldzug vorbei', 'Campaign over')}</h2>
               <p>{L('Geschafft:', 'Cleared:')} <b class="mono">{share.cleared}</b> {L('Missionen', 'missions')}{#if myStake} · {share.cashed ? L('Gewinn', 'Win') : L('Einsatz verloren', 'Stake lost')} <b class="mono" class:gold={share.cashed}>{share.cashed ? fmt(value(myStake)) : fmt(myStake)}</b>{/if}</p>
-              {#if isHost}<div class="row"><button class="btn primary big" disabled={bet > wallet.balance} onclick={() => start(share.coop && !!guest)}>{L('Nochmal', 'Play again')}</button><button class="btn big" onclick={quit}>{L('Zur Lobby', 'To the lobby')}</button></div>{/if}
+              {#if isHost}<div class="row"><button class="btn primary big" disabled={broke} onclick={() => start(share.coop && !!guest)}>{L('Nochmal', 'Play again')}</button><button class="btn big" onclick={quit}>{L('Zur Lobby', 'To the lobby')}</button></div>{/if}
             {/if}
           </div>
         {:else if share.phase === 'lobby'}
           <div class="lobbycta">
             <b>{L('Pappkameraden', 'Cardboard Tanks')}</b>
             <span>{L('Räum jede Mission, ohne getroffen zu werden.', 'Clear every mission without being hit.')}</span>
+            <div class="chipsrow">{#each lobbyChips as c}<span class="pchip" class:boss={c.boss}><i class="dot" style="background:{c.c}"></i>{c.n}<small>{c.t}</small></span>{/each}</div>
           </div>
         {/if}
         {#if paused}<div class="banner" in:scale={{ start: 0.9, duration: 300 }}><b>{L('Pause', 'Paused')}</b><span>{touchUi ? L('Tippen zum Weiterspielen', 'Tap to carry on') : L('Klick oder P zum Weiterspielen', 'Click or P to carry on')}</span></div>{/if}
         {#if touchUi && share.phase === 'play'}
           <div class="stick" bind:this={stickEl} onpointerdown={stick} onpointermove={stick} onpointerup={stick} onpointercancel={stick} role="presentation"><i style="transform: translate({joy.x * 30}px, {joy.y * 30}px)"></i></div>
-          <button class="minebtn" onpointerdown={(e) => { e.stopPropagation(); mineQueued = true; mineN++; }}>💣</button>
+          <button class="minebtn" aria-label={L('Mine legen', 'Lay a mine')} onpointerdown={(e) => { e.stopPropagation(); mineQueued = true; mineN++; }}><TankIcon name="bomb" size={34} /></button>
         {/if}
       </div>
     </div>
@@ -763,6 +889,16 @@
   .panel > * { min-width: 0; }
   .field { display: grid; gap: 6px; font-size: 0.85rem; }
   .big { min-height: 50px; width: 100%; }
+  .go { position: relative; min-height: 58px; font-size: 1.05rem; white-space: normal; line-height: 1.2; }
+  .go .new { top: -9px; right: 8px; }
+  .modes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .mode { position: relative; display: grid; justify-items: center; align-content: center; gap: 4px; min-height: 66px; padding: 8px 4px; border-radius: 14px; border: 1px solid var(--line); background: var(--surface-2); color: var(--text); font-size: 0.8rem; font-weight: 600; cursor: pointer; transition: transform 0.2s var(--ease-snap), box-shadow 0.2s, background 0.2s; }
+  .mode:hover:not(:disabled) { transform: translateY(-1px); }
+  .mode.on { box-shadow: 0 0 0 2px var(--gold); background: var(--surface); }
+  .mode:disabled { opacity: .5; cursor: not-allowed; }
+  .mode em { position: absolute; top: 4px; right: 4px; font-style: normal; font-size: 0.58rem; padding: 1px 5px; border-radius: 999px; background: var(--line); color: var(--muted); }
+  .row3 .btn.on { box-shadow: 0 0 0 2px var(--gold); }
+  @media (max-width: 560px) { .modes { grid-template-columns: repeat(3, 1fr); gap: 6px; } .mode { min-height: 58px; font-size: 0.74rem; } }
   .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   .row2 .btn { position: relative; min-height: 44px; padding-inline: 8px; font-size: 0.85rem; }
   .new { position: absolute; top: -8px; right: -4px; font-style: normal; font-size: 0.62rem; padding: 2px 6px; border-radius: 999px; background: var(--gold); color: #2b1d05; font-weight: 700; }
@@ -825,7 +961,13 @@
   .lesson b { font-size: 1rem; } .lesson span { font-size: 0.88rem; color: #e6cfa8; }
   .count { position: absolute; inset: 0; display: grid; place-items: center; font: 800 clamp(5rem, 16vw, 11rem) 'Geist Variable', system-ui, sans-serif; color: #f6cf86; text-shadow: 0 6px 0 #3a2310, 0 0 40px rgba(255,180,90,.45); pointer-events: none; -webkit-text-stroke: 4px #3a2310; paint-order: stroke fill; }
   .count.go { color: #ffd98a; }
-  .sub { position: absolute; left: 0; right: 0; bottom: 18%; text-align: center; font: 700 1.1rem 'Geist Mono Variable', monospace; color: #fff3df; text-shadow: 0 2px 0 #2a180b, 0 0 8px #2a180b; pointer-events: none; }
+  .sub { position: absolute; left: 0; right: 0; bottom: 96px; text-align: center; font: 700 1.1rem 'Geist Mono Variable', monospace; color: #fff3df; text-shadow: 0 2px 0 #2a180b, 0 0 8px #2a180b; pointer-events: none; }
+  .brief { position: absolute; left: 50%; bottom: 48px; translate: -50% 0; max-width: calc(100% - 16px); box-sizing: border-box; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 4px 8px; padding: 7px 14px; border-radius: 12px; border: 1px solid rgba(255,228,184,.22); background: rgba(32,20,12,.78); backdrop-filter: blur(8px); color: #fff3df; font: 700 0.85rem 'Geist Mono Variable', monospace; pointer-events: none; z-index: 2; }
+  .brief .sep { opacity: .5; }
+  .fchip { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+  .fchip .dot, .pchip .dot { width: 11px; height: 11px; border-radius: 50%; box-shadow: 0 0 0 1.5px rgba(255,243,223,.85); flex: none; }
+  .fchip.boss { color: #ffb4a8; padding: 1px 8px; border-radius: 8px; background: rgba(200,56,31,.4); box-shadow: 0 0 0 1px rgba(255,110,90,.7); }
+  @media (max-width: 560px) { .brief { bottom: 38px; font-size: 0.72rem; padding: 5px 9px; } .sub { bottom: 82px; font-size: 0.9rem; } }
   .banner { position: absolute; left: 50%; top: 50%; translate: -50% -50%; box-sizing: border-box; max-width: 92%; display: grid; justify-items: center; gap: 6px; padding: 18px 40px; text-align: center; border-radius: 18px; border: 1px solid rgba(255,228,184,.22); background: rgba(32,20,12,.78); backdrop-filter: blur(10px); color: #fff3df; box-shadow: 0 24px 60px -12px rgba(0,0,0,.7), inset 0 3px 0 var(--ac, #f0c98a); pointer-events: none; z-index: 3; }
   .banner b { font-size: clamp(1.7rem, 5vw, 3rem); font-weight: 800; letter-spacing: -0.02em; line-height: 1.05; color: #fff3df; -webkit-text-stroke: 1px #2a180b; paint-order: stroke fill; text-shadow: 0 3px 0 #2a180b, 0 0 22px var(--ac, #f0c98a); }
   .banner span { font: 600 0.95rem 'Geist Mono Variable', monospace; color: #e6cfa8; }
@@ -862,10 +1004,14 @@
   @media (max-width: 560px) { .card { gap: 8px; padding: 14px 12px 12px; width: 94%; } .card h2 { font-size: 1.05rem; } .card p { font-size: 0.78rem; line-height: 1.3; } .card .row { grid-template-columns: 1fr 1fr; gap: 6px; } .card .btn { min-height: 44px; padding: 6px 8px; font-size: 0.8rem; } .banner { padding: 12px 20px; } .lesson { top: 52px; padding: 8px 12px 6px; } .lesson b { font-size: 0.88rem; } .lesson span { font-size: 0.78rem; } .lobbycta { bottom: 12px; padding: 8px 14px 6px; } }
   .lobbycta { position: absolute; left: 50%; bottom: 22px; translate: -50% 0; max-width: calc(100% - 24px); box-sizing: border-box; display: grid; justify-items: center; gap: 2px; padding: 12px 24px 10px; border-radius: 16px; border: 1px solid rgba(255,228,184,.22); background: rgba(32,20,12,.78); backdrop-filter: blur(10px); color: #fff3df; box-shadow: 0 16px 36px -12px rgba(0,0,0,.65), inset 0 3px 0 #f0c98a; text-align: center; pointer-events: none; }
   .lobbycta b { font-size: 1.2rem; }
+  .chipsrow { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 6px; }
+  .pchip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; background: rgba(255,243,223,.1); color: #fff3df; font-size: 0.8rem; font-weight: 700; }
+  .pchip.boss { box-shadow: 0 0 0 1px rgba(255,110,90,.7); background: rgba(200,56,31,.35); }
+  .pchip small { font-weight: 500; color: #e6cfa8; }
   .lobbycta span { font-size: 0.85rem; color: #e6cfa8; }
   .stick { position: absolute; left: 18px; bottom: 18px; width: 120px; height: 120px; border-radius: 50%; background: rgba(243,230,207,.12); box-shadow: inset 0 0 0 2px rgba(243,230,207,.4); display: grid; place-items: center; touch-action: none; z-index: 3; }
   .stick i { width: 52px; height: 52px; border-radius: 50%; background: rgba(243,230,207,.85); box-shadow: 0 4px 10px rgba(0,0,0,.3); }
-  .minebtn { position: absolute; right: 18px; bottom: 18px; width: 72px; height: 72px; border-radius: 50%; border: 0; background: rgba(245,217,10,.9); font-size: 1.8rem; box-shadow: 0 6px 14px rgba(0,0,0,.35); z-index: 3; }
+  .minebtn { position: absolute; right: 18px; bottom: 18px; width: 72px; height: 72px; border-radius: 50%; border: 0; background: rgba(245,217,10,.9); color: #2a180b; display: grid; place-items: center; padding: 0; box-shadow: 0 6px 14px rgba(0,0,0,.35); z-index: 3; }
   .minebtn:active { transform: scale(0.92); }
 
   .roster { width: min(980px, calc(100vw - 24px)); max-height: 86dvh; padding: 0; border: 0; border-radius: 18px; background: rgba(32,20,12,.94); backdrop-filter: blur(10px); color: #fff3df; box-shadow: 0 40px 80px -20px rgba(0,0,0,.7), inset 0 0 0 1px rgba(255,228,184,.22), inset 0 3px 0 #f0c98a; }

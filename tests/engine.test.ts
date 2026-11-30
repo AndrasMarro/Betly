@@ -1040,5 +1040,62 @@ import * as TK from '../src/games/tanks.ts';
     assert(p.length === 3 && Math.abs(p[1].x - (12 * TK.T - 1)) < 5 && p[2].x < p[1].x, 'shellPath bounces off the wall and comes back');
     assert(TK.shellPath(w, me.x + 24, me.y, 0, 0, 900, me.id).length === 2, 'shellPath without bounces ends at the wall');
   }
+  { // boss rush
+    const bosses = (n: number) => TK.newRushWorld(n, ['me']).tanks.filter((t) => t.kind === 'boss').length;
+    assert.deepEqual([1, 2, 3, 5, 6, 12].map(bosses), [1, 1, 2, 2, 3, 3]);
+    for (const n of [1, 2, 3, 6, 9]) {
+      const w = TK.newRushWorld(n, ['a', 'b']);
+      assert.equal(w.rush, n);
+      assert.equal(w.tanks.filter((t) => t.kind === 'boss').length, TK.rushBosses(n));
+      assert.equal(w.tanks.filter((t) => t.team === 'e' && t.kind !== 'boss').length, TK.rushEnemies(n));
+      assert.equal(w.tanks.filter((t) => t.team === 'p').length, 2);
+    }
+    assert(TK.rushEnemies(4) > TK.rushEnemies(1) && TK.rushHp(40) === 10 && TK.rushHp(5) > TK.rushHp(1));
+    assert.equal(TK.newRushWorld(1, ['me']).tanks.find((t) => t.kind === 'boss')!.hp, TK.rushHp(1));
+  }
+  { // 2vs1
+    const w = TK.newVersusWorld('2v1', 0, ['a', 'b']);
+    assert.deepEqual(w.tanks.map((t) => t.side), [0, 0, 1]);
+    assert.deepEqual(w.tanks.map((t) => t.kind), ['player', 'player', 'boss']);
+    assert(w.tanks[2].team === 'e' && !w.tanks[2].pid && w.tanks[2].hp !== undefined, 'no human: AI boss');
+    assert.equal(TK.roundWinner(w), null);
+    const hw = TK.newVersusWorld('2v1', 0, ['a', '', 'c']);
+    assert.deepEqual(hw.tanks.map((t) => t.kind), ['player', 'bot', 'boss']);
+    const boss = hw.tanks[2], x0 = boss.x;
+    assert(boss.pid === 'c' && boss.team === 'p' && boss.hp === TK.BOSS_PLAYER.hp && boss.side === 1);
+    hw.tanks = [boss]; // alone: only its input moves it
+    TK.step(hw, 0.1, { c: { mx: -1, my: 0, aim: Math.PI, fire: true, mine: false } });
+    assert(boss.x < x0 - 3 && hw.shells.length === 1 && hw.shells[0].heavy, 'human boss drives and fires heavy shells');
+    // AI boss without a human drives towards the team
+    const bw = TK.newVersusWorld('2v1', 0, ['a', 'b']), ab = bw.tanks[2];
+    for (let i = 0; i < 120; i++) TK.step(bw, 1 / 30, {}, () => 0.5);
+    assert(bw.shells.some((s) => s.owner === ab.id) || ab.x !== 740 || ab.y !== 500 || !ab.alive, 'AI boss acts on its own');
+    const rw = TK.newVersusWorld('2v1', 0, ['a', 'b']);
+    rw.tanks[2].alive = false; assert.equal(TK.roundWinner(rw), 0, 'team wins when the boss falls');
+    const rw2 = TK.newVersusWorld('2v1', 0, ['a', 'b']);
+    rw2.tanks[0].alive = rw2.tanks[1].alive = false; assert.equal(TK.roundWinner(rw2), 1, 'boss wins when the team falls');
+    assert.equal(TK.newVersus('2v1').wins.length, 2);
+  }
+  { // the AI does not fidget: few direction reversals while it stands in front of a wall or at fighting distance
+    const flips = (w: TK.World, bot: TK.Tank) => {
+      let last = 0, n = 0;
+      for (let i = 0; i < 300; i++) {
+        TK.step(w, 1 / 30, {}, () => 0.5);
+        const v = Math.sign(bot.vx) * 1 + Math.sign(bot.vy) * 3;
+        if (v && last && v !== last) n++;
+        if (v) last = v;
+      }
+      return n;
+    };
+    // a hunter at about its keep distance from a standing target
+    const f = TK.newWorld(0, ['me'], [], () => 0.5, Array.from({ length: TK.ROWS }, (_, y) => (y === 6 ? '..P...r.............' : '....................')));
+    const me = f.tanks.find((t) => t.pid === 'me')!, hunter = f.tanks.find((t) => t.kind === 'hunter')!;
+    me.alive = true; hunter.cool = 1e9;
+    assert(flips(f, hunter) < 6, 'hunter at fighting distance stays calm');
+    // a bot behind a block: the target is in a straight line, the route goes around
+    const g = TK.newVersusWorld('1v1', 0, ['a']), b = g.tanks[1];
+    g.tanks[0].x = b.x - 160; g.tanks[0].y = b.y; g.tanks[0].cool = 1e9; b.cool = 1e9;
+    assert(flips(g, b) < 6, 'bot does not zigzag');
+  }
   console.log('versus checks passed');
 }

@@ -118,6 +118,16 @@ export const BLOCK = {
   shade: 0.04, // per block: darker by up to this (lightness), so rows of blocks do not look like one slab
 };
 
+/** Which shape a solid block gets, from its four neighbours (a hash of the cell and the mission, so every view agrees). All are chances 0-1; the rest is plain a / b / c.
+ *  Rows are turned to fit: ridges along the row, an arch across it, a step with its high side towards the row. */
+export const BLOCK_SHAPES = {
+  single: { round: 0.4, cross: 0.3 }, // a lone block: round post, cross pillar, the rest tri (ridge in a random direction)
+  end: { step: 0.55, round: 0.3 }, // the last block of a row: step (high side to the row), round end post, the rest plain
+  row: { arch: 0.12, tri: 0.1 }, // inside a straight row: arch (across it), tri (along it), the rest plain
+  corner: 0.75, // an L-corner, T-piece or crossing with open diagonals: share drawn as cross pillar
+  low: 0.3, // the inside of a filled area (all 8 neighbours solid): share drawn as low plate
+};
+
 /** The destructible blocks ('c' in the game): cardboard boxes from a baked GLB (kraft paper, packing tape over the lid seam), see
  *  scripts/blender and tanks3d/assets.ts. The GLB has four variants (single a/b 0.94 × 0.94, long 2 × 1, big 2 × 2 tiles); the variation per box is set here. */
 export const CARTON = {

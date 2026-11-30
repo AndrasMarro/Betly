@@ -17,13 +17,15 @@ import oakRough from '../../assets/tanks/tex/oak_rough.jpg?url';
 type THREE = typeof THREE_NS;
 export type CartonVariant = 'a' | 'b' | 'long' | 'big' | 'dented' | 'stained' | 'torn' | 'stack';
 const CARTON_VARIANTS: CartonVariant[] = ['a', 'b', 'long', 'big', 'dented', 'stained', 'torn', 'stack'];
+/** Order of `blocks.block`: plain a b c, then round (post), arch and tri (ridge along Z), low (plate), step (high side at +X), cross (pillar). */
+export const BLOCK_PIECES = ['block_a', 'block_b', 'block_c', 'block_round', 'block_arch', 'block_tri', 'block_low', 'block_step', 'block_cross'] as const;
 export type WoodSet = { map: THREE_NS.Texture; normal: THREE_NS.Texture; rough: THREE_NS.Texture };
 export type Assets = {
   /** The cardboard box variants (origin = middle of the base on y = 0, long side along +X): `a`, `b`, `stained`, `stack` (two boxes), `dented`, `torn` = 1×1 tile
    *  (dented and torn are what a box becomes when a blast near it does not destroy it), `long` = 2×1 (along X), `big` = 2×2.
    *  Each geometry has two groups (0 = kraft carton, 1 = tape); all share `materials` in that order. Clone the materials before changing them. */
   carton: { variants: Record<CartonVariant, THREE_NS.BufferGeometry>; materials: THREE_NS.MeshStandardMaterial[] };
-  /** The wooden blocks (GLB blocks.glb, origin = middle of the base, colour attribute = baked wear/occlusion, multiply it): three solid-block variants (1×1 tile, 1.3 high) and
+  /** The wooden blocks (GLB blocks.glb, origin = middle of the base, colour attribute = baked wear/occlusion, multiply it): the solid-block shapes in the order of `BLOCK_PIECES` (1×1 tile; a b c = plain 1.3 high, round, arch, tri, low, step, cross) and
    *  the frame pieces (1 and 2 tiles long along X, 0.72 deep, 1.05 high; the corner has its diagonal cut towards +X, +Z). Their materials are ours to make (no textures in the file). */
   blocks: { block: THREE_NS.BufferGeometry[]; frame: { one: THREE_NS.BufferGeometry; two: THREE_NS.BufferGeometry; corner: THREE_NS.BufferGeometry } };
   /** Studio environment, equirectangular (give it to PMREMGenerator.fromEquirectangular). */
@@ -83,6 +85,9 @@ async function load(THREE: THREE): Promise<Assets> {
     if (!m.geometry.getAttribute('color')) throw new Error(`blocks.glb: "${name}" has no colour attribute`);
     return m.geometry.clone().applyMatrix4(m.matrixWorld);
   };
-  const blocks = { block: ['block_a', 'block_b', 'block_c'].map(piece), frame: { one: piece('frame_1'), two: piece('frame_2'), corner: piece('frame_corner') } };
+  // the extra solid shapes are optional: an older file without them falls back to block_a (the same geometry again)
+  const extra = (name: string) => { try { return piece(name); } catch { return null; } };
+  const plain = ['block_a', 'block_b', 'block_c'].map(piece);
+  const blocks = { block: [...plain, ...BLOCK_PIECES.slice(3).map((n) => extra(n) ?? plain[0])], frame: { one: piece('frame_1'), two: piece('frame_2'), corner: piece('frame_corner') } };
   return { carton: { variants, materials }, blocks, hdr, wood: { floor, maple, oak } };
 }

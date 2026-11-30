@@ -7,6 +7,8 @@ export const T = 40, COLS = 20, ROWS = 14, AW = COLS * T, AH = ROWS * T;
 export const TANK_R = 15, SHELL_R = 4, SHELL_R_HEAVY = 7, MINE_R = 9, BLAST = 66;
 /** The boss tank: bigger body (collision radius in px) and how many hits it takes. */
 export const BOSS_R = 23, BOSS_HP = 6;
+/** A human-driven boss (2vs1): quicker than the AI boss, a steadier gun, a little more armour. Overrides SPEC.boss while `pid` is set. */
+export const BOSS_PLAYER = { speed: 62, cd: [0.45, 0.45] as [number, number], max: 3, hp: 8 };
 
 export type Team = 'p' | 'e';
 export type Kind = 'player' | 'dummy' | 'rust' | 'patrol' | 'arrow' | 'sapper' | 'hunter' | 'sniper' | 'commander' | 'phantom' | 'shadow' | 'bot' | 'boss';
@@ -50,6 +52,8 @@ export type Tank = {
   side?: number;
   /** Hits left before it is destroyed (boss); unset = one hit. */
   hp?: number;
+  /** AI memory (no jitter): chosen foe id, seconds before it may switch, seconds before the next route plan, side it dodged to last. */
+  foeId?: number; foeHold?: number; replan?: number; dsign?: number;
 };
 /** Collision radius of a tank in px (the boss is bigger). */
 export const shellR = (s: { heavy?: boolean }) => (s.heavy ? SHELL_R_HEAVY : SHELL_R);
@@ -67,9 +71,11 @@ export type World = {
   t: number; seq: number; events: string[]; dirty: boolean; debris: Scrap[]; shake: number; flag?: { x: number; y: number } | null;
   /** Set in versus matches: enmity is then decided by `side`, not by `team`. */
   versus?: Versus;
+  /** Boss Rush wave (1, 2, ...) when this is a rush world. */
+  rush?: number;
 };
 /** Versus match state: `wins` per side (2 sides, or 4 in a free-for-all), the round being played, rounds needed to win. */
-export type VsMode = '1v1' | '2v2' | 'ffa';
+export type VsMode = '1v1' | '2v2' | 'ffa' | '2v1';
 export type Versus = { mode: VsMode; wins: number[]; round: number; target: number };
 export type Input = { mx: number; my: number; aim: number; fire: boolean; mine: boolean };
 
@@ -222,8 +228,10 @@ export function shellPath(w: World, x: number, y: number, a: number, bounces: nu
 }
 const muzzle = (t: Tank) => ({ x: t.x + Math.cos(t.turret) * (radiusOf(t) + 9), y: t.y + Math.sin(t.turret) * (radiusOf(t) + 9) });
 
+/** SPEC of a tank; a boss with a human at the wheel uses the BOSS_PLAYER values. */
+const specOf = (t: Tank): Spec => (t.kind === 'boss' && t.pid ? { ...SPEC.boss, speed: BOSS_PLAYER.speed, cd: BOSS_PLAYER.cd, max: BOSS_PLAYER.max } : SPEC[t.kind]);
 function fire(w: World, t: Tank) {
-  const s = SPEC[t.kind];
+  const s = specOf(t);
   if (t.cool > 0 || w.shells.filter((x) => x.owner === t.id).length >= s.max) return false;
   const m = muzzle(t);
   if (hard(w, m.x, m.y)) return false; // barrel in a wall
@@ -233,7 +241,7 @@ function fire(w: World, t: Tank) {
   return true;
 }
 function layMine(w: World, t: Tank) {
-  const s = SPEC[t.kind];
+  const s = specOf(t);
   if (t.mineCool > 0 || w.mines.filter((m) => m.owner === t.id).length >= (s.mines ?? 0)) return;
   if (w.mines.some((m) => (m.x - t.x) ** 2 + (m.y - t.y) ** 2 < 30 * 30)) return;
   w.mines.push({ id: w.seq++, x: t.x, y: t.y, owner: t.id, team: t.team, t: 0, side: t.side });
@@ -296,11 +304,15 @@ function pathTo(w: World, from: Tank, tx: number, ty: number): { x: number; y: n
   const sx = Math.floor(from.x / T), sy = Math.floor(from.y / T), gx = Math.floor(tx / T), gy = Math.floor(ty / T);
   const prev = new Map<number, number>(), q = [sy * COLS + sx];
   prev.set(q[0], -1);
+  // ties: keep going the way the tank already drives (no flip-flopping between equal routes)
+  const last = Math.abs(from.vx) > Math.abs(from.vy) ? (from.vx > 0 ? 0 : 1) : from.vy > 0 ? 2 : from.vy < 0 ? 3 : -1;
+  const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+  if (last > 0) dirs.unshift(dirs.splice(last, 1)[0]);
   while (q.length) {
     const c = q.shift()!;
     if (c === gy * COLS + gx) break;
     const x = c % COLS, y = Math.floor(c / COLS);
-    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    for (const [dx, dy] of dirs) {
       const nx = x + dx, ny = y + dy, k = ny * COLS + nx;
       if (nx < 0 || ny < 0 || nx >= COLS || ny >= ROWS || prev.has(k) || '#co'.includes(w.grid[ny][nx]) || (wide && !tankFits(w, nx * T + T / 2, ny * T + T / 2, rad))) continue;
       if (w.mines.some((m) => Math.abs(m.x - (nx * T + T / 2)) < T && Math.abs(m.y - (ny * T + T / 2)) < T)) continue;
@@ -316,7 +328,12 @@ function brain(w: World, t: Tank, dt: number, rnd: () => number) {
   const s = SPEC[t.kind];
   const foes = w.tanks.filter((x) => x.alive && hostile(w, t, x));
   if (!foes.length) return;
-  const foe = foes.reduce((a, b) => ((a.x - t.x) ** 2 + (a.y - t.y) ** 2 < (b.x - t.x) ** 2 + (b.y - t.y) ** 2 ? a : b));
+  const dist = (x: Tank) => Math.hypot(x.x - t.x, x.y - t.y);
+  const near = foes.reduce((a, b) => (dist(a) < dist(b) ? a : b));
+  // stick to a foe for at least 2 s and only switch when the other one is clearly closer
+  let foe = foes.find((x) => x.id === t.foeId);
+  t.foeHold = (t.foeHold ?? 0) - dt;
+  if (!foe || (t.foeHold <= 0 && near !== foe && dist(near) < dist(foe) * 0.7)) { foe = near; t.foeId = near.id; t.foeHold = 2; }
   t.think -= dt;
   // aiming
   if (t.think <= 0) {
@@ -353,31 +370,43 @@ function brain(w: World, t: Tank, dt: number, rnd: () => number) {
   // driving
   if (!s.speed) { t.vx = t.vy = 0; return; }
   let mx = 0, my = 0;
-  // dodge incoming shells and keep away from mines
+  // dodge incoming shells and keep away from mines (impulses tapered, dodge side remembered: no jitter)
+  let dodging = false;
   if (s.dodge) for (const sh of w.shells) {
     if (!hostile(w, t, sh)) continue;
     const rx = t.x - sh.x, ry = t.y - sh.y, sp = Math.hypot(sh.vx, sh.vy), along = (rx * sh.vx + ry * sh.vy) / sp;
     if (along < 0 || along > 160) continue;
     const side = (rx * sh.vy - ry * sh.vx) / sp;
-    if (Math.abs(side) < 34) { mx += (sh.vy / sp) * Math.sign(side || 1) * 2; my += (-sh.vx / sp) * Math.sign(side || 1) * 2; }
-  }
-  for (const m of w.mines) { const d = Math.hypot(t.x - m.x, t.y - m.y); if (d < BLAST + 20) { mx += (t.x - m.x) / d * 2; my += (t.y - m.y) / d * 2; } }
-  if (!mx && !my) {
-    if (!t.goal.length || rnd() < dt * 0.3) {
-      let tx: number, ty: number;
-      if (s.move === 'chase') {
-        // close in, but stop at a fighting distance
-        const d = Math.hypot(foe.x - t.x, foe.y - t.y), keep = t.kind === 'shadow' ? 120 : 170;
-        const k = d > keep ? 1 : -0.6;
-        tx = t.x + (foe.x - t.x) * 0.6 * k + (rnd() - 0.5) * 80; ty = t.y + (foe.y - t.y) * 0.6 * k + (rnd() - 0.5) * 80;
-      } else { tx = t.x + (rnd() - 0.5) * 320; ty = t.y + (rnd() - 0.5) * 320; }
-      t.goal = pathTo(w, t, Math.max(T, Math.min(AW - T, tx)), Math.max(T, Math.min(AH - T, ty)));
+    if (Math.abs(side) < 34) {
+      if (Math.abs(side) > 4) t.dsign = Math.sign(side);
+      const sg = t.dsign ?? 1;
+      mx += (sh.vy / sp) * sg * 2; my += (-sh.vx / sp) * sg * 2; dodging = true;
     }
-    const g = t.goal[0];
-    if (g) { const d = Math.hypot(g.x - t.x, g.y - t.y); if (d < 6) t.goal.shift(); else { mx = (g.x - t.x) / d; my = (g.y - t.y) / d; } }
+  }
+  for (const m of w.mines) { const d = Math.hypot(t.x - m.x, t.y - m.y) || 1; if (d < BLAST + 20) { const k = 2 * Math.min(1, (BLAST + 20 - d) / 25); mx += (t.x - m.x) / d * k; my += (t.y - m.y) / d * k; dodging = true; } }
+  let hold = false;
+  if (!dodging) {
+    t.replan = (t.replan ?? 0) - dt;
+    let want: { x: number; y: number } | null = null;
+    if (s.move === 'chase') {
+      // close in, but stop at a fighting distance; inside the band [0.75, 1.15] x keep it stands still
+      const d = dist(foe), keep = t.kind === 'shadow' ? 120 : 170;
+      if (d >= keep * 0.75 && d <= keep * 1.15) { t.goal = []; hold = true; }
+      else {
+        const k = d > keep ? 1 : -0.6;
+        want = { x: t.x + (foe.x - t.x) * 0.6 * k + (rnd() - 0.5) * 80, y: t.y + (foe.y - t.y) * 0.6 * k + (rnd() - 0.5) * 80 };
+      }
+    } else want = { x: t.x + (rnd() - 0.5) * 320, y: t.y + (rnd() - 0.5) * 320 };
+    if (want && t.replan <= 0) {
+      t.goal = pathTo(w, t, Math.max(T, Math.min(AW - T, want.x)), Math.max(T, Math.min(AH - T, want.y)));
+      t.replan = t.goal.length ? 2 + rnd() * 2 : 0.6; // no route: wait before trying again
+    }
+    const g = hold ? undefined : t.goal[0];
+    if (g) { const d = Math.hypot(g.x - t.x, g.y - t.y); if (d < 6) { t.goal.shift(); if (!t.goal.length) t.replan = Math.min(t.replan, 0.2); } else { mx += (g.x - t.x) / d; my += (g.y - t.y) / d; } }
   }
   const len = Math.hypot(mx, my);
-  t.vx = len ? (mx / len) * s.speed : 0; t.vy = len ? (my / len) * s.speed : 0;
+  if (len < 0.15) { t.vx = t.vy = 0; return; } // dead zone: impulses cancel out, stand still
+  t.vx = (mx / len) * s.speed; t.vy = (my / len) * s.speed;
 }
 
 /** Advances the world by dt seconds. inputs: per player id. */
@@ -393,7 +422,8 @@ export function step(w: World, dt: number, inputs: Record<string, Input>, rnd = 
       t.mineCool -= dt;
       if (i) {
         const l = Math.hypot(i.mx, i.my);
-        t.vx = l > 0.1 ? (i.mx / Math.max(1, l)) * SPEC.player.speed : 0; t.vy = l > 0.1 ? (i.my / Math.max(1, l)) * SPEC.player.speed : 0;
+        const sp = specOf(t).speed;
+        t.vx = l > 0.1 ? (i.mx / Math.max(1, l)) * sp : 0; t.vy = l > 0.1 ? (i.my / Math.max(1, l)) * sp : 0;
         t.turret = i.aim;
         if (i.fire) fire(w, t);
         if (i.mine) layMine(w, t);
@@ -414,7 +444,7 @@ export function step(w: World, dt: number, inputs: Record<string, Input>, rnd = 
       const moved = Math.hypot(t.x - ox, t.y - oy);
       t.odo += moved; t.key += moved * 0.08;
       if (t.odo > 9) { t.odo = 0; w.tracks.push({ x: t.x, y: t.y, a: t.body, t: w.t }); }
-      if (moved < 0.01 && t.team === 'e') t.goal = [];
+      if (moved < 0.01 && t.team === 'e') { t.goal = []; t.replan = Math.min(t.replan ?? 0, 0.3); }
     }
     t.seen = SPEC[t.kind].stealth && w.t > 2.5 ? Math.max(0, t.seen - dt) : 1;
   }
@@ -492,9 +522,13 @@ const VS_SEATS: Record<VsMode, { slot: string; side: number }[]> = {
   '1v1': [{ slot: '1', side: 0 }, { slot: '2', side: 1 }],
   '2v2': [{ slot: '1', side: 0 }, { slot: '3', side: 0 }, { slot: '2', side: 1 }, { slot: '4', side: 1 }],
   ffa: [{ slot: '1', side: 0 }, { slot: '2', side: 1 }, { slot: '3', side: 2 }, { slot: '4', side: 3 }],
+  // two against the boss: seats 0 and 1 are the team (side 0), seat 2 is the boss (side 1; AI unless a human takes the seat)
+  '2v1': [{ slot: '1', side: 0 }, { slot: '3', side: 0 }, { slot: '2', side: 1 }],
 };
 export const newVersus = (mode: VsMode): Versus => ({ mode, wins: Array(mode === 'ffa' ? 4 : 2).fill(0), round: 1, target: 3 });
-/** A fresh versus round on map `map`. `humans`: ids of the human tanks (host first); `paints`: their chosen colours.
+/** A fresh versus round on map `map`. `humans`: ids of the human tanks, one entry per seat in VS_SEATS order (host first);
+ *  an empty string '' leaves that seat to a bot (so in '2v1' ['a', '', 'c'] = a plays the team, c drives the boss, the second team seat is a bot;
+ *  ['a', 'b'] = two humans against the AI boss). `paints`: their chosen colours.
  *  Everybody gets a different colour from PLAYER_PAINTS (humans keep theirs where possible, bots take what is free). */
 export function newVersusWorld(mode: VsMode, map: number, humans: string[], paints: Record<string, string> = {}, rnd = Math.random, v: Versus = newVersus(mode)): World {
   const grid = VS_MAPS[map % VS_MAPS.length].map((r) => r.split(''));
@@ -503,11 +537,12 @@ export function newVersusWorld(mode: VsMode, map: number, humans: string[], pain
   for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) if (grid[y][x] >= '1' && grid[y][x] <= '4') { at[grid[y][x]] = [x, y]; grid[y][x] = '.'; }
   const seats = VS_SEATS[mode], used = new Set<string>();
   const pick = (want?: string) => { const k = want && !used.has(want) && (PLAYER_PAINTS as readonly string[]).includes(want) ? want : PLAYER_PAINTS.find((p) => !used.has(p))!; used.add(k); return k; };
-  const mine = humans.slice(0, seats.length).map((pid) => pick(paints[pid]));
+  const mine = humans.slice(0, seats.length).map((pid) => (pid ? pick(paints[pid]) : ''));
   seats.forEach(({ slot, side }, i) => {
-    const [gx, gy] = at[slot], human = i < mine.length;
-    const t = mk(w, human ? 'player' : 'bot', human ? 'p' : 'e', gx, gy, Math.atan2(AH / 2 - (gy * T + T / 2), AW / 2 - (gx * T + T / 2)), human ? -1 - i : i);
+    const [gx, gy] = at[slot], human = !!mine[i], boss = mode === '2v1' && side === 1;
+    const t = mk(w, boss ? 'boss' : human ? 'player' : 'bot', human ? 'p' : 'e', gx, gy, Math.atan2(AH / 2 - (gy * T + T / 2), AW / 2 - (gx * T + T / 2)), human ? -1 - i : i);
     if (human) t.pid = humans[i];
+    if (boss) t.hp = BOSS_PLAYER.hp;
     t.paint = human ? mine[i] : pick(); t.side = side;
     w.tanks.push(t);
   });
@@ -520,6 +555,24 @@ export function roundWinner(w: World): number | null {
 }
 /** The side that has won enough rounds, or -1. */
 export const matchWinner = (v: Versus) => v.wins.findIndex((n) => n >= v.target);
+
+// ---------- boss rush: wave after wave of bosses ----------
+/** Bosses in a wave: 1, from wave 3 two, from wave 6 three (maximum). */
+export const rushBosses = (wave: number) => (wave >= 6 ? 3 : wave >= 3 ? 2 : 1);
+/** Escort tanks in a wave (without the bosses): grows with the wave; the arena has room for 6 slots in all. */
+export const rushEnemies = (wave: number) => Math.min(7 - rushBosses(wave), wave + 1);
+/** Hits a boss takes in a wave: 6, one more every second wave, at most 10. */
+export const rushHp = (wave: number) => Math.min(10, BOSS_HP + Math.floor((wave - 1) / 2));
+/** A fresh boss rush world for wave `wave` (1, 2, ...); `players` as in the campaign. Arenas rotate through BOSS_ARENAS. */
+export function newRushWorld(wave: number, players: string[], rnd = Math.random, paints?: Record<string, string>): World {
+  const nb = rushBosses(wave), ne = rushEnemies(wave), pool = wave < 3 ? 'gt' : wave < 5 ? 'yrs' : wave < 8 ? 'rpw' : 'pwk';
+  let i = 0, e = 0;
+  const rows = BOSS_ARENAS[(wave - 1) % BOSS_ARENAS.length].map((r) => r.replace(/\?/g, () => (i++ < nb - 1 ? 'B' : e < ne ? pool[e++ % pool.length] : '.')));
+  const w = newWorld(wave - 1, players, [], rnd, rows, paints);
+  w.rush = wave;
+  for (const t of w.tanks) if (t.kind === 'boss') t.hp = rushHp(wave);
+  return w;
+}
 
 // ---------- the training: five short lessons ----------
 export type Lesson = { map: string[]; goal: 'reach' | 'kill' | 'crates'; flag?: [number, number]; de: [string, string]; en: [string, string] };

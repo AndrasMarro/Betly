@@ -19,6 +19,8 @@ export const MUSIC = {
   folder: 'audio/bgm/',
   /** Loudness of the soundtrack before the HUD level and the settings slider (0..1). */
   level: 0.4,
+  /** Share of the level while a round is being played (after the countdown), so that the effects stay on top. */
+  play: 0.6,
   /** Level while the game is paused (share of the normal level). */
   ducked: 0.35,
   /** Seconds of overlap when one of your tracks hands over to the next. */
@@ -79,14 +81,14 @@ const saved = (() => { try { return JSON.parse(localStorage.getItem('betly:bgm')
 export const bgm = $state({ muted: !!saved.muted, volume: typeof saved.volume === 'number' ? saved.volume : 0.6, source: '' as '' | 'tracks' | 'march' });
 
 let master: GainNode | null = null, stopper: (() => void) | null = null, waiting: (() => void) | null = null;
-let level = 1, duck = 1, dipV = 1, dipTimer = 0, silent = false, hidden = typeof document !== 'undefined' && document.hidden;
+let level = 1, duck = 1, playV = 1, dipV = 1, dipTimer = 0, silent = false, hidden = typeof document !== 'undefined' && document.hidden;
 
 /** Silent = sound off / music off / muted / tab hidden: gain drops to 0 right away (no fade), the rest fades. */
 function applyLevel() {
   if (!master) return;
   const g = master.gain, now = master.context.currentTime;
   if (silent || hidden || level === 0) { g.cancelScheduledValues(now); g.setValueAtTime(0, now); return; }
-  g.setTargetAtTime(MUSIC.level * level * duck * dipV, now, dipV < 1 ? 0.02 : 0.25);
+  g.setTargetAtTime(MUSIC.level * level * duck * playV * dipV, now, dipV < 1 ? 0.02 : 0.25);
 }
 /** The HUD level (0 = silent). Saved for the next visit. */
 export function setBgmLevel(muted: boolean, volume: number) {
@@ -101,6 +103,8 @@ export function duckBgm(on: boolean) {
   duck = on ? MUSIC.ducked : 1;
   applyLevel();
 }
+/** Quieter while a round is being played (MUSIC.play), full level in the lobby, countdown and between rounds. */
+export function setBgmPlay(on: boolean) { playV = on ? MUSIC.play : 1; applyLevel(); }
 /** A short dip under a shot or an explosion so that the effects stay on top. */
 export function dipBgm() {
   dipV = MUSIC.dip; applyLevel();

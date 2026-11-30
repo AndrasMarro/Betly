@@ -5,7 +5,7 @@
 import type * as THREE_NS from 'three';
 import { T, COLS, ROWS, AW, AH, TANK_R, BOSS_R, SPEC, KIND_OF, newWorld, shellPath, type World, type Kind } from '../games/tanks';
 import { buildArena } from './tanks3d/arena';
-import { ARENA, HOLES, TANK, TANK_PAINT, IDLE_BREATH, WOOD, BLOCK, CARTON, CARTON_MARKS, SHELL, TRACKS, FX, GLOW, POST, AIM, MARKS, DECALS, SCUFF, BOSS, PICTURE, CARTON_DAMAGE } from './tanks3d/theme';
+import { ARENA, HOLES, TANK, TANK_PAINT, IDLE_BREATH, WOOD, BLOCK, BLOCK_SHAPES, CARTON, CARTON_MARKS, SHELL, TRACKS, FX, GLOW, POST, AIM, MARKS, DECALS, SCUFF, BOSS, PICTURE, CARTON_DAMAGE } from './tanks3d/theme';
 import { treadPrint, maskByHoles, paintDecals } from './tanks3d/materials';
 import { loadAssets } from './tanks3d/assets';
 import { tankKit, gunGeometry, type TankModel } from './tanks3d/tank';
@@ -128,7 +128,8 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
   const cartonMats = assets.carton.materials.map((m) => { const c = keep(m.clone()); c.normalScale.set(CARTON.normal, CARTON.normal); return c; });
   const mSide = cartonMats[0];
   const blockMesh = (g: THREE_NS.BufferGeometry) => { const m = new THREE.InstancedMesh(g, wallMat, COLS * ROWS); m.castShadow = m.receiveShadow = true; return m; };
-  const blocks = assets.blocks.block.map(blockMesh); // one instanced mesh per variant (a, b, c)
+  const blocks = assets.blocks.block.map(blockMesh); // one instanced mesh per shape, in the order of BLOCK_PIECES (a b c round arch tri low step cross)
+  const [B_A, , , B_ROUND, B_ARCH, B_TRI, B_LOW, B_STEP, B_CROSS] = blocks.map((_, i) => i); // (a b c are picked as B_A + 0..2)
   // the cardboard boxes: one instanced mesh per variant (1×1 a, b, stained, stack, dented, torn; 2×1 long, 2×2 big), all with the same two materials (groups: carton, tape)
   const boxMesh = (g: THREE_NS.BufferGeometry, n: number) => { const m = new THREE.InstancedMesh(g, cartonMats, n); m.castShadow = m.receiveShadow = true; return m; };
   const CV = assets.carton.variants, boxA = boxMesh(CV.a, COLS * ROWS), boxB = boxMesh(CV.b, COLS * ROWS), boxLong = boxMesh(CV.long, (COLS * ROWS) >> 1), boxBig = boxMesh(CV.big, (COLS * ROWS) >> 2);
@@ -221,12 +222,34 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
         place(boxes[k], cnt[k]++, cx, cz, quarter + r * 2 * CARTON.yaw, x, y, 0.015);
       }
     }
-    const nb = [0, 0, 0]; let nh = 0; // nb: solid blocks per variant
+    const nb = new Array(blocks.length).fill(0); let nh = 0; // nb: solid blocks per shape
+    const solid = (x: number, y: number) => x >= 0 && y >= 0 && x < COLS && y < ROWS && w.grid[y][x] === '#';
+    const BS = BLOCK_SHAPES, DX = [1, 0, -1, 0], DY = [0, -1, 0, 1]; // directions E N W S: index i = quarter turns that bring local +X onto it
     for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) {
       const c = w.grid[y][x], px = x - COLS / 2 + 0.5, pz = y - ROWS / 2 + 0.5, h = (x * 7 + y * 13) % 5; // h: a cheap per-cell variation, the same every time
       if (c === '#') {
-        const v = hash(x, y, 10) % blocks.length; // a variant and a quarter turn per block (a hash of the cell and the mission)
-        blocks[v].setMatrixAt(nb[v], M.compose(V.set(px, 0, pz), Q.setFromAxisAngle(UP, (hash(x, y, 11) % 4) * (Math.PI / 2)), S1));
+        // the shape from the neighbours (a hash of the cell and the mission), turned to fit the row; local axes: ridge / arch along Z, step high at +X
+        const nbr = [0, 1, 2, 3].filter((d) => solid(x + DX[d], y + DY[d])), r = pick(x, y, 12), flip = (hash(x, y, 11) & 1) * Math.PI;
+        let v = B_A + (hash(x, y, 10) % 3), turn = (hash(x, y, 11) % 4) * (Math.PI / 2); // plain: a variant and a quarter turn
+        if (nbr.length === 0) {
+          if (r < BS.single.round) v = B_ROUND; else if (r < BS.single.round + BS.single.cross) v = B_CROSS; else { v = B_TRI; turn = (hash(x, y, 13) & 1) * (Math.PI / 2) + flip; }
+        } else if (nbr.length === 1) {
+          if (r < BS.end.step) { v = B_STEP; turn = nbr[0] * (Math.PI / 2); } else if (r < BS.end.step + BS.end.round) v = B_ROUND;
+        } else {
+          const diag = (dx: number, dy: number) => solid(x + dx, y + dy), full = diag(1, 1) && diag(-1, 1) && diag(1, -1) && diag(-1, -1);
+          if (nbr.length === 2 && nbr[0] % 2 === nbr[1] % 2) { // straight row (horizontal: E/W, vertical: N/S)
+            const along = nbr[0] % 2 === 0 ? Math.PI / 2 : 0; // turn that puts the Z axis along the row
+            if (r < BS.row.arch) { v = B_ARCH; turn = along + Math.PI / 2 + flip; } else if (r < BS.row.arch + BS.row.tri) { v = B_TRI; turn = along + flip; }
+          } else if (nbr.length === 4) {
+            if (full) { if (r < BS.low) v = B_LOW; } else if (r < BS.corner) v = B_CROSS;
+          } else { // an L-corner (2) or a T-piece (3): a pillar unless the diagonals between the arms are filled in (then it is the edge of an area)
+            const arm = (d: number, e: number) => diag(DX[d] + DX[e], DY[d] + DY[e]); // the diagonal between two arms
+            const stem = nbr.length === 3 ? [0, 1, 2, 3].find((d) => !nbr.includes(d))! : -1; // T: the missing arm; its opposite is the stem
+            const filled = nbr.length === 2 ? arm(nbr[0], nbr[1]) : arm((stem + 2) % 4, (stem + 1) % 4) && arm((stem + 2) % 4, (stem + 3) % 4);
+            if (!filled && r < BS.corner) v = B_CROSS;
+          }
+        }
+        blocks[v].setMatrixAt(nb[v], M.compose(V.set(px, 0, pz), Q.setFromAxisAngle(UP, turn), S1));
         // a whisper of colour variation so rows of blocks do not look like one slab
         blocks[v].setColorAt(nb[v]++, C.setRGB(1, 1, 1).offsetHSL(0, 0, h * -BLOCK.shade / 4));
       } else if (c === 'o') {

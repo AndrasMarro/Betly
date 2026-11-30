@@ -31,6 +31,7 @@ Ein Eintrag in `playlist.json` ist entweder ein Dateiname oder ein Objekt mit `g
 | `level` | 0.4 | Gesamtlautstärke der Musik (0..1), bewusst deutlich unter den Effekten |
 | `ducked` | 0.35 | Anteil der Lautstärke während der Pause |
 | `crossfade` | 1.5 | Sekunden Überblendung zwischen eigenen Stücken |
+| `play` | 0.6 | Anteil der Lautstärke während einer laufenden Runde (nach dem Countdown) |
 | `dip` | 0.55 | Anteil der Lautstärke, der bei Schüssen und Explosionen kurz übrig bleibt (1 = kein Ducking) |
 | `dipMs` | 260 | Dauer dieses Absenkens in Millisekunden |
 | `tempo` | 104 | Marsch: Schläge pro Minute (100 bis 120 marschtypisch); der Countdown läuft im selben Takt (4 Schläge) |
