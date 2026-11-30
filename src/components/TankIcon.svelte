@@ -26,6 +26,7 @@
     'shield-broken': '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M13 5l-3 5 4 2-3 6"/>',
     check: '<path d="M5 12.5l4.5 4.5L19 7"/>',
     clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
     exit: '<path d="M10 4H5v16h5M15 8l4 4-4 4M19 12H9"/>',
   };
 </script>

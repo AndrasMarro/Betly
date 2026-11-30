@@ -14,7 +14,7 @@
   import FullscreenButton, { fs, toggleFullscreen, canFullscreen } from '../components/FullscreenButton.svelte';
   import { Room } from '../lib/net.svelte';
   import type { ComponentProps } from 'svelte';
-  import { newWorld, step, cleared as isCleared, wiped, goneSlots, enemyCount, missionMap, multFor, bonusLife, lessonWorld, lessonDone, LESSONS, NAMES, SPEC, AW, AH, isBossMission, bossNo, rushHp, newRushWorld, rushBosses, BOSS_PLAYER, bossHp, missionOfNormal, freezeWorld, HOLD_S, newVersus, newVersusWorld, roundWinner, matchWinner, VS_MAPS, type World, type Input, type Kind, type Versus, type VsMode } from '../games/tanks';
+  import { newWorld, step, cleared as isCleared, wiped, goneSlots, enemyCount, missionMap, multFor, bonusLife, lessonWorld, lessonDone, LESSONS, NAMES, SPEC, AW, AH, isBossMission, bossNo, rushHp, newRushWorld, rushBosses, BOSS_PLAYER, bossHp, missionOfNormal, freezeWorld, HOLD_S, newVersus, newVersusWorld, newLobbyWorld, SCOUT_AT, HEAVY_HP, roundWinner, matchWinner, VS_MAPS, type World, type Input, type Kind, type Versus, type VsMode } from '../games/tanks';
   import { PLAYER_PAINTS, TANK_PAINT } from '../lib/tanks3d/theme';
   import { drawStatic, drawWorld, drawAim, drawTank } from '../lib/tankDraw';
   import { createView, tankPictures, type View3D } from '../lib/tanks3d';
@@ -110,6 +110,7 @@
     if (!fsPref) stage?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }
   function begin() {
+    dropLobby();
     const ids = [room.myId, ...((share.coop || share.vs) && guest ? [guest.id] : [])], v = share.vs;
     if (v) {
       // 2 vs 1 seats: team, team, boss ('' = a bot / the AI boss)
@@ -146,6 +147,7 @@
   let goAt = $state(0);
   const WARN_MS = 2000;
   function onPhase() {
+    if (share.phase !== 'lobby') dropLobby(); // a guest sees the round start: the local playground goes
     if (share.phase === 'count') alignBeat(phaseAt); // a beat of the march falls on the start of the countdown
     if (share.phase === 'warn') siren(WARN_MS / 1000);
     if (share.phase === 'play') { goAt = performance.now(); sfx('drillgo'); }
@@ -214,7 +216,7 @@
     if (!isHost) return;
     if (share.phase !== 'over' && !share.tut && (share.stakes[room.myId] ?? 0)) return;
     world = null; share.tut = false; share.vs = null; share.coop = false; share.rush = 0; share.roster = [];
-    paused = false; release(); gone = []; fireQueued = mineQueued = false;
+    paused = menuOpen = armFlash = false; release(); stopHum(); gone = []; fireQueued = mineQueued = false; dropLobby();
     setPhase('lobby');
     toggleFullscreen(null, false);
   }
@@ -223,7 +225,7 @@
     room.leave();
     snap = prevSnap = gridCopy = guestW = null; gTracks.length = 0; lastMark.clear();
     Object.assign(share, { phase: 'lobby', vs: null, tut: false, coop: false, rush: 0, roster: [], pHost: myPaint ?? 'player', pGuest: '' });
-    paused = false; release(); stopHum(); setBgmPlay(false);
+    paused = menuOpen = false; release(); stopHum(); setBgmPlay(false); dropLobby();
     toggleFullscreen(null, false);
   }
   /** The host went away (or the connection broke) while a match was on: back to a clean lobby. */
@@ -258,6 +260,11 @@
   let joy = $state({ on: false, x: 0, y: 0 });
   let touchUi = $state(false);
   let paused = $state(false);
+  /** Menu (to the lobby / carry on) in a room: the battle keeps running, so nothing freezes; alone `paused` does the same job. */
+  let menuOpen = $state(false);
+  let rosterOpen = $state(false); // the enemy encyclopedia
+  const menu = $derived(paused || menuOpen);
+  $effect(() => { if (share.phase !== 'play' && share.phase !== 'count') menuOpen = false; });
   // soundtrack: runs for as long as this page is open (missions, pauses and full screen never restart it)
   // the HUD button works even when the music is off in the settings: a click turns it on for this game only
   let bgmForced = $state(false);
@@ -283,25 +290,33 @@
     if (keys.has('w') || keys.has('arrowup')) my--;
     if (keys.has('s') || keys.has('arrowdown')) my++;
     if (joy.on) { mx = joy.x; my = joy.y; }
-    const me = (world?.tanks ?? []).find((t) => t.pid === room.myId) ?? snapMe();
+    if (menu) mx = my = 0; // a menu in a room does not stop the battle, but the tank stands
+    const me = ((world ?? lobbyW)?.tanks ?? []).find((t) => t.pid === room.myId) ?? snapMe();
     const aim = me ? Math.atan2(aimPt.y - me.y, aimPt.x - me.x) : 0;
     return { mx, my, aim, fire: fireQueued, mine: mineQueued };
   }
   const snapMe = () => snap?.tanks?.map(unpack).find((t: any) => t.pid === room.myId);
+  /** reactive twin of practising() for the template (the lobby playground runs) */
+  const lobbyOn = $derived(share.phase === 'lobby' && !rosterOpen);
   const playing = () => share.phase !== 'lobby' && share.phase !== 'over';
+  /** The lobby playground takes the keys and clicks (not while a dialog is open) */
+  const practising = () => !!lobbyW && share.phase === 'lobby' && !rosterOpen && !dialogOpen;
   function key(e: KeyboardEvent, down: boolean) {
     if ((e.target as HTMLElement).closest('input, textarea')) return;
     const k = e.key.toLowerCase();
-    if (['w', 'a', 's', 'd', 'arrowleft', 'arrowright', 'arrowup', 'arrowdown', ' '].includes(k) && playing()) e.preventDefault();
+    const onBtn = !!(e.target as HTMLElement).closest('button, a, select');
+    if (['w', 'a', 's', 'd', 'arrowleft', 'arrowright', 'arrowup', 'arrowdown', ' '].includes(k) && (playing() || (practising() && !onBtn))) e.preventDefault();
     if (down && !e.repeat && card && (k === 'enter' || k === 'escape') && !document.querySelector('dialog[open]')) {
       if (k === 'enter' && !(e.target as HTMLElement).closest('button, a')) { e.preventDefault(); if (!card.pOff) card.pf(); }
       else if (k === 'escape' && card.esc) card.sf?.();
     }
+    if (down && !e.repeat && k === 'p' && ['play', 'count'].includes(share.phase)) { if (menu) closeMenu(); else openMenu(); return; }
+    if (down && (menu || !(playing() || practising()))) return; // nothing to steer: no key stays pressed behind a menu
     if (down) keys.add(k); else keys.delete(k);
-    if (!down || e.repeat || !playing()) return;
-    if (k === ' ' || k === 'k' || k === 'shift') { mineQueued = true; mineN++; }
-    if (k === 'j') { fireQueued = true; fireN++; }
-    if (k === 'p' && room.role === 'solo' && ['play', 'count'].includes(share.phase)) { paused = !paused; if (!paused) lockPointer(); }
+    if (!down || e.repeat) return;
+    // the shot counters are for the host's tick only (a guest's lobby shots stay local)
+    if (k === ' ' || k === 'k' || k === 'shift') { mineQueued = true; if (playing()) mineN++; }
+    if (k === 'j') { fireQueued = true; if (playing()) fireN++; }
   }
 
   // ---------- pointer: the whole stage listens, the aim is clamped to the arena ----------
@@ -316,6 +331,10 @@
     const r = (canvas ?? stage!).getBoundingClientRect(), k = Math.min(r.width / AW, r.height / AH);
     return clampPt({ x: (e.clientX - r.left - (r.width - AW * k) / 2) / k, y: (e.clientY - r.top - (r.height - AH * k) / 2) / k });
   }
+  function openMenu() { if (!['play', 'count'].includes(share.phase)) return; release(); unlockPointer(); if (room.role === 'solo') paused = true; else menuOpen = true; }
+  function closeMenu() { paused = menuOpen = false; lockPointer(); }
+  /** "To the lobby": alone and as host the round ends (for everybody in the room); a guest leaves the match */
+  function toLobby() { if (isHost) quit(); else leaveMatch(); }
   const onUi = (e: Event) => !!(e.target as HTMLElement).closest?.('button, a, input, label, dialog, .card, .stick');
   function smove(e: PointerEvent) {
     if (locked) {
@@ -324,12 +343,12 @@
     } else if (e.pointerType !== 'touch' || e.isPrimary) aimPt = toWorld(e);
   }
   function sdown(e: PointerEvent) {
-    if (!playing() || onUi(e)) return;
+    if ((!playing() && !practising()) || onUi(e)) return;
     if (e.pointerType === 'touch') touchUi = true;
-    if (paused && room.role === 'solo') { paused = false; lockPointer(); return; } // a click carries on
+    if (menu) { closeMenu(); return; } // a click carries on
     if (!locked) aimPt = toWorld(e);
     if (e.pointerType === 'mouse') lockPointer();
-    if (e.button === 2) { mineQueued = true; mineN++; } else { fireQueued = true; fireN++; }
+    if (e.button === 2) { mineQueued = true; if (playing()) mineN++; } else { fireQueued = true; if (playing()) fireN++; }
   }
   function lockPointer() {
     if (!fs.on || touchUi || !stage || document.pointerLockElement === stage || !['play', 'count'].includes(share.phase)) return;
@@ -386,7 +405,7 @@
   });
   let armFlash = $state(false), armFlashT: ReturnType<typeof setTimeout> | undefined;
   function sound(e: string) {
-    const map: Record<string, string> = { fire: 'pop', rocket: 'pump', bounce: 'bounce', pop: 'tick', boom: 'boom', kill: 'boom', mine: 'chip', hurt: 'bounce', armor: 'armor', armorbreak: 'armorbreak', armorup: 'armorup', salvo: 'salvo' };
+    const map: Record<string, string> = { fire: 'pop', rocket: 'pump', bounce: 'bounce', pop: 'tick', boom: 'boom', kill: 'boom', mine: 'chip', hurt: 'bounce', armor: 'armor', shellhit: 'shellhit', armorbreak: 'armorbreak', armorup: 'armorup', salvo: 'salvo' };
     if (map[e]) sfx(map[e] as any);
     if (e === 'armorbreak') { armFlash = true; clearTimeout(armFlashT); armFlashT = setTimeout(() => (armFlash = false), 1800); dipBgm(); }
     if (e === 'fire' || e === 'rocket' || e === 'boom' || e === 'kill' || e === 'mine') dipBgm();
@@ -405,6 +424,7 @@
       for (const e of ev) if (!heard.has(e)) { heard.add(e); sound(e); }
       if (room.role === 'host' && (share.coop || share.vs) && world && ts - lastSend > 50) { lastSend = ts; room.broadcast({ t: 'snap', w: pack(world, [...heard]) }); }
     }
+    lobbyTick(dt);
     if (room.role === 'guest' && ts - lastSend > 33 && playing()) {
       lastSend = ts;
       const i = myInput();
@@ -412,22 +432,38 @@
     }
     if (!dialogOpen && !rosterOpen && !document.hidden) render();
     // soft rolling sound: mostly my own tank, a little for the others
-    const w = isHost ? world : guestW;
-    if (w && share.phase === 'play' && !paused && !dialogOpen && !rosterOpen && !document.hidden) {
+    const lw = practising() && !document.hidden ? lobbyW : null, w = lw ?? (isHost ? world : guestW);
+    if (w && (share.phase === 'play' || lw) && !paused && !dialogOpen && !rosterOpen && !document.hidden) {
       const me = w.tanks.find((t) => t.pid === room.myId && t.alive);
-      const mine = me ? (isHost ? Math.hypot(me.vx, me.vy) / 95 : myMoving ? 1 : 0) : 0;
+      const mine = me ? (isHost || lw ? Math.hypot(me.vx, me.vy) / 95 : myMoving ? 1 : 0) : 0;
       const others = w.tanks.filter((t) => t.alive && t !== me && (t.vx || t.vy)).length;
       const v = Math.min(1, mine * 0.8 + others * 0.06);
       if (v < 0.03) { if (hum) { hum.set(0); if (++still > 60) stopHum(); } } // standing still: fade out, then let go
       else { still = 0; hum ??= treads(); hum.set(v); }
     } else if (hum) stopHum();
   }
+  // ---------- lobby playground: every browser drives its own tank in a private world; it is never packed, sent or shared ----------
+  let lobbyW: World | null = null, lobbyKey = '', lobbyAcc = 0;
+  function dropLobby() { if (!lobbyW) return; lobbyW = null; lobbyAcc = 0; release(); stopHum(); }
+  function lobbyTick(dt: number) {
+    if (share.phase !== 'lobby' || world) { dropLobby(); return; }
+    if (rosterOpen || dialogOpen || document.hidden) return;
+    const key = room.myId + '|' + myKey + '|' + takenKey;
+    if (!lobbyW || key !== lobbyKey) {
+      lobbyKey = key; release();
+      lobbyW = newLobbyWorld(takenKey ? [room.myId, 'other'] : [room.myId], { [room.myId]: myKey, ...(takenKey ? { other: takenKey } : {}) });
+    }
+    lobbyAcc += dt;
+    while (lobbyAcc >= 1 / 60) { step(lobbyW, 1 / 60, { [room.myId]: myInput() }); fireQueued = mineQueued = false; lobbyAcc -= 1 / 60; }
+    const heard = new Set<string>();
+    for (const e of lobbyW.events.splice(0)) if (!heard.has(e)) { heard.add(e); sound(e); }
+  }
   function pack(w: World, ev: string[]) {
     frames++;
     const r = (v: number) => Math.round(v * 10) / 10;
     const out: any = {
       t: r(w.t), sh: r(w.shake), tanks: w.tanks.filter((t) => t.alive).map((t) => [t.id, t.kind, t.team, r(t.x), r(t.y), r(t.body * 100) / 100, r(t.turret * 100) / 100, r(t.key), Math.round(t.seen * 10) / 10, t.pid ?? '', t.paint ?? '', t.side ?? -1, t.hp ?? -1, t.armor ?? -1, t.armorMax ?? -1]),
-      shells: w.shells.map((s) => [r(s.x), r(s.y), r(s.vx), r(s.vy), s.rocket ? 1 : 0, s.team, s.heavy ? 1 : 0]), mines: w.mines.map((m) => [r(m.x), r(m.y), r(m.t)]),
+      shells: w.shells.map((s) => [r(s.x), r(s.y), r(s.vx), r(s.vy), s.rocket ? 1 : 0, s.team, s.heavy ? 1 : 0, s.hp ?? (s.heavy ? HEAVY_HP : 1)]), mines: w.mines.map((m) => [r(m.x), r(m.y), r(m.t)]),
       booms: w.booms.map((b) => [r(b.x), r(b.y), r(b.t), b.big ? 1 : 0]), scorch: w.scorch.slice(-30).map((s) => [r(s.x), r(s.y), s.r]),
       debris: w.debris.slice(-160).map((d) => [r(d.x), r(d.y), r(d.a), r(d.s), d.k]), ev,
     };
@@ -455,7 +491,7 @@
     if (gTracks.length > 900) gTracks.splice(0, gTracks.length - 900);
     return (guestW = {
       mission: share.mission, grid: gridCopy.map((r) => r.split('')), tanks, events: [], dirty: false, seq: 0, t: snap.t, tracks: gTracks, shake: snap.sh ?? 0, flag: null,
-      shells: snap.shells.map((s: any[], i: number) => ({ id: i, x: s[0] + s[2] * (k * 0.05), y: s[1] + s[3] * (k * 0.05), vx: s[2], vy: s[3], rocket: !!s[4], team: s[5], heavy: !!s[6], b: 0, owner: 0, age: 1 })),
+      shells: snap.shells.map((s: any[], i: number) => ({ id: i, x: s[0] + s[2] * (k * 0.05), y: s[1] + s[3] * (k * 0.05), vx: s[2], vy: s[3], rocket: !!s[4], team: s[5], heavy: !!s[6], hp: s[7] ?? (s[6] ? HEAVY_HP : 1), b: 0, owner: 0, age: 1 })),
       mines: snap.mines.map((m: any[], i: number) => ({ id: i, x: m[0], y: m[1], t: m[2], owner: 0, team: 'e' })),
       booms: snap.booms.map((b: any[]) => ({ x: b[0], y: b[1], t: b[2], big: !!b[3] })), scorch: snap.scorch.map((s: any[]) => ({ x: s[0], y: s[1], r: s[2] })),
       debris: (snap.debris ?? []).map((d: any[]) => ({ x: d[0], y: d[1], a: d[2], s: d[3], k: d[4] })),
@@ -500,7 +536,8 @@
   const bossMax = $derived(share.vs ? BOSS_PLAYER.hp : share.rush ? rushHp(share.rush) * rushBosses(share.rush) : bossHp(bossNo(share.mission)));
   function render() {
     const w = isHost ? world : guestWorld();
-    const shown = w ?? lobbyWorld();
+    const lw = !w && practising() ? lobbyW : null;
+    const shown = w ?? lw ?? lobbyWorld();
     const bh = w ? w.tanks.filter((t) => t.kind === 'boss' && t.alive).reduce((a, t) => a + Math.max(1, t.hp ?? 1), 0) : 0; // rush: all bosses together
     if (bh !== bossNow) bossNow = bh;
     const bosses = w ? w.tanks.filter((t) => t.kind === 'boss' && t.alive) : [];
@@ -509,14 +546,14 @@
     if (am !== armMax) armMax = am;
     if (an > 0 && !armHinted && share.phase === 'play') { armHinted = true; armHint = true; setTimeout(() => (armHint = false), 4200); }
     const orange = w?.tanks.find((t) => t.team === 'p' && t.pid && t.pid !== share.hostPid);
-    const me = w?.tanks.find((t) => t.pid === room.myId && t.alive);
+    const me = (w ?? lw)?.tanks.find((t) => t.pid === room.myId && t.alive);
     const ph = share.phase, freeze = ph === 'between' || ph === 'over' || ((ph === 'clear' || ph === 'boom') && performance.now() - phaseAt > 350) || paused; // the round is decided: the scene holds still
-    const aiming = !!me && share.phase === 'play' && !touchUi && !paused;
-    if (view) { view.render(shown, { p2Id: orange?.id ?? -1, aim: aiming ? { x: aimPt.x, y: aimPt.y, from: me } : null, idle: !w, freeze }); return; }
+    const aiming = !!me && (share.phase === 'play' || !!lw) && !touchUi && !menu;
+    if (view) { view.render(shown, { p2Id: orange?.id ?? -1, aim: aiming ? { x: aimPt.x, y: aimPt.y, from: me } : null, idle: !w && !lw, freeze }); return; }
     if (!ctx) return;
     ctx.setTransform(scaleK, 0, 0, scaleK, 0, 0);
-    ensureStatic(shown, w ? (isHost ? w : JSON.stringify(w.grid)) : 'preview' + previewKey);
-    drawWorld(ctx, shown, stat, orange?.id ?? -1, paused);
+    ensureStatic(shown, w ? (isHost ? w : JSON.stringify(w.grid)) : lw ? lw : 'preview' + previewKey);
+    drawWorld(ctx, shown, stat, orange?.id ?? -1, menu);
     if (aiming && me) drawAim(ctx, me, aimPt.x, aimPt.y);
   }
   // 2D fallback: canvas sized to the arena shape inside the box, static layer drawn at that resolution
@@ -554,6 +591,7 @@
     { k: 'sapper', at: 5, de: ['Fährt umher und legt fleissig Minen.', 'Schau auf den Boden, bevor du abbiegst. Minen kannst du aus der Ferne anschiessen.', ], en: ['Roams around and lays mines everywhere.', 'Watch the floor before you turn. You can shoot mines from afar.'] },
     { k: 'sniper', at: 6, de: ['Rührt sich nicht, trifft aber über zwei Banden.', 'Meide lange freie Linien, auch um die Ecke. Eine Bande ist keine Deckung.'], en: ['Never moves, but hits off two walls.', 'Avoid long open lines, even around corners. A wall is no cover.'] },
     { k: 'hunter', at: 7, de: ['Jagt dich, zielt voraus und schiesst mehrmals hintereinander.', 'Bleib in Bewegung und wechsle oft die Richtung, dann geht sein Vorhalt daneben.'], en: ['Hunts you, leads its aim and fires several shells in a row.', 'Keep moving and change direction often: its lead aim then misses.'] },
+    { k: 'scout', at: SCOUT_AT, de: ['Klein, flach und flink: flitzt kreuz und quer und schiesst schnelle Geschosse, die nicht abprallen.', 'Sein Schuss prallt nicht ab: bleib hinter Wänden. Warte, bis er geradeaus fährt, und schiess voraus.'], en: ['Small, low and quick: darts about and fires fast shells that do not bounce.', 'Its shots do not bounce, so wait behind walls. Wait until it runs straight and fire ahead of it.'] },
     { k: 'commander', at: 10, de: ['Schneller und klüger als der Jäger und legt Minen.', 'Lock ihn über deine eigenen Minen, statt ihn zu umkreisen.'], en: ['Faster and smarter than the hunter, and lays mines.', 'Lure it over your own mines instead of circling it.'] },
     { k: 'phantom', at: 11, de: ['Wird unsichtbar und zeigt sich nur kurz, wenn er schiesst.', 'Achte auf seine Kettenspuren am Boden: sie verraten, wo er fährt.'], en: ['Turns invisible and shows itself only when it fires.', 'Watch the tread marks on the floor: they show where it drives.'] },
     { k: 'shadow', at: 13, de: ['Der Schnellste: Raketen, Minen und Ausweichen.', 'Nicht weglaufen. Schiess mehrere Geschosse gleichzeitig, dann hat er kaum Platz zum Ausweichen.'], en: ['The fastest: rockets, mines and dodging.', 'Do not run. Fire several shells at once and it has little room to dodge.'] },
@@ -568,7 +606,6 @@
       chips: [['bounce', L('Abpraller', 'Bounces'), sp.bounce ? '×' + sp.bounce : '0'], ['hit', L('Treffer', 'Hits'), e.k === 'boss' ? `${bossHp(0)}-${bossHp(99)}` : '1'], sp.mines ? ['mine', L('Minen', 'Mines'), '×' + sp.mines] : null, sp.rocket ? ['rocket', L('Rakete', 'Rocket'), '✓'] : null, sp.stealth ? ['stealth', L('Tarnung', 'Stealth'), '✓'] : null].filter(Boolean) as string[][],
     };
   }));
-  let rosterOpen = $state(false);
   // the encyclopedia shows the 3D models, rendered once as large pictures; a quiet skeleton shows until they are there,
   // drawings only come in when WebGL is missing
   let pics = $state<Record<string, string>>({});
@@ -704,6 +741,7 @@
             </button>
           {/each}
         </div>
+        {#if touchUi}<p class="muted small mobhint"><TankIcon name="target" size={14} /> {L('Fahr dich warm: Stick fährt, tippen schiesst die Ziele.', 'Warm up: the stick drives, tap to shoot the targets.')}</p>{/if}
         {#if !isHost}<p class="muted small">{L('Der Gastgeber wählt den Modus und startet.', 'The host picks the mode and starts.')}</p>
         {:else if pick === 'versus'}
           <div class="versus">
@@ -747,7 +785,7 @@
           <div class="keys">
             <span><kbd>WASD</kbd> {L('fahren', 'drive')}</span><span><kbd><TankIcon name="mouse" size={13} label={L('Maus', 'Mouse')} /></kbd> {L('zielen, Klick schiesst', 'aim, click fires')}</span>
             <span><kbd>{L('Leertaste', 'Space')}</kbd> / <kbd>{L('Rechtsklick', 'Right click')}</kbd> {L('Mine', 'mine')}</span>
-            {#if room.role === 'solo'}<span><kbd>P</kbd> {L('Pause', 'pause')}</span>{/if}
+            <span><kbd>P</kbd> {room.role === 'solo' ? L('Pause', 'pause') : L('Menü', 'menu')}</span>
           </div>
         {/if}
         {#if share.tut}<button class="btn" onclick={quit}>{L('Training beenden', 'Leave training')}</button>{:else if share.vs && isHost}<button class="btn" onclick={quit}>{L('Match beenden', 'End match')}</button>{:else if room.role === 'guest'}<button class="btn" onclick={leaveMatch}><TankIcon name="exit" /> {share.vs ? L('Match verlassen', 'Leave match') : L('Raum verlassen', 'Leave room')}</button>{/if}
@@ -771,6 +809,7 @@
               <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">{#if bgmOn}<path d="M8 5v14M16 5v14" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" />{:else}<path d="M7 4.5v15l12-7.5z" fill="currentColor" />{/if}</svg>
             </button>
           </div>
+          {#if inGame && (share.phase === 'play' || share.phase === 'count') && !menu}<button class="menubtn" onclick={openMenu} aria-label={L('Menü', 'Menu')} title={L('Menü (P)', 'Menu (P)')}><TankIcon name="menu" size={18} /></button>{/if}
           <FullscreenButton target={stage} />
         </div>
 
@@ -859,15 +898,25 @@
           </div>
         {:else if share.phase === 'lobby'}
           <div class="lobbycta">
-            <b>{L('Pappkameraden', 'Cardboard Tanks')}</b>
-            <span>{L('Räum jede Mission, ohne getroffen zu werden.', 'Clear every mission without being hit.')}</span>
+            <b class="cta-t">{L('Pappkameraden', 'Cardboard Tanks')}</b>
+            <span class="cta-t">{L('Räum jede Mission, ohne getroffen zu werden.', 'Clear every mission without being hit.')}</span>
+            {#if lobbyOn}<span class="warm cta-t"><TankIcon name="target" size={14} /> {touchUi ? L('Fahr dich warm: Stick fährt, tippen schiesst die Ziele.', 'Warm up: the stick drives, tap to shoot the targets.') : L('Fahr dich warm: WASD fahren, Klick schiesst die Ziele.', 'Warm up: WASD drives, click shoots the targets.')}</span>{/if}
             <div class="chipsrow">{#each lobbyChips as c}<span class="pchip" class:boss={c.boss}><i class="dot" style="background:{c.c}"></i>{c.n}<small>{c.t}</small></span>{/each}</div>
           </div>
         {/if}
-        {#if paused}<div class="banner" in:scale={{ start: 0.9, duration: 300 }}><b>{L('Pause', 'Paused')}</b><span>{touchUi ? L('Tippen zum Weiterspielen', 'Tap to carry on') : L('Klick oder P zum Weiterspielen', 'Click or P to carry on')}</span></div>{/if}
-        {#if touchUi && share.phase === 'play'}
+        {#if menu}
+          <div class="banner menu" role="dialog" aria-label={paused ? L('Pause', 'Paused') : L('Menü', 'Menu')} in:scale={{ start: 0.9, duration: 300 }}>
+            <b>{paused ? L('Pause', 'Paused') : L('Menü', 'Menu')}</b>
+            <span>{touchUi ? L('Tippen zum Weiterspielen', 'Tap to carry on') : L('Klick oder P zum Weiterspielen', 'Click or P to carry on')}</span>
+            <div class="macts">
+              <button class="btn primary" onclick={closeMenu}><TankIcon name="arrow-right" size={18} /> {L('Weiter', 'Carry on')}</button>
+              {#if !myStake}<button class="btn" onclick={toLobby}><TankIcon name={isHost ? 'home' : 'exit'} size={18} /> {isHost ? (room.role === 'host' ? L('Zur Lobby (für alle)', 'To the lobby (all)') : L('Zur Lobby', 'To the lobby')) : share.vs ? L('Match verlassen', 'Leave match') : L('Raum verlassen', 'Leave room')}</button>{/if}
+            </div>
+          </div>
+        {/if}
+        {#if touchUi && (share.phase === 'play' || lobbyOn)}
           <div class="stick" bind:this={stickEl} onpointerdown={stick} onpointermove={stick} onpointerup={stick} onpointercancel={stick} role="presentation"><i style="transform: translate({joy.x * 30}px, {joy.y * 30}px)"></i></div>
-          <button class="minebtn" aria-label={L('Mine legen', 'Lay a mine')} onpointerdown={(e) => { e.stopPropagation(); mineQueued = true; mineN++; }}><TankIcon name="bomb" size={34} /></button>
+          <button class="minebtn" aria-label={L('Mine legen', 'Lay a mine')} onpointerdown={(e) => { e.stopPropagation(); mineQueued = true; if (playing()) mineN++; }}><TankIcon name="bomb" size={34} /></button>
         {/if}
       </div>
     </div>
@@ -1019,6 +1068,15 @@
   .banner { position: absolute; left: 50%; top: 50%; translate: -50% -50%; box-sizing: border-box; max-width: 92%; display: grid; justify-items: center; gap: 6px; padding: 18px 40px; text-align: center; border-radius: 18px; border: 1px solid rgba(255,228,184,.22); background: rgba(32,20,12,.78); backdrop-filter: blur(10px); color: #fff3df; box-shadow: 0 24px 60px -12px rgba(0,0,0,.7), inset 0 3px 0 var(--ac, #f0c98a); pointer-events: none; z-index: 3; }
   .banner b { font-size: clamp(1.7rem, 5vw, 3rem); font-weight: 800; letter-spacing: -0.02em; line-height: 1.05; color: #fff3df; -webkit-text-stroke: 1px #2a180b; paint-order: stroke fill; text-shadow: 0 3px 0 #2a180b, 0 0 22px var(--ac, #f0c98a); }
   .banner span { font: 600 0.95rem 'Geist Mono Variable', monospace; color: #e6cfa8; }
+  .banner.menu { pointer-events: auto; }
+  .macts { display: grid; gap: 8px; margin-top: 6px; width: min(280px, 100%); }
+  .macts .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 46px; font: 700 0.95rem inherit; }
+  .macts .btn.primary { background: linear-gradient(180deg, #f6cf86, #e0a050); color: #2a180b; border: 1px solid #ffe3ac; }
+  .menubtn { width: 34px; height: 34px; display: grid; place-items: center; padding: 0; border-radius: 12px; border: 1px solid rgba(255,228,184,.22); background: rgba(32,20,12,.72); color: #fff3df; backdrop-filter: blur(8px); cursor: pointer; }
+  .menubtn:hover { border-color: #f6cf86; }
+  .mobhint { display: none; }
+  .lobbycta .warm { display: inline-flex; align-items: center; gap: 6px; margin-top: 4px; color: #f6cf86; }
+  @media (max-width: 560px) { .lobbycta .cta-t { display: none; } .mobhint { display: block; } }
   .banner.boss { --ac: #ff4a3a; border-color: rgba(255,90,70,.6); background: rgba(60,10,8,.84); animation: bosspulse 0.5s ease-in-out infinite alternate; }
   .banner.boss b { color: #ffb4a8; }
   @keyframes bosspulse { from { box-shadow: 0 24px 60px -12px rgba(0,0,0,.7), 0 0 0 0 rgba(255,60,40,.0), inset 0 3px 0 var(--ac); } to { box-shadow: 0 24px 60px -12px rgba(0,0,0,.7), 0 0 44px 8px rgba(255,60,40,.55), inset 0 3px 0 var(--ac); } }

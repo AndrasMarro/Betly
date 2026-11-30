@@ -978,6 +978,52 @@ import * as TK from '../src/games/tanks.ts';
   const pw = TK.newWorld(0, ['me']), pt = pw.tanks.find((t) => t.pid === 'me')!;
   pw.shells.push({ id: 901, x: pt.x - (TK.TANK_R + TK.SHELL_R + 1.5), y: pt.y, vx: 0.001, vy: 0, b: 0, owner: -9, team: 'e', rocket: false, age: 1, heavy: true }); TK.step(pw, 1 / 600, {});
   assert(!pt.alive, 'heavy shell reaches further than a normal one');
+  { // heavy shells take two normal hits
+    const hw = TK.newWorld(0, ['me'], [], Math.random, Array.from({ length: TK.ROWS }, (_, y) => (y === 6 ? '..P.................' : '....................')));
+    hw.tanks.forEach((t) => { t.x = 40; t.y = 40; t.cool = 1e9; });
+    const mkS = (id: number, x: number, extra: object) => ({ id, x, y: 300, vx: 0, vy: 0, b: 0, owner: -9, team: 'e' as const, rocket: false, age: 1, ...extra });
+    hw.shells.push(mkS(801, 400, { heavy: true, hp: 2 }), mkS(802, 400, { team: 'p' as const }));
+    hw.events = []; TK.step(hw, 1 / 600, {});
+    assert(hw.events.includes('shellhit') && hw.shells.length === 1 && hw.shells[0].heavy && hw.shells[0].hp === 1, 'first hit: heavy lives');
+    hw.shells.push(mkS(803, 400, { team: 'p' as const })); TK.step(hw, 1 / 600, {});
+    assert.equal(hw.shells.length, 0, 'second hit: heavy gone');
+    hw.shells.push(mkS(804, 400, { heavy: true, hp: 2 }), mkS(805, 400, { heavy: true, hp: 2, team: 'p' as const })); TK.step(hw, 1 / 600, {});
+    assert.equal(hw.shells.length, 0, 'heavy against heavy: both gone');
+    // boss shells carry hp 2
+    const bw = TK.newWorld(0, ['me'], [], Math.random, Array.from({ length: TK.ROWS }, (_, y) => (y === 6 ? '..P......B..........' : '....................')));
+    const bb = bw.tanks.find((t) => t.kind === 'boss')!; bb.cool = 0; bb.turret = Math.PI; bb.mineCool = 1e9;
+    for (let i = 0; i < 300 && !bw.shells.length; i++) TK.step(bw, 1 / 60, {});
+    assert(bw.shells.length > 0 && bw.shells.every((x) => x.hp === 2), 'boss shells start with 2 hp');
+  }
+  { // PLAYER_CD: no faster than one shot per PLAYER_CD, even when the shell vanishes at once
+    assert(TK.PLAYER_CD >= 0.25);
+    const w = TK.newWorld(0, ['me'], [], Math.random, Array.from({ length: TK.ROWS }, (_, y) => (y === 6 ? '#P..................' : '....................')));
+    const me = w.tanks.find((t) => t.pid === 'me')!; me.x = 200; me.y = 6 * TK.T + 20; // the shell is removed again at once
+    let shots = 0;
+    for (let i = 0; i < 40; i++) { TK.step(w, 0.01, { me: { mx: 0, my: 0, aim: Math.PI, fire: true, mine: false } }); shots += w.events.filter((e) => e === 'fire').length; w.events = []; w.shells = []; }
+    assert.equal(shots, 2, 'two shots in 0.4 s at most (t=0 and after PLAYER_CD)');
+  }
+  { // scout: small, quick, no mines
+    assert.equal(TK.KIND_OF.f, 'scout');
+    assert.equal(TK.radiusOf({ kind: 'scout' }), TK.SCOUT_R);
+    assert(TK.SCOUT_R < TK.TANK_R && TK.SPEC.scout.speed > TK.SPEC.player.speed + 15 && !TK.SPEC.scout.mines && TK.NAMES.scout[0]);
+    const w = TK.newWorld(0, ['me'], [], () => 0.5, Array.from({ length: TK.ROWS }, (_, y) => (y === 6 ? '..P.........f.......' : '....................')));
+    for (let i = 0; i < 600; i++) TK.step(w, 1 / 30, {}, () => 0.5);
+    assert.equal(w.mines.filter((m) => m.owner !== w.tanks.find((t) => t.pid === 'me')!.id).length, 0, 'scout lays no mines');
+    assert(TK.MISSIONS.some((m) => m.join('').includes('f')) && TK.SCOUT_AT >= 1);
+  }
+  { // lobby playground: targets come back, the player does not die from own bounce
+    const w = TK.newLobbyWorld(['me', 'you']);
+    assert(w.lobby && w.tanks.filter((t) => t.team === 'p').length === 2 && w.tanks.filter((t) => t.kind === 'dummy').length >= 2);
+    const d = w.tanks.find((t) => t.kind === 'dummy')!, me = w.tanks.find((t) => t.pid === 'me')!;
+    w.shells.push({ id: 950, x: d.x - 10, y: d.y, vx: 1, vy: 0, b: 0, owner: me.id, team: 'p', rocket: false, age: 1 }); TK.step(w, 1 / 60, {});
+    assert(!d.alive && !TK.cleared(w), 'target shot');
+    for (let i = 0; i < 200; i++) TK.step(w, 1 / 60, {});
+    assert(d.alive, 'target back after about 3 s');
+    w.shells.push({ id: 951, x: me.x + 10, y: me.y, vx: -1, vy: 0, b: 1, owner: me.id, team: 'p', rocket: false, age: 1 }); TK.step(w, 1 / 60, {});
+    w.mines.push({ id: 952, x: me.x, y: me.y, owner: me.id, team: 'p', t: 20 }); TK.step(w, 1 / 60, {});
+    assert(me.alive && !TK.wiped(w), 'player survives own shell and mine');
+  }
   console.log('boss checks passed');
 }
 

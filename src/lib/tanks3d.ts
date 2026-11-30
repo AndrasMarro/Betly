@@ -3,11 +3,11 @@
 // Arena pixels (800 × 560) map to scene units of one tile (40 px): x → X, y → Z, height is Y.
 // Effects (muzzle flash, sparks, explosions, smoke) come from what changes between two frames.
 import type * as THREE_NS from 'three';
-import { T, COLS, ROWS, AW, AH, TANK_R, BOSS_R, SPEC, KIND_OF, newWorld, shellPath, type World, type Kind } from '../games/tanks';
+import { T, COLS, ROWS, AW, AH, TANK_R, BOSS_R, SCOUT_R, SPEC, KIND_OF, newWorld, shellPath, type World, type Kind } from '../games/tanks';
 import { buildArena } from './tanks3d/arena';
-import { ARENA, HOLES, TANK, TANK_PAINT, IDLE_BREATH, WOOD, BLOCK, BLOCK_SHAPES, CARTON, CARTON_MARKS, SHELL, TRACKS, FX, GLOW, POST, AIM, MARKS, DECALS, SCUFF, BOSS, PICTURE, CARTON_DAMAGE } from './tanks3d/theme';
+import { ARENA, HOLES, TANK, TANK_PAINT, IDLE_BREATH, WOOD, BLOCK, BLOCK_SHAPES, CARTON, CARTON_MARKS, SHELL, TRACKS, FX, GLOW, POST, AIM, MARKS, DECALS, SCUFF, BOSS, PICTURE, CARTON_DAMAGE, LOBBY, SCOUT } from './tanks3d/theme';
 import { treadPrint, maskByHoles, paintDecals } from './tanks3d/materials';
-import { loadAssets } from './tanks3d/assets';
+import { loadAssets, BLOCK_PIECES } from './tanks3d/assets';
 import { tankKit, gunGeometry, type TankModel } from './tanks3d/tank';
 
 type THREE = typeof THREE_NS;
@@ -38,6 +38,9 @@ export type View3D = {
 const SX = (x: number) => x / T - COLS / 2;
 const SZ = (y: number) => y / T - ROWS / 2;
 const BS = BOSS_R / TANK_R; // the boss is this much bigger than an ordinary tank (model, tread prints, cross)
+const SR = SCOUT_R / TANK_R; // and the scout this much smaller
+const beltOf = (bk: number) => (bk > 1 ? bk * TRACKS.bossWide : bk < 1 ? bk * SCOUT.belt : 1); // width of the tread prints: the boss's are wide, the scout's narrow
+const sizeOf = (kind: string) => (kind === 'boss' ? BS : kind === 'scout' ? SR : 1);
 
 let lib: Promise<{
   THREE: THREE;
@@ -124,10 +127,14 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
   // the carton's geometry and the wood textures are shared by all views (tanks3d/assets.ts): only our materials are disposed.
   // The carton's colour comes from its texture (material colour white) times a near-white tint per instance; the tape keeps its own colour.
   const wood = assets.wood.oak;
-  const wallMat = keep(new THREE.MeshStandardMaterial({ vertexColors: true, color: WOOD.blockTint, map: wood.map, roughnessMap: wood.rough, normalMap: wood.normal, normalScale: new THREE.Vector2(WOOD.blockNormal, WOOD.blockNormal), roughness: 1 }));
+  // one wood per shape (BLOCK.tints): the same oak photo and the baked wear, a different tint, gloss and grain depth each
+  const wallMats = BLOCK_PIECES.map((n) => {
+    const t = BLOCK.tints[n.slice(6)] ?? { color: WOOD.blockTint, rough: 1, normal: WOOD.blockNormal };
+    return keep(new THREE.MeshStandardMaterial({ vertexColors: true, color: t.color, map: wood.map, roughnessMap: wood.rough, normalMap: wood.normal, normalScale: new THREE.Vector2(t.normal, t.normal), roughness: t.rough }));
+  });
   const cartonMats = assets.carton.materials.map((m) => { const c = keep(m.clone()); c.normalScale.set(CARTON.normal, CARTON.normal); return c; });
   const mSide = cartonMats[0];
-  const blockMesh = (g: THREE_NS.BufferGeometry) => { const m = new THREE.InstancedMesh(g, wallMat, COLS * ROWS); m.castShadow = m.receiveShadow = true; return m; };
+  const blockMesh = (g: THREE_NS.BufferGeometry, i: number) => { const m = new THREE.InstancedMesh(g, wallMats[i], COLS * ROWS); m.castShadow = m.receiveShadow = true; return m; };
   const blocks = assets.blocks.block.map(blockMesh); // one instanced mesh per shape, in the order of BLOCK_PIECES (a b c round arch tri low step cross)
   const [B_A, , , B_ROUND, B_ARCH, B_TRI, B_LOW, B_STEP, B_CROSS] = blocks.map((_, i) => i); // (a b c are picked as B_A + 0..2)
   // the cardboard boxes: one instanced mesh per variant (1×1 a, b, stained, stack, dented, torn; 2×1 long, 2×2 big), all with the same two materials (groups: carton, tape)
@@ -316,7 +323,7 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
   const kit = tankKit(THREE, RoundedBoxGeometry, mergeGeometries, lite);
   const gun = gunGeometry();
   // armor/max: boss plates last seen; pend: plates were lost this frame (hit side = nearest shell that vanished: hx, hz, hd); smoke: seconds to the next puff of the bare hull; shot: clock of the last heavy shot
-  type Obj = { model: TankModel; kind: string; alpha: number; hp?: number; big: boolean; armor?: number; max: number; pend: boolean; hx: number; hz: number; hd: number; smoke: number; shot: number };
+  type Obj = { model: TankModel; kind: string; alpha: number; hp?: number; big: boolean; k: number; born: number; sx: number; sy: number; armor?: number; max: number; pend: boolean; hx: number; hz: number; hd: number; smoke: number; shot: number };
   const tanks = new Map<number, Obj>();
   let nPend = 0; // bosses with `pend` this frame
   function dropTank(id: number) {
@@ -366,7 +373,19 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
   const shellMat = metal(SHELL.metalness), rocketMat = metal(SHELL.rocketMetalness);
   // dark contour: the same shape a little bigger, only its back faces drawn (inverted hull), so a shell never melts into the floor
   const outlineMat = keep(new THREE.MeshBasicMaterial({ color: SHELL.outline, side: THREE.BackSide, fog: false }));
-  const shells = new Map<number, { m: THREE_NS.Mesh; vx: number; vy: number; puff: number; fast: boolean; rocket: boolean; heavy: boolean; y: number; trail: Trail | null }>();
+  // the heavy shell after its first hit (hp 1): same steel but glowing hot from inside (strength flickers, see the shell loop) and a few glowing cracks across the casing
+  const HU = HV.hurt, hurtMat = keep(shellMat.clone()), hurtGlow = new THREE.Color(HU.glow);
+  hurtMat.emissive.copy(hurtGlow); hurtMat.emissiveIntensity = HU.strength;
+  const crackMat = keep(new THREE.MeshBasicMaterial({ color: HU.crack, fog: false }));
+  const crackGeo = keep((() => { // three zigzag lines of thin slabs around the casing, between the two brass bands (the shell lies along +X, the lathe's axis)
+    const parts: THREE_NS.BufferGeometry[] = [];
+    for (let k = 0; k < 3; k++) for (let i = 0; i < 5; i++) {
+      parts.push(new THREE.BoxGeometry(0.045 + 0.015 * (i % 2), 0.01, 0.011).rotateY((i % 2 ? 1 : -1) * 0.8 + k * 0.2).translate(-0.12 * HV.length + i * 0.077 * HV.length * 0.5, HV.radius * 1.012, 0).rotateX(k * 2.1 + 0.5 + (i % 2) * 0.09));
+    }
+    const g = mergeGeometries(parts)!; parts.forEach((p) => p.dispose()); return g;
+  })());
+  type Shell3 = { m: THREE_NS.Mesh; vx: number; vy: number; puff: number; fast: boolean; rocket: boolean; heavy: boolean; y: number; trail: Trail | null; hp: number; hit: number; crack: THREE_NS.Mesh | null };
+  const shells = new Map<number, Shell3>();
   // mine: steel housing, yellow/black warning band, dome with trigger prongs, red fuse cap and a lamp; geometry and materials are shared by all mines
   const mineTex = keep(canvasTex(THREE, 128, 16, (c) => { c.fillStyle = '#f5d90a'; c.fillRect(0, 0, 128, 16); c.fillStyle = '#1f1d2b'; for (let x = -16; x < 128; x += 16) { c.beginPath(); c.moveTo(x, 16); c.lineTo(x + 8, 16); c.lineTo(x + 16, 0); c.lineTo(x + 8, 0); c.fill(); } }));
   mineTex.wrapS = THREE.RepeatWrapping; mineTex.repeat.set(2, 1);
@@ -708,6 +727,11 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
     fragPlate.spawn(x + Math.cos(a) * 0.3, 0.9, z + Math.sin(a) * 0.3, Math.cos(a) * 2.2 + spread(1), 3 + R() * 2.5, Math.sin(a) * 2.2 + spread(1), 1, plateCol);
   }
   // ---------- the boss's armour (BOSS.armor): a plate breaks off on the side that was hit; the last one goes with a wreath of sparks and a jolt; a regrown one folds back in ----------
+  /** A practice target of the lobby is back: a ring of dust puffs and a faint flash on its spot (the target itself grows in, see `born`). */
+  function lobbyPop(x: number, z: number, k: number) {
+    flash(x, 0.3, z, F.small, 0.8 * k);
+    for (let i = 0; i < LOBBY.puffs; i++) { const a = (i / LOBBY.puffs) * 6.283 + R(), s = 0.5 + R() * 0.5; smoke.spawn(x + Math.cos(a) * 0.3 * k, 0.1, z + Math.sin(a) * 0.3 * k, Math.cos(a) * s, 0.2 + R() * 0.3, Math.sin(a) * s, 0.5 + R() * 0.3, 0.2, 0.55, LOBBY.dust[0], LOBBY.dust[1], 0.5, -0.1, 2); }
+  }
   const AR = BOSS.armor, armorCol = new THREE.Color(AR.color).multiplyScalar(0.55);
   function armorHit(ob: Obj) {
     const m = ob.model, bx = m.root.position.x, bz = m.root.position.z;
@@ -950,6 +974,13 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
     for (let i = 0; i < B.chips; i++) smoke.spawn(x, y * 0.8, z, ux * 1.2 + spread(1.6), 0.8 + R() * 1.2, uz * 1.2 + spread(1.6), 0.3 + R() * 0.25, 0.045, 0.03, B.chipColor, B.chipColor, 0.9, 9, 0.6);
     scuffAt(x - ux * 0.05, z - uz * 0.05, a);
   }
+  /** A heavy shell takes its first hit: a bright flash, spark lines flying off it and a puff of dark smoke. */
+  function shellHurt(x: number, y: number, z: number, ux: number, uz: number) {
+    flash(x, y, z, F.bounce, HU.hit.flash);
+    glow.spawn(x, y, z, 0, 0, 0, 0.1, FX.bounce.flash * 1.6, FX.bounce.flash * 2.4, '#ffffff', '#ffc060', 1);
+    for (let i = 0; i < many(HU.hit.sparks); i++) { const s = between(SP.speed) * 1.1, a = R() * 6.28; sparkEmit(x, y, z, Math.cos(a) * s - ux * s * 0.2, between(SP.lift) + 0.5, Math.sin(a) * s - uz * s * 0.2); }
+    for (let i = 0; i < 3; i++) smoke.spawn(x + spread(0.08), y, z + spread(0.08), spread(0.5), 0.3 + R() * 0.4, spread(0.5), 0.5 + R() * 0.3, 0.2, 0.7, HU.smoke, HV.puff.to, 0.7, -0.1, 1.8);
+  }
   function muzzle(x: number, y: number, z: number, a: number, heavy = false) {
     const ux = Math.cos(a), uz = Math.sin(a);
     if (heavy) { // the boss's gun: a big flash with a few fire puffs thrown forward and a cloud of dark smoke
@@ -1132,7 +1163,7 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
     if (k === undefined) {
       if (w.t - m.t > 0.2) return 0;
       k = 1;
-      for (const t of w.tanks) if (t.kind === 'boss' && t.alive && Math.hypot(t.x - m.x, t.y - m.y) < BOSS_R) { k = BS; break; }
+      for (const t of w.tanks) if ((t.kind === 'boss' || t.kind === 'scout') && t.alive && Math.hypot(t.x - m.x, t.y - m.y) < (t.kind === 'boss' ? BOSS_R : SCOUT_R)) { k = sizeOf(t.kind); break; }
       bigMark.set(m, k);
     }
     return k;
@@ -1171,10 +1202,15 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
       const key = paintKeyOf(t, p2), mk = t.kind + '|' + key; // the model depends on the kind and the paint
       let obj = tanks.get(t.id);
       if (obj && obj.kind !== mk) { dropTank(t.id); obj = undefined; }
-      if (!obj) { obj = { model: kit.make(t.kind, key), kind: mk, alpha: 1, big: t.kind === 'boss', max: 0, pend: false, hx: 0, hz: 0, hd: 9, smoke: 0, shot: -9 }; tanks.set(t.id, obj); scene.add(obj.model.root); }
+      if (!obj) { obj = { model: kit.make(t.kind, key), kind: mk, alpha: 1, big: t.kind === 'boss', k: sizeOf(t.kind), born: w.lobby ? 0 : 1, sx: 1, sy: 1, max: 0, pend: false, hx: 0, hz: 0, hd: 9, smoke: 0, shot: -9 }; tanks.set(t.id, obj); scene.add(obj.model.root); obj.sx = obj.model.root.scale.x; obj.sy = obj.model.root.scale.y; if (!obj.born) lobbyPop(SX(t.x), SZ(t.y), obj.k); }
+      if (obj.born < 1) { // lobby target that is back: it pops up out of a puff of dust (grows from LOBBY.from with a small overshoot)
+        obj.born = dt > 0 ? Math.min(1, obj.born + dt / LOBBY.pop) : obj.born;
+        const e = obj.born - 1, f = obj.born >= 1 ? 1 : LOBBY.from + (1 - LOBBY.from) * (1 + 2.2 * e * e * e + 1.2 * e * e);
+        obj.model.root.scale.set(obj.sx * f, obj.sy * f, obj.sx * f);
+      }
       let sn = seenT.get(t.id);
       if (!sn) seenT.set(t.id, (sn = { x: 0, z: 0, paint: key, k: 1 }));
-      sn.x = SX(t.x); sn.z = SZ(t.y); sn.paint = key; sn.k = obj.big ? BS : 1;
+      sn.x = SX(t.x); sn.z = SZ(t.y); sn.paint = key; sn.k = obj.k;
       if (t.hp !== undefined) { // hit points: a drop is a hit (not while frozen: nothing may start then)
         if (obj.hp !== undefined && t.hp < obj.hp && !o.freeze) { obj.model.hit(); bossHit(sn.x, sn.z, !t.armorMax); }
         obj.hp = t.hp;
@@ -1201,7 +1237,7 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
       if (a !== obj.alpha) { obj.model.setOpacity(a); obj.alpha = a; }
     }
     for (const id of tanks.keys()) if (!alive.has(id)) dropTank(id); // (deleting while walking a Map is fine)
-    for (const [id, sn] of seenT) if (!alive.has(id)) { crossAt(sn.x, sn.z, sn.paint, id, sn.k); seenT.delete(id); } // destroyed (host: alive = false, guest: gone from the snapshot)
+    for (const [id, sn] of seenT) if (!alive.has(id)) { if (!w.lobby) crossAt(sn.x, sn.z, sn.paint, id, sn.k); seenT.delete(id); } // destroyed (host: alive = false, guest: gone from the snapshot)
     // human tanks: a contrast ring in their paint (pulsing), in co-op and versus also a chevron above
     {
       let nr = 0;
@@ -1225,17 +1261,18 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
 
     // shells: new ones flash at the muzzle, a turned-around velocity means a bounce; every shell leaves an air streak, fast ones (rockets) a flame and a glow.
     // The list is synced every frame, also while frozen (a round that ends clears it: meshes, streaks, flames and lights go at once); only the movement stands still.
-    live.clear(); nFlame = 0;
+    live.clear(); nFlame = 0; let hurtK = 0;
     for (const s of w.shells) {
       live.add(s.id);
       let o2 = shells.get(s.id);
       const x = SX(s.x), z = SZ(s.y), ang = Math.atan2(s.vy, s.vx), fast = Math.hypot(s.vx, s.vy) > SHELL.fast, ux = Math.cos(ang), uz = Math.sin(ang);
       if (!o2) {
-        const heavy = s.heavy ?? !!tanks.get(s.owner)?.big, y = tanks.get(s.owner)?.big ? SHELL.bossHeight : gun.height; // (an older snapshot has no `heavy`: the boss's shells are the heavy ones)
+        const heavy = s.heavy ?? !!tanks.get(s.owner)?.big, y = tanks.get(s.owner)?.big ? SHELL.bossHeight : tanks.get(s.owner)?.model.gunY ?? gun.height; // (an older snapshot has no `heavy`: the boss's shells are the heavy ones)
         const geo = heavy ? heavyGeo : s.rocket ? rocketGeo : shellGeo;
         const m = new THREE.Mesh(geo, s.rocket ? rocketMat : shellMat), ol = new THREE.Mesh(geo, outlineMat);
         ol.scale.setScalar(heavy ? HV.outlineScale : s.rocket ? SHELL.rocketOutlineScale : SHELL.outlineScale); m.add(ol);
-        o2 = { m, vx: s.vx, vy: s.vy, puff: 0, fast, rocket: s.rocket, heavy, y, trail: takeTrail() };
+        o2 = { m, vx: s.vx, vy: s.vy, puff: 0, fast, rocket: s.rocket, heavy, y, trail: takeTrail(), hp: s.hp ?? 2, hit: 0, crack: null };
+        if (heavy) { o2.crack = new THREE.Mesh(crackGeo, crackMat); o2.crack.visible = false; m.add(o2.crack); }
         m.castShadow = true; scene.add(m); shells.set(s.id, o2);
         muzzle(x, y, z, ang, heavy);
         const own = tanks.get(s.owner);
@@ -1245,6 +1282,16 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
       o2.vx = s.vx; o2.vy = s.vy;
       o2.m.position.set(x, o2.y, z);
       o2.m.rotation.y = -ang;
+      if (o2.heavy) { // the first hit (hp 2 -> 1) tears it: a flash of sparks, then it glows hot, shows cracks, sways and smokes darker
+        const hurt = s.hp !== undefined && s.hp <= 1;
+        if (hurt && o2.hp > 1) { if (!o.freeze) shellHurt(x, o2.y, z, ux, uz); o2.hit = 1; o2.m.material = hurtMat; o2.crack!.visible = true; }
+        o2.hp = s.hp ?? o2.hp;
+        if (hurt) {
+          o2.hit = Math.max(0, o2.hit - dt / HU.pulseLife);
+          o2.m.rotation.y = -ang + HU.wobble * Math.sin(clock * HU.wobbleSpeed + s.id * 1.9);
+          hurtK = Math.max(hurtK, HU.strength * (1 + HU.flicker * Math.sin(clock * HU.speed + s.id) * Math.sin(clock * HU.speed * 0.37)) + HU.pulse * o2.hit);
+        }
+      }
       const half = (o2.heavy ? HV.length : s.rocket ? SHELL.rocketLength : SHELL.length) * 0.5;
       if (o2.trail) writeTrail(o2.trail, x - ux * half * 0.9, z - uz * half * 0.9, o2.y, ux, uz, fast, s.rocket, o2.heavy);
       if (fast) { // only the fast ones glow
@@ -1257,15 +1304,19 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
         }
       }
       // heavy shells drag a thick dark smoke trail (puffs on top of the ribbon); rockets drop a soft smoke dot every now and then
-      if (o2.heavy && dt > 0 && (o2.puff += dt) >= HV.puff.gap) {
+      if (o2.heavy && dt > 0 && (o2.puff += dt) >= HV.puff.gap * (o2.hp <= 1 ? HU.puff : 1)) {
         o2.puff = 0;
-        smoke.spawn(x - ux * 0.35 + spread(0.04), o2.y - 0.05, z - uz * 0.35 + spread(0.04), spread(0.12), 0.08, spread(0.12), HV.puff.life, HV.puff.size, HV.puff.size * HV.puff.grow, HV.puff.from, HV.puff.to, HV.puff.alpha, -0.08, 1.4);
+        if (o2.hp <= 1) { // hurt: thicker, blacker smoke and glowing embers dropping off
+          smoke.spawn(x - ux * 0.35 + spread(0.05), o2.y - 0.05, z - uz * 0.35 + spread(0.05), spread(0.16), 0.1, spread(0.16), HV.puff.life * 1.2, HV.puff.size * 1.1, HV.puff.size * HV.puff.grow * 1.2, HU.smoke, HV.puff.to, Math.min(1, HV.puff.alpha * 1.5), -0.08, 1.4);
+          for (let i = 0; i < HU.embers; i++) glow.spawn(x - ux * 0.3, o2.y, z - uz * 0.3, -ux * 0.6 + spread(0.6), 0.3 + R() * 0.6, -uz * 0.6 + spread(0.6), 0.25 + R() * 0.2, 0.06, 0.02, '#ffd27a', '#ff4a10', 1, 3, 1);
+        } else smoke.spawn(x - ux * 0.35 + spread(0.04), o2.y - 0.05, z - uz * 0.35 + spread(0.04), spread(0.12), 0.08, spread(0.12), HV.puff.life, HV.puff.size, HV.puff.size * HV.puff.grow, HV.puff.from, HV.puff.to, HV.puff.alpha, -0.08, 1.4);
       }
       if (s.rocket && dt > 0 && (o2.puff += dt) >= FX.rocketPuff.gap) {
         o2.puff = 0;
         smoke.spawn(x - ux * 0.3, o2.y, z - uz * 0.3, 0, 0.1, 0, FX.rocketPuff.life, FX.rocketPuff.size, FX.rocketPuff.size * FX.rocketPuff.grow, '#9a9086', '#e2dacd', FX.rocketPuff.alpha, -0.05, 1.2);
       }
     }
+    hurtMat.emissiveIntensity = hurtK; // (the one shared glow of the hurt shells; 0 = none left)
     if (nFlame || shownFlames) { flames.count = nFlame; flames.instanceMatrix.needsUpdate = true; flames.instanceColor!.needsUpdate = true; }
     shownFlames = nFlame;
     // a shell that is gone (hit, popped, shot down) flies apart and its streak with it; when frozen (a round ended) it just vanishes
@@ -1314,7 +1365,7 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
       const s0 = spinAt.get(t.id);
       if (!s0 || Math.hypot(t.x - s0.x, t.y - s0.y) > 2.5) spinAt.set(t.id, { x: t.x, y: t.y, a: t.body, t: w.t });
       else if (w.t - s0.t > TRACKS.spinWait && Math.abs(Math.atan2(Math.sin(t.body - s0.a), Math.cos(t.body - s0.a))) > TRACKS.spinTurn) { // hardly moved for a moment, but turning: on the spot
-        spins.push({ x: t.x, y: t.y, a: t.body, pa: s0.a, t: w.t, bk: tanks.get(t.id)?.big ? BS : 1 }); s0.a = t.body;
+        spins.push({ x: t.x, y: t.y, a: t.body, pa: s0.a, t: w.t, bk: tanks.get(t.id)?.k ?? 1 }); s0.a = t.body;
         if (spins.length > 420) spins.shift();
       }
     }
@@ -1337,7 +1388,7 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
       for (let j = nm - 1; j >= 0; j--) { // pass 2 (newest first: a small budget keeps the fresh prints)
         const m = marks[off0 + j], age = (w.t - m.t) / TRACKS.fade;
         if (age >= 1 || age < 0) continue;
-        const k = TRACKS.strength * (1 - age) ** 1.4, bk = trScale[j], wk = bk > 1 ? bk * TRACKS.bossWide : 1, p = trPrev[j];
+        const k = TRACKS.strength * (1 - age) ** 1.4, bk = trScale[j], wk = beltOf(bk), p = trPrev[j];
         if (p >= 0) { // each belt joins the nearer belt point of the mark before (so a tank that reverses does not cross its own prints)
           for (let side = 0; side < 2; side++) {
             const bx = trPt[j * 4 + side * 2], bz = trPt[j * 4 + side * 2 + 1];
@@ -1354,7 +1405,7 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
       const age = (w.t - m.t) / TRACKS.fade;
       if (age >= 1 || age < 0) continue;
       const k = TRACKS.strength * TRACKS.spin * (1 - age) ** 1.4, x = SX(m.x), z = SZ(m.y), ca = Math.cos(m.a), sa = Math.sin(m.a), cp = Math.cos(m.pa), sp = Math.sin(m.pa), off = trackOff * m.bk;
-      for (let side = -1; side <= 1; side += 2) emitTrack(x - sp * off * side, z + cp * off * side, x - sa * off * side, z + ca * off * side, m.bk > 1 ? m.bk * TRACKS.bossWide : 1, k);
+      for (let side = -1; side <= 1; side += 2) emitTrack(x - sp * off * side, z + cp * off * side, x - sa * off * side, z + ca * off * side, beltOf(m.bk), k);
     }
     tracks.count = nTr; tracks.instanceMatrix.needsUpdate = true; if (tracks.instanceColor) tracks.instanceColor.needsUpdate = true;
     // scorch and scraps: only redo when their number changes
@@ -1465,7 +1516,7 @@ export async function tankPictures(kinds: Kind[], px = 128): Promise<Record<stri
       const letter = Object.entries(KIND_OF).find(([, v]) => v === k)?.[0] ?? 'b';
       const w = newWorld(0, [], [], Math.random, Array.from({ length: ROWS }, (_, y) => (y === 6 ? '.........' + letter + '..........' : '....................')));
       for (const t of w.tanks) { t.kind = k; t.body = PICTURE.body; t.turret = PICTURE.body + PICTURE.turret; t.seen = 1; }
-      view.render(w, { focus: { x: 9.5 * T, y: (6.5 - PICTURE.lift) * T, w: T * PICTURE.span * (k === 'boss' ? BOSS_R / TANK_R : 1) } });
+      view.render(w, { focus: { x: 9.5 * T, y: (6.5 - PICTURE.lift) * T, w: T * PICTURE.span * sizeOf(k) } });
       out[k] = (host.querySelector('canvas') as HTMLCanvasElement).toDataURL('image/png');
     }
     view.dispose();

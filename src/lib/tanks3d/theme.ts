@@ -116,6 +116,20 @@ export const WOOD = {
  *  wear baked in), picked per cell and turned in quarter turns. Tanks are ~0.85 high. */
 export const BLOCK = {
   shade: 0.04, // per block: darker by up to this (lightness), so rows of blocks do not look like one slab
+  /** One wood per shape: `color` multiplies the oak photo texture (and the baked wear of the GLB), `rough` = roughness factor (on top of the roughness map: lower = oiled and glossier,
+   *  higher = dry and matt), `normal` = grain relief. Warm woods only, but clearly apart in lightness and hue so every shape reads at a glance and shows its depth:
+   *  plain a/b/c = oak (light, walnut, honey), round = cherry, arch = pale maple, tri = dark walnut, low = oiled grey-brown, step = honey beech, cross = mahogany. */
+  tints: {
+    a: { color: '#cdb89c', rough: 1, normal: 0.6 },
+    b: { color: '#9a8068', rough: 1, normal: 0.65 },
+    c: { color: '#bfa684', rough: 0.95, normal: 0.6 },
+    round: { color: '#b4735c', rough: 0.72, normal: 0.5 },
+    arch: { color: '#e8dabf', rough: 0.9, normal: 0.55 },
+    tri: { color: '#7a6250', rough: 0.85, normal: 0.75 },
+    low: { color: '#988a7c', rough: 0.68, normal: 0.45 },
+    step: { color: '#d8b27c', rough: 0.85, normal: 0.6 },
+    cross: { color: '#8c5846', rough: 0.75, normal: 0.65 },
+  } as Record<string, { color: string; rough: number; normal: number }>,
 };
 
 /** Which shape a solid block gets, from its four neighbours (a hash of the cell and the mission, so every view agrees). All are chances 0-1; the rest is plain a / b / c.
@@ -226,6 +240,10 @@ export const SHELL = {
     muzzle: { flash: 2.1, smoke: 6, fire: 3 },
     bounce: { flash: 2.2, dust: 12, dustSize: [0.4, 0.95] as const, dustAlpha: 0.9, dustColors: ['#3d3228', '#8f8270'] as const, chips: 8, sparks: 16, scuff: 2.1 },
     frag: 1.9, kick: 0.09, kickLife: 0.22,
+    /** The shell after its first hit (hp 1): `glow` = hot colour and `strength` = emissive strength (flickering by `flicker` of it at `speed` rad/s), `pulse` = extra glow of the hit that fades in `pulseLife` s,
+     *  `crack` = colour of the glowing cracks on the casing, `wobble` = how far (rad) it sways sideways at `wobbleSpeed` rad/s, `puff` = factor on the smoke puff gap (smaller = denser),
+     *  `smoke` = colour of its darker smoke, `embers` = glowing sparks dropped per puff, `hit` = spark lines and flash size factor at the moment of the first hit. */
+    hurt: { glow: '#ff5a1c', strength: 0.55, flicker: 0.35, speed: 41, pulse: 1.4, pulseLife: 0.3, crack: '#ffa23c', wobble: 0.2, wobbleSpeed: 23, puff: 0.6, smoke: '#0a0807', embers: 1, hit: { sparks: 12, flash: 1.5 } },
   },
 };
 
@@ -269,7 +287,7 @@ export const BOSS = {
    *  `tilt` = how far (rad) it is tipped open, `sparks` = spark lines of a plate being hit, `ring` = spark wreath when the last plate goes, `flyScale` = size of the flying plate (× BOSS.plate),
    *  `reach` = how close (tiles) a vanished shell must be to count as the hit, `kick` = camera jolt (tiles) when the last plate breaks, `flare` = brightness of the shield flash on a hit. */
   armor: {
-    slots: 3, color: '#505762', edge: '#a9b2bf', roughness: 0.5, metalness: 0.6,
+    slots: 3, color: '#3b424c', edge: '#7e8996', roughness: 0.4, metalness: 0.8,
     rise: 0.6, lift: 0.4, slide: 0.22, tilt: 0.7,
     sparks: 14, ring: 24, flyScale: 2.2, reach: 1.5, kick: 0.1, flare: 1.4,
     /** Shield shimmer while a plate is left: pale steel-blue fresnel rim (`power` = rim sharpness, `strength` = opacity at the rim, `speed`/`wave` = slow shimmer) on an ellipsoid (`size`, model units, `y` = centre height). */
@@ -294,6 +312,9 @@ export const PICTURE = { span: 1.75, body: 0.62, turret: 0.2, background: '#d8d3
  *  that stands alone. `spin` = strength of the prints left by turning on the spot (share of `strength`), `spinTurn` = turn (rad) between two such prints,
  *  `spinWait` = how long (s) a tank must hardly have moved before it counts as turning on the spot, `bossWide` = extra width of the boss's belts (on top of its size). */
 export const TRACKS = { fade: 22, strength: 0.2, tint: [0.7, 1, 1.4] as const, link: 0.36, linkAge: 0.8, len: 0.225, spin: 0.55, spinTurn: 0.2, spinWait: 0.12, bossWide: 1.12 };
+
+/** A practice target that comes back in the lobby: it grows in over `pop` seconds from `from` of its size, out of `puffs` dust puffs (colours from/to). */
+export const LOBBY = { pop: 0.35, from: 0.5, puffs: 6, dust: ['#a99b86', '#e2d9c8'] as const };
 
 /** The aim help: clean dots on the floor from the barrel to the cross hair (in the colour of the player's paint), evenly spaced and anchored at the barrel,
  *  fading in at the start and out before the ring. `spacing`/`dot` in tiles, `alpha` peak opacity, `fade` = dots fading in / out, `max` = longest line in dots.
@@ -370,12 +391,17 @@ export const TANK = {
   lens: '#58e3ff', // optics
 };
 
+/** The scout's model (kind 'scout'): `flat` = how much lower than an ordinary tank (scale of the height, on top of its size ratio SCOUT_R / TANK_R), `belt` = width of its belts
+ *  (share of an ordinary belt), `barrel` = thickness of its gun (share), `antenna` = length of its two whip antennas (share of the standard mast), `lean` = how far they lean back (rad),
+ *  `wedge` = nose wedge (length, height, width as a share of the standard spike). */
+export const SCOUT = { flat: 0.86, belt: 0.62, barrel: 0.72, antenna: 1.5, lean: 0.35, wedge: [4.6, 1.5, 6.2] as const };
+
 /** The colours players (and versus bots) can drive in, in order of preference: clearly apart from each other. Keys of TANK_PAINT. */
 export const PLAYER_PAINTS = ['player', 'player2', 'player3', 'player4', 'player5', 'player6'] as const;
 
 export type TankPaint = {
   /** main body, darker second tone (lower hull, mantlet), bright trim (stripes, hatch, antenna tip), and decoration */
-  body: string; shade: string; trim: string; deco: 'star' | 'target' | 'patch' | 'beacon' | 'pods' | 'hazard' | 'stripes' | 'scope' | 'crown' | 'ghost' | 'spikes' | 'boss';
+  body: string; shade: string; trim: string; deco: 'star' | 'target' | 'patch' | 'beacon' | 'pods' | 'hazard' | 'stripes' | 'scope' | 'crown' | 'ghost' | 'spikes' | 'boss' | 'dart';
 };
 /** Saturated lacquer colours: friend and foe apart at a glance, and every one stands out against the pale birch floor. */
 export const TANK_PAINT: Record<string, TankPaint> = {
@@ -394,6 +420,8 @@ export const TANK_PAINT: Record<string, TankPaint> = {
   sniper: { body: '#2fb83a', shade: '#1c8226', trim: '#e9ffd9', deco: 'scope' },
   commander: { body: '#8f3dff', shade: '#5f1ad0', trim: '#ffd34d', deco: 'crown' },
   phantom: { body: '#cfc6ff', shade: '#9a8fe0', trim: '#7a55ff', deco: 'ghost' },
+  /** The scout: acid lime (between sapper yellow and sniper green, but this bright and this small nobody mixes them up) with dark racing trim, wedge nose and whip antennas. */
+  scout: { body: '#b4e61c', shade: '#6f9a0c', trim: '#1b2107', deco: 'dart' },
   shadow: { body: '#2a2a33', shade: '#16161c', trim: '#ff3355', deco: 'spikes' },
   /** Dark gunmetal-olive with yellow/black warning trim: heavy armour, thick gun. */
   boss: { body: '#4f5848', shade: '#2b3028', trim: '#ffc81a', deco: 'boss' },

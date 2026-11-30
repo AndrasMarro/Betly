@@ -11,8 +11,8 @@
 //        └─ gun (recoils along its own axis): sleeve, barrel, muzzle ring, dark bore
 // Game angles turn x towards y (screen down = +z), so a model facing +X is turned by -angle around Y.
 import type * as THREE_NS from 'three';
-import { SPEC, TANK_R, BOSS_R, type Kind } from '../../games/tanks';
-import { TANK, TANK_PAINT, BOSS, type TankPaint } from './theme';
+import { SPEC, TANK_R, BOSS_R, SCOUT_R, type Kind } from '../../games/tanks';
+import { TANK, TANK_PAINT, BOSS, SCOUT, type TankPaint } from './theme';
 import { maskByHoles } from './materials';
 
 type THREE = typeof THREE_NS;
@@ -32,6 +32,8 @@ export type TankModel = {
   lastPlate: { x: number; y: number; z: number; nx: number; nz: number };
   /** A heavy shot: the muzzle rings of the boss glow and cool down again. */
   heat(): void;
+  /** Height (scene units) of the gun: where the shells fly (lower on the flat scout). */
+  gunY: number;
   /** 1 = solid; the phantom fades towards 0. */
   setOpacity(a: number): void;
   dispose(): void;
@@ -54,11 +56,13 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGeome
   // ---------- shared geometry ----------
   const G = {
     belt: keep(new RoundedBoxGeometry(K.trackLength, K.trackHeight, K.trackWidth, 3, Math.min(K.trackHeight, K.trackWidth) * 0.45)),
+    beltSlim: keep(new RoundedBoxGeometry(K.trackLength, K.trackHeight, K.trackWidth * SCOUT.belt, 3, K.trackWidth * SCOUT.belt * 0.45)), // the scout's narrow belts
     tire: keep(axisZ(new THREE.CylinderGeometry(K.wheelRadius, K.wheelRadius, 0.05, 18))),
     hub: keep(axisZ(new THREE.CylinderGeometry(K.wheelRadius * 0.62, K.wheelRadius * 0.62, 0.058, 6))),
     bolt: keep(axisZ(new THREE.CylinderGeometry(0.012, 0.012, 0.064, 6))),
     sprocket: keep(axisZ(new THREE.CylinderGeometry(K.wheelRadius * 1.25, K.wheelRadius * 1.25, 0.06, 10))),
     fender: keep(new RoundedBoxGeometry(K.trackLength * 0.97, 0.03, K.trackWidth + 0.04, 2, 0.012)),
+    fenderSlim: keep(new RoundedBoxGeometry(K.trackLength * 0.97, 0.03, K.trackWidth * SCOUT.belt + 0.04, 2, 0.012)),
     skirt: keep(new RoundedBoxGeometry(K.trackLength * 0.76, 0.085, 0.03, 2, 0.012)),
     tub: keep(new THREE.BoxGeometry(K.trackLength * 0.86, 0.14, K.trackGap - K.trackWidth + 0.02)),
     hull: keep(hullGeometry(THREE)),
@@ -80,6 +84,7 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGeome
     sleeve: keep(axisX(new THREE.CylinderGeometry(K.barrelRadius * 1.4, K.barrelRadius * 1.4, 0.1, 18))),
     barrel: keep(axisX(new THREE.CylinderGeometry(K.barrelRadius, K.barrelRadius * 1.06, K.barrelLength, 18))),
     fatBarrel: keep(axisX(new THREE.CylinderGeometry(K.barrelRadius * 1.3, K.barrelRadius * 1.36, K.barrelLength * 0.85, 18))),
+    thinBarrel: keep(axisX(new THREE.CylinderGeometry(K.barrelRadius * SCOUT.barrel, K.barrelRadius * SCOUT.barrel * 1.06, K.barrelLength, 14))),
     longBarrel: keep(axisX(new THREE.CylinderGeometry(K.barrelRadius * 0.82, K.barrelRadius * 0.9, K.barrelLength * 1.18, 16))),
     muzzle: keep(axisX(new THREE.CylinderGeometry(K.barrelRadius * 1.32, K.barrelRadius * 1.32, 0.06, 18))),
     bore: keep(new THREE.CircleGeometry(K.barrelRadius * 0.62, 14)).rotateY(Math.PI / 2),
@@ -177,7 +182,7 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGeome
     const spec = (SPEC as Record<string, (typeof SPEC)[Kind] | undefined>)[kind], key = paintKey && TANK_PAINT[paintKey] ? paintKey : kind;
     const paint: TankPaint = TANK_PAINT[key] ?? TANK_PAINT.patrol;
     // the phantom fades and the boss flashes, so they need materials of their own; everybody else shares the set of their paint
-    const boss = kind === 'boss', own = !!spec?.stealth || boss;
+    const boss = kind === 'boss', scout = kind === 'scout', own = !!spec?.stealth || boss;
     let pal = own ? undefined : palettes.get(key);
     if (!pal) { pal = palette(paint); if (!own) palettes.set(key, pal); }
     const mats: THREE_NS.Material[] = own ? [...pal.mats] : []; // what this tank owns (and fades)
@@ -187,7 +192,8 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGeome
     mats.push(belt);
 
     const root = new THREE.Group();
-    root.scale.setScalar(K.scale * (boss ? BOSS_R / TANK_R : 1)); // the boss is as much bigger as the game's hit circle
+    root.scale.setScalar(K.scale * (boss ? BOSS_R / TANK_R : scout ? SCOUT_R / TANK_R : 1)); // the boss is as much bigger and the scout as much smaller as the game's hit circle
+    if (scout) root.scale.y *= SCOUT.flat; // and the scout sits low
     const shadowMat = own ? newShadow() : sharedShadow;
     const decal = new THREE.Mesh(shadowGeo, shadowMat);
     decal.position.y = 0.006; decal.renderOrder = 2;
@@ -201,10 +207,10 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGeome
     // the tyres are round and stay put; hubs, sprockets and their bolts turn, so they are instanced (three draws for all of them) and turned together
     type Spin = { x: number; y: number; z: number; ox: number }; // centre and the offset of a bolt from the axle
     const hubs: Spin[] = [], sprockets: Spin[] = [], bolts: Spin[] = [];
-    const th = K.trackHeight, tw = K.trackWidth;
+    const th = K.trackHeight, tw = scout ? K.trackWidth * SCOUT.belt : K.trackWidth;
     for (const side of [-1, 1]) {
       const z = side * gz, out = side * (gz + tw / 2 + 0.004);
-      add(G.belt, belt, 0, th / 2 + 0.004, z);
+      add(scout ? G.beltSlim : G.belt, belt, 0, th / 2 + 0.004, z);
       for (let i = 0; i < K.wheels; i++) {
         const x = -K.trackLength * 0.32 + (i * K.trackLength * 0.64) / Math.max(1, K.wheels - 1), y = K.wheelRadius + 0.03;
         add(G.tire, rubber, x, y, out);
@@ -214,7 +220,7 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGeome
         const x = end * K.trackLength * 0.44, y = th * 0.56;
         sprockets.push({ x, y, z: out, ox: 0 }); bolts.push({ x, y, z: out + side * 0.004, ox: K.wheelRadius * 0.5 });
       }
-      add(G.fender, shade, 0, th + 0.025, z);
+      add(scout ? G.fenderSlim : G.fender, shade, 0, th + 0.025, z);
       add(G.skirt, skirtMat, -0.02, th - 0.015, side * (gz + tw / 2 + 0.03));
     }
     const spinMeshes = ([[G.hub, steel, hubs], [G.sprocket, steel, sprockets], [G.bolt, gun, bolts]] as const).map(([geo, m, list]) => {
@@ -273,7 +279,7 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGeome
     const AR = BOSS.armor, hot = boss ? new THREE.MeshStandardMaterial({ color: K.gunMetal.color, roughness: K.gunMetal.roughness, metalness: K.gunMetal.metalness, emissive: AR.heat.color, emissiveIntensity: 0 }) : null;
     if (hot) mats.push(hot);
     const rocket = !!spec?.rocket && kind !== 'sniper';
-    const barrel = boss ? G.bossBarrel : kind === 'sniper' ? G.longBarrel : rocket ? G.fatBarrel : G.barrel;
+    const barrel = boss ? G.bossBarrel : scout ? G.thinBarrel : kind === 'sniper' ? G.longBarrel : rocket ? G.fatBarrel : G.barrel;
     const bl = boss ? 0.3 : kind === 'sniper' ? K.barrelLength * 1.18 : rocket ? K.barrelLength * 0.85 : K.barrelLength; // (the boss' thick gun ends where its shells start: 0.8 tiles out)
     if (!boss) add(G.sleeve, gun, R * 0.92 + 0.1, 0, 0, gunGroup);
     add(barrel, barrelMat, start + bl / 2, 0, 0, gunGroup);
@@ -309,6 +315,15 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGeome
       }
       add(G.bossBumper, hazard, xs + 0.02, 0.32, 0); add(G.bossBumper, hazard, -xs - 0.03, 0.3, 0); // warning stripes front and rear
       add(G.bossBustle, shade, -R * 1.0, 0.045 + 0.11, 0, turret);
+    }
+    if (d === 'dart') { // wedge nose, two leaning whip antennas with bright tips and two racing stripes
+      add(G.spike, shade, xs + 0.02, 0.3, 0).scale.set(...SCOUT.wedge);
+      for (const side of [-1, 1]) {
+        const ax = -xs * 0.7, az = side * K.hullWidth * 0.34, len = 0.34 * SCOUT.antenna, mast = add(G.mast, gun, ax, top + len * 0.48, az);
+        mast.scale.y = SCOUT.antenna; mast.rotation.z = SCOUT.lean;
+        add(G.tip, trim, ax - Math.sin(SCOUT.lean) * len * 0.5, top + len * 0.48 + Math.cos(SCOUT.lean) * len * 0.5, az).scale.setScalar(0.8);
+      }
+      for (const z of [-0.12, 0.12]) add(G.racing, trim, -0.01, top + 0.006, z);
     }
     if (d === 'spikes') for (const side of [-1, 1]) {
       add(G.stripe, trim, -0.03, top - 0.09, side * (K.hullWidth / 2 + 0.006));
@@ -436,6 +451,7 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGeome
         }
       },
       lastPlate,
+      gunY: K.barrelHeight * root.scale.y,
       armor(n, max, instant, hx, hz) {
         if (!plates.length) return false;
         const want = Math.max(0, Math.min(plates.length, Math.round((n / Math.max(1, max)) * plates.length)));

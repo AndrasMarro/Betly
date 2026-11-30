@@ -7,6 +7,12 @@ export const T = 40, COLS = 20, ROWS = 14, AW = COLS * T, AH = ROWS * T;
 export const TANK_R = 15, SHELL_R = 4, SHELL_R_HEAVY = 7, MINE_R = 9, BLAST = 66;
 /** The boss tank: bigger body (collision radius in px) and how many hits it takes. */
 export const BOSS_R = 23, BOSS_HP = 5;
+/** Smallest pause between two shots of a human player (s), whatever happened to the earlier shells: no reloading by hitting or bouncing. */
+export const PLAYER_CD = 0.32;
+/** The scout: small and quick (collision radius in px) and the first normal mission it shows up in (1-based, as in the encyclopedia). */
+export const SCOUT_R = 11, SCOUT_AT = 8;
+/** Hits a heavy (boss) shell takes from normal shells before it is gone. */
+export const HEAVY_HP = 2;
 /** Armour plates of every boss: a hit on an intact plate breaks it (no hp damage) and the boss is safe for ARMOR_INV s (shells bounce off);
  *  a plate grows back after ARMOR_REGEN s without a hit. Only with armor 0 do hits cost hp. */
 export const BOSS_ARMOR = 3, ARMOR_REGEN = 7, ARMOR_INV = 0.45;
@@ -14,14 +20,14 @@ export const BOSS_ARMOR = 3, ARMOR_REGEN = 7, ARMOR_INV = 0.45;
 export const BOSS_PLAYER = { speed: 62, cd: [0.45, 0.45] as [number, number], max: 3, hp: 6 };
 
 export type Team = 'p' | 'e';
-export type Kind = 'player' | 'dummy' | 'rust' | 'patrol' | 'arrow' | 'sapper' | 'hunter' | 'sniper' | 'commander' | 'phantom' | 'shadow' | 'bot' | 'boss';
+export type Kind = 'player' | 'dummy' | 'rust' | 'patrol' | 'arrow' | 'sapper' | 'hunter' | 'sniper' | 'commander' | 'phantom' | 'shadow' | 'bot' | 'boss' | 'scout';
 type Spec = {
   speed: number; turn: number; cd: [number, number]; max: number; bounce: number; shell: number; rocket?: boolean;
   mines?: number; mineCd?: number; aim: 'direct' | 'lead' | 'bank'; move: 'still' | 'wander' | 'chase'; dodge?: boolean; stealth?: boolean; noise?: number;
 };
 /** Each enemy kind: how it drives, aims and shoots. */
 export const SPEC: Record<Kind, Spec> = {
-  player: { speed: 95, turn: 99, cd: [0.12, 0.12], max: 5, bounce: 1, shell: 190, mines: 2, aim: 'direct', move: 'still' },
+  player: { speed: 95, turn: 99, cd: [PLAYER_CD, PLAYER_CD], max: 5, bounce: 1, shell: 190, mines: 2, aim: 'direct', move: 'still' },
   dummy: { speed: 0, turn: 0.6, cd: [99, 99], max: 0, bounce: 0, shell: 0, aim: 'direct', move: 'still' },
   rust: { speed: 0, turn: 1.1, cd: [2.8, 4.5], max: 1, bounce: 1, shell: 140, aim: 'direct', move: 'still', noise: 0.22 },
   patrol: { speed: 42, turn: 1.6, cd: [2, 3.4], max: 1, bounce: 1, shell: 150, aim: 'direct', move: 'wander', noise: 0.12 },
@@ -31,16 +37,18 @@ export const SPEC: Record<Kind, Spec> = {
   sniper: { speed: 0, turn: 2.6, cd: [1.8, 2.8], max: 1, bounce: 2, shell: 320, rocket: true, aim: 'bank', move: 'still' },
   commander: { speed: 96, turn: 3.6, cd: [0.35, 0.8], max: 4, bounce: 1, shell: 195, mines: 2, mineCd: 5, aim: 'lead', move: 'chase', dodge: true },
   phantom: { speed: 78, turn: 2.8, cd: [0.9, 1.8], max: 2, bounce: 1, shell: 190, aim: 'lead', move: 'chase', dodge: true, stealth: true },
+  /** Small, fast and dim: darts about, sprays quick unaimed-ish shots, no mines, no dodging, no bank shots. */
+  scout: { speed: 125, turn: 3.2, cd: [0.5, 1], max: 2, bounce: 0, shell: 200, aim: 'direct', move: 'wander', noise: 0.2 },
   /** Boss of every fifth mission: big, slow, heavily armoured (BOSS_HP hits), fires bursts of shells and lays mines. */
   boss: { speed: 38, turn: 1.4, cd: [0.35, 1.6], max: 4, bounce: 1, shell: 160, mines: 3, mineCd: 7, aim: 'lead', move: 'chase', noise: 0.08 },
   /** Versus opponent (not in the campaign): a quick, dodging hunter that also lays a few mines. */
   bot: { speed: 82, turn: 3, cd: [0.6, 1.2], max: 3, bounce: 1, shell: 190, mines: 2, mineCd: 6, aim: 'lead', move: 'chase', dodge: true },
   shadow: { speed: 128, turn: 4.2, cd: [0.5, 1.1], max: 3, bounce: 0, shell: 340, rocket: true, mines: 2, mineCd: 4, aim: 'lead', move: 'chase', dodge: true },
 };
-export const KIND_OF: Record<string, Kind> = { B: 'boss', d: 'dummy', b: 'rust', g: 'patrol', t: 'arrow', y: 'sapper', r: 'hunter', s: 'sniper', p: 'commander', w: 'phantom', k: 'shadow' };
+export const KIND_OF: Record<string, Kind> = { B: 'boss', d: 'dummy', b: 'rust', g: 'patrol', t: 'arrow', y: 'sapper', r: 'hunter', s: 'sniper', p: 'commander', w: 'phantom', k: 'shadow', f: 'scout' };
 export const NAMES: Record<Kind, [string, string]> = {
   player: ['Du', 'You'], dummy: ['Zielscheibe', 'Target'], rust: ['Rostlaube', 'Rust Bucket'], patrol: ['Patrouille', 'Patrol'], arrow: ['Pfeil', 'Dart'], sapper: ['Pionier', 'Sapper'],
-  hunter: ['Jäger', 'Hunter'], sniper: ['Scharfschütze', 'Marksman'], commander: ['Kommandant', 'Commander'], phantom: ['Phantom', 'Phantom'], shadow: ['Schatten', 'Shadow'], bot: ['Bot', 'Bot'], boss: ['Boss', 'Boss'],
+  hunter: ['Jäger', 'Hunter'], sniper: ['Scharfschütze', 'Marksman'], commander: ['Kommandant', 'Commander'], phantom: ['Phantom', 'Phantom'], shadow: ['Schatten', 'Shadow'], bot: ['Bot', 'Bot'], boss: ['Boss', 'Boss'], scout: ['Flitzer', 'Zippy'],
 };
 
 export type Tank = {
@@ -59,15 +67,19 @@ export type Tank = {
   side?: number;
   /** Hits left before it is destroyed (boss); unset = one hit. */
   hp?: number;
+  /** Lobby practice target: seconds until it is back after being shot. */
+  respawn?: number;
   /** AI memory (no jitter): chosen foe id, seconds before it may switch, seconds before the next route plan, side it dodged to last. */
   foeId?: number; foeHold?: number; replan?: number; dsign?: number;
 };
 /** Collision radius of a tank in px (the boss is bigger). */
 export const shellR = (s: { heavy?: boolean }) => (s.heavy ? SHELL_R_HEAVY : SHELL_R);
-export const radiusOf = (t: { kind: Kind }) => (t.kind === 'boss' ? BOSS_R : TANK_R);
+export const radiusOf = (t: { kind: Kind }) => (t.kind === 'boss' ? BOSS_R : t.kind === 'scout' ? SCOUT_R : TANK_R);
 /** Hits the boss of the nth boss mission takes (index of the boss mission, 0 = mission 5): one more every time, at most 8. */
 export const bossHp = (bossNo: number) => Math.min(8, BOSS_HP + Math.max(0, bossNo));
-export type Shell = { id: number; x: number; y: number; vx: number; vy: number; b: number; owner: number; team: Team; rocket: boolean; age: number; side?: number; heavy?: boolean };
+export type Shell = { id: number; x: number; y: number; vx: number; vy: number; b: number; owner: number; team: Team; rocket: boolean; age: number; side?: number; heavy?: boolean;
+  /** Hits left of a heavy shell (HEAVY_HP at the start); unset = 1. */
+  hp?: number };
 export type Mine = { id: number; x: number; y: number; owner: number; team: Team; t: number; side?: number };
 export type Boom = { x: number; y: number; t: number; big: boolean };
 export type Mark = { x: number; y: number; a: number; t: number };
@@ -80,6 +92,8 @@ export type World = {
   versus?: Versus;
   /** Boss Rush wave (1, 2, ...) when this is a rush world. */
   rush?: number;
+  /** Lobby playground: the player cannot die, practice targets come back, no cleared/wiped end. */
+  lobby?: boolean;
 };
 /** Versus match state: `wins` per side (2 sides, or 4 in a free-for-all), the round being played, rounds needed to win. */
 export type VsMode = '1v1' | '2v2' | 'ffa' | '2v1';
@@ -95,11 +109,11 @@ export const MISSIONS: string[][] = [
   ['....................', '....#.........#.....', '....#..ccc....#...y.', '....#.........#.....', '....######..###.....', '....................', '..P.....oooo........', '........oooo.....g..', '....................', '....###..######.....', '....#.........#.....', '....#....ccc..#...y.', '....#.........#.....', '..Q.................'],
   ['....................', '.......#....#.......', '.......#.ss.#.......', '.......#....#.......', '.......######.......', '....................', '..P................t', '...................b', '....................', '.......######.......', '.......#....#.......', '.......#....#.......', '.......#....#.......', '..Q.................'],
   ['....................', '...######..######...', '...#............#...', '...#..r.....g...#...', '...#............#...', '........cccc........', '..P.....c..c........', '........c..c........', '........cccc........', '...#............#...', '...#..g.....r...#...', '...#............#...', '...######..######...', '..Q.................'],
-  ['..........o.........', '..........o......y..', '...###....o.........', '...#......o....###..', '...#...........#....', '.........cc....#....', '..P......cc.........', '.........cc......r..', '...#...........#....', '...#......o....#....', '...###....o....###..', '..........o.........', '..........o......y..', '..Q.......o.........'],
+  ['..........o.........', '..........o......y..', '...###....o.........', '...#......o....###..', '...#...........#....', '.........cc....#....', '..P......cc.........', '.........cc......r..', '...#...........#....', '...#......o....#....', '...###....o....###..', '..........o......f..', '..........o......y..', '..Q.......o.........'],
   ['....................', '..#....#....#....#..', '..#.s..#....#..t.#..', '..#....#....#....#..', '....................', '....................', '..P.....cccc.....r..', '........cccc........', '....................', '....................', '..#....#....#....#..', '..#.t..#....#..s.#..', '..#....#....#....#..', '..Q.................'],
-  ['....................', '.....##########.....', '.....#........#.....', '.....#..p..r..#.....', '.....#........#.....', '.....###.cc.###.....', '..P.................', '....................', '.....###.cc.###.....', '.....#........#.....', '.....#..r.....#.....', '.....#........#.....', '.....##########.....', '..Q.................'],
+  ['....................', '.....##########.....', '.....#........#.....', '.....#..p..r..#.....', '.....#........#.....', '.....###.cc.###.....', '..P................f', '...................f', '.....###.cc.###.....', '.....#........#.....', '.....#..r.....#.....', '.....#........#.....', '.....##########.....', '..Q.................'],
   ['oooooo........oooooo', '....................', '...g.....##.....g...', '.........##.........', '....ccc......ccc....', '....c..........c....', '..P.c....ww....c....', '....c..........c....', '....ccc......ccc....', '.........##.........', '...g.....##.....y...', '....................', '....................', '..Q...........oooooo'],
-  ['....................', '...#..........#..s..', '...#...####...#.....', '...#...#..#...#.....', '...#...#.p#...#.....', '...........r........', '..P.................', '...........r........', '...#...#..#...#.....', '...#...#..#...#.....', '...#...####...#.....', '...#..........#..s..', '....................', '..Q.................'],
+  ['...................f', '...#..........#..s..', '...#...####...#.....', '...#...#..#...#.....', '...#...#.p#...#.....', '...........r........', '..P.................', '...........r........', '...#...#..#...#.....', '...#...#..#...#.....', '...#...####...#.....', '...#..........#..s..', '....................', '..Q................f'],
   ['....................', '....######..######..', '....#..y.....y...#..', '....#............#..', '....#..cccccccc..#..', '.......c......c.....', '..P....c..kk..c.....', '.......c......c.....', '....#..cccccccc..#..', '....#............#..', '....#..y.....y...#..', '....######..######..', '....................', '..Q.................'],
   ['.........##.........', '...t.....##.....t...', '.........##.........', '...oooo..##..oooo...', '....................', '.....#........#.....', '..P..#..pwwp..#.....', '.....#........#.....', '....................', '...oooo..##..oooo...', '.........##.........', '...t.....##.....t...', '.........##.........', '..Q.................'],
   ['....................', '..##..##..##..##..##', '....................', '..s.....r.....s.....', '....................', '##..##..##..##..##..', '..P.................', '....................', '..##..##..##..##..##', '....................', '..s.....r.....k.....', '....................', '##..##..##..##..##..', '..Q.................'],
@@ -139,7 +153,7 @@ export function genMission(n: number, rnd = Math.random): string[] {
   }
   for (let y = 4; y <= 9; y++) for (let x = 0; x <= 4; x++) g[y][x] = '.';
   g[6][2] = 'P'; g[13][2] = '.'; g[12][2] = 'Q'; g[12][1] = '.'; g[12][3] = '.'; g[11][2] = '.';
-  const pool = 'grtysp' + (n > 25 ? 'wk' : 'w');
+  const pool = 'grtyspf' + (n > 25 ? 'wk' : 'w');
   const count = Math.min(9, 4 + Math.floor((n - 20) / 3));
   for (let i = 0, tries = 0; i < count && tries < 300; tries++) {
     const x = 9 + Math.floor(rnd() * 11), y = Math.floor(rnd() * ROWS);
@@ -242,7 +256,7 @@ function fire(w: World, t: Tank) {
   if (t.cool > 0 || w.shells.filter((x) => x.owner === t.id).length >= s.max) return false;
   const m = muzzle(t);
   if (hard(w, m.x, m.y)) return false; // barrel in a wall
-  w.shells.push({ id: w.seq++, x: m.x, y: m.y, vx: Math.cos(t.turret) * s.shell, vy: Math.sin(t.turret) * s.shell, b: s.bounce, owner: t.id, team: t.team, rocket: !!s.rocket, age: 0, side: t.side, heavy: t.kind === 'boss' });
+  w.shells.push({ id: w.seq++, x: m.x, y: m.y, vx: Math.cos(t.turret) * s.shell, vy: Math.sin(t.turret) * s.shell, b: s.bounce, owner: t.id, team: t.team, rocket: !!s.rocket, age: 0, side: t.side, heavy: t.kind === 'boss', hp: t.kind === 'boss' ? HEAVY_HP : undefined });
   t.cool = s.cd[0] + Math.random() * (s.cd[1] - s.cd[0]);
   w.events.push(s.rocket ? 'rocket' : 'fire');
   return true;
@@ -275,6 +289,7 @@ function explode(w: World, x: number, y: number) {
 }
 /** A hit of `n` points at (x, y). Ordinary tanks die at once; the boss (hp set) loses hp, flashes and is safe for a moment. Returns true when it was destroyed. */
 function hit(w: World, t: Tank, n: number, x: number, y: number) {
+  if (w.lobby && t.team === 'p') return false; // lobby: nobody is hurt
   if (t.hp === undefined) { kill(w, t); return true; }
   if (!t.alive || (t.inv ?? 0) > 0) return false;
   t.armorT = 0;
@@ -303,6 +318,7 @@ function kill(w: World, t: Tank) {
   w.scorch.push({ x: t.x, y: t.y, r: boss ? 48 : 30 });
   scraps(w, t.x, t.y, t.paint ?? (t.kind === 'player' && t.spawn === -2 ? 'player2' : t.kind), boss ? 34 : 12, boss ? 46 : 30);
   w.shake = Math.max(w.shake, boss ? 0.9 : t.team === 'p' ? 0.7 : 0.4);
+  if (w.lobby && t.kind === 'dummy') t.respawn = 3;
   w.events.push(t.team === 'p' ? 'lost' : 'kill');
 }
 /** Leaves n scraps of kind k scattered within r around (x, y). */
@@ -425,7 +441,8 @@ function brain(w: World, t: Tank, dt: number, rnd: () => number) {
         const k = d > keep || (t.kind === 'boss' && !t.aimOk) ? 1 : -0.6;
         want = { x: t.x + (foe.x - t.x) * 0.6 * k + (rnd() - 0.5) * 80, y: t.y + (foe.y - t.y) * 0.6 * k + (rnd() - 0.5) * 80 };
       }
-    } else want = { x: t.x + (rnd() - 0.5) * 320, y: t.y + (rnd() - 0.5) * 320 };
+    } else if (t.kind === 'scout' && rnd() < 0.35) want = { x: foe.x + (rnd() - 0.5) * 60, y: foe.y + (rnd() - 0.5) * 60 }; // now and then it rushes at you
+    else want = { x: t.x + (rnd() - 0.5) * 320, y: t.y + (rnd() - 0.5) * 320 };
     if (want && t.replan <= 0) {
       t.goal = pathTo(w, t, Math.max(T, Math.min(AW - T, want.x)), Math.max(T, Math.min(AH - T, want.y)));
       t.replan = t.goal.length ? 2 + rnd() * 2 : 0.6; // no route: wait before trying again
@@ -443,7 +460,10 @@ export function step(w: World, dt: number, inputs: Record<string, Input>, rnd = 
   w.t += dt;
   w.shake = Math.max(0, w.shake - dt);
   for (const t of w.tanks) {
-    if (!t.alive) continue;
+    if (!t.alive) {
+      if (w.lobby && t.respawn !== undefined && (t.respawn -= dt) <= 0) { t.respawn = undefined; t.alive = true; t.cool = 1; }
+      continue;
+    }
     t.cool -= dt;
     if (t.inv) t.inv = Math.max(0, t.inv - dt);
     if (t.armorMax && t.armor! < t.armorMax && (t.armorT = (t.armorT ?? 0) + dt) >= ARMOR_REGEN) { t.armor!++; t.armorT = 0; w.events.push('armorup'); }
@@ -518,7 +538,15 @@ export function step(w: World, dt: number, inputs: Record<string, Input>, rnd = 
   // shells shoot each other down
   for (const a of w.shells) for (const b of w.shells) {
     if (a.id >= b.id || dead.has(a.id) || dead.has(b.id)) continue;
-    if ((a.x - b.x) ** 2 + (a.y - b.y) ** 2 < (shellR(a) + shellR(b) + 2) ** 2) { dead.add(a.id); dead.add(b.id); w.booms.push({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, t: 0, big: false }); w.events.push('pop'); }
+    if ((a.x - b.x) ** 2 + (a.y - b.y) ** 2 < (shellR(a) + shellR(b) + 2) ** 2) {
+      if (!a.heavy !== !b.heavy) { // a normal shell against a heavy one: the normal one is gone, the heavy one takes a hit
+        const [n, h] = a.heavy ? [b, a] : [a, b];
+        dead.add(n.id); h.hp = (h.hp ?? HEAVY_HP) - 1;
+        w.booms.push({ x: n.x, y: n.y, t: 0, big: false });
+        if (h.hp > 0) { h.vx *= 0.92; h.vy *= 0.92; w.events.push('shellhit'); continue; }
+        dead.add(h.id); w.events.push('pop'); continue;
+      }
+      dead.add(a.id); dead.add(b.id); w.booms.push({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, t: 0, big: false }); w.events.push('pop'); }
   }
   w.shells = w.shells.filter((s) => !dead.has(s.id));
   // mines: armed after a moment, go off when an enemy rolls close, when shot or when the fuse runs out (10 s)
@@ -537,8 +565,8 @@ export function step(w: World, dt: number, inputs: Record<string, Input>, rnd = 
 /** The round is decided and the scene holds still (after HOLD_S): nothing may fly or blow up any more. */
 export const HOLD_S = 0.35;
 export function freezeWorld(w: World) { w.shells = []; w.mines = []; }
-export const cleared = (w: World) => !w.tanks.some((t) => t.alive && t.team === 'e');
-export const wiped = (w: World) => !w.tanks.some((t) => t.alive && t.team === 'p');
+export const cleared = (w: World) => !w.lobby && !w.tanks.some((t) => t.alive && t.team === 'e');
+export const wiped = (w: World) => !w.lobby && !w.tanks.some((t) => t.alive && t.team === 'p');
 /** Enemy slots destroyed so far (they stay destroyed when the mission is tried again). */
 export const goneSlots = (w: World, before: number[]) => [...before, ...w.tanks.filter((t) => t.team === 'e' && !t.alive).map((t) => t.spawn)];
 
@@ -604,12 +632,25 @@ export const rushEnemies = (wave: number) => Math.min(7 - rushBosses(wave), wave
 export const rushHp = (wave: number) => Math.min(8, BOSS_HP + Math.floor((wave - 1) / 2));
 /** A fresh boss rush world for wave `wave` (1, 2, ...); `players` as in the campaign. Arenas rotate through BOSS_ARENAS. */
 export function newRushWorld(wave: number, players: string[], rnd = Math.random, paints?: Record<string, string>): World {
-  const nb = rushBosses(wave), ne = rushEnemies(wave), pool = wave < 3 ? 'gt' : wave < 5 ? 'yrs' : wave < 8 ? 'rpw' : 'pwk';
+  const nb = rushBosses(wave), ne = rushEnemies(wave), pool = wave < 3 ? 'gft' : wave < 5 ? 'yrs' : wave < 8 ? 'rpw' : 'pwk';
   let i = 0, e = 0;
   const rows = BOSS_ARENAS[(wave - 1) % BOSS_ARENAS.length].map((r) => r.replace(/\?/g, () => (i++ < nb - 1 ? 'B' : e < ne ? pool[e++ % pool.length] : '.')));
   const w = newWorld(wave - 1, players, [], rnd, rows, paints);
   w.rush = wave;
   for (const t of w.tanks) if (t.kind === 'boss') t.hp = rushHp(wave);
+  return w;
+}
+
+// ---------- the lobby playground: a small open arena to practise in while waiting ----------
+const LOBBY_MAP = open2({ 3: '..P.......cc....d....', 5: '..........cc........', 7: '..................d.', 8: '..........cc........', 10: '..........cc....d...' });
+function open2(rows: Record<number, string>) { return Array.from({ length: ROWS }, (_, y) => (rows[y] ?? '....................').slice(0, COLS)); }
+/** The lobby world: everybody's tank (only the own one gets input), a few crates and three targets that come back 3 s after being shot.
+ *  Nobody dies here, and cleared()/wiped() never end it. */
+export function newLobbyWorld(players: string[], paints?: Record<string, string>): World {
+  const w = newWorld(0, players, [], Math.random, LOBBY_MAP, paints);
+  w.lobby = true;
+  const rows = [6, 8, 4, 10, 2, 12];
+  w.tanks.filter((t) => t.team === 'p').forEach((t, i) => { t.x = 2 * T + T / 2; t.y = rows[i % rows.length] * T + T / 2; t.spawn = -1 - i; });
   return w;
 }
 

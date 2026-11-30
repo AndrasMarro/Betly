@@ -242,6 +242,12 @@ const recipes = {
     bell(c, o, 640, t, 0.6, 0.08, 3);
     for (let i = 0; i < 8; i++) burst(c, o, t + 0.12 + Math.random() * 0.5, 0.025, 1800 + Math.random() * 3500, 4, 0.1);
   },
+  // a heavy boss shell takes a hit but survives: short metal clink over a dull knock (not the airy pop)
+  shellhit: (c: AudioContext, o: AudioNode, t: number) => {
+    tone(c, o, 120, t, 0.09, 'sine', 0.3, 70);
+    burst(c, o, t, 0.02, 1500, 1.4, 0.28, 'lowpass');
+    bell(c, o, vary(1250, 0.03), t + 0.01, 0.22, 0.07, 3.4); bell(c, o, vary(1900, 0.03), t + 0.01, 0.16, 0.04, 2.6);
+  },
   // a plate grows back: soft latch
   armorup: (c: AudioContext, o: AudioNode, t: number) => { tone(c, o, 330, t, 0.05, 'triangle', 0.08, 260); burst(c, o, t + 0.05, 0.02, 2200, 3, 0.07); tone(c, o, 520, t + 0.07, 0.07, 'sine', 0.06); },
   // boss salvo warning: a short double click
