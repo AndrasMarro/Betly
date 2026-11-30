@@ -906,14 +906,14 @@ import * as TK from '../src/games/tanks.ts';
     assert.equal(m.join('').split('B').length, 2, 'one boss');
     assert.equal(TK.enemyCount(m), 1 + Math.min(6, 2 + b), 'the escort grows');
     const w = TK.newWorld(n, ['me']), boss = w.tanks.find((t) => t.kind === 'boss')!;
-    assert.equal(boss.hp, TK.bossHp(b)); assert(boss.hp! >= 6 && boss.hp! <= 9);
+    assert.equal(boss.hp, TK.bossHp(b)); assert(boss.hp! >= 5 && boss.hp! <= 8 && boss.armor === TK.BOSS_ARMOR && boss.armorMax === TK.BOSS_ARMOR);
     // a path of 2-tile aisles from the player to the boss: every cell the boss may stand on has free 8 neighbours
     const fat = (x: number, y: number) => { for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const c = w.grid[y + dy]?.[x + dx]; if (c === undefined || !open(c)) return false; } return true; };
     const sx = Math.floor(boss.x / TK.T), sy = Math.floor(boss.y / TK.T), me = w.tanks.find((t) => t.pid === 'me')!, seen = new Set<number>(), q = [sy * TK.COLS + sx];
     while (q.length) { const k = q.pop()!; if (seen.has(k)) continue; seen.add(k); const x = k % TK.COLS, y = Math.floor(k / TK.COLS); for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (fat(x + dx, y + dy)) q.push((y + dy) * TK.COLS + x + dx); }
     assert(seen.has(Math.floor(me.y / TK.T) * TK.COLS + Math.floor(me.x / TK.T) + 2), `the boss of arena ${b} can drive to the player`);
   }
-  assert.equal(TK.bossHp(0), 6); assert.equal(TK.bossHp(1), 7); assert.equal(TK.bossHp(20), 9);
+  assert.equal(TK.bossHp(0), 5); assert.equal(TK.bossHp(1), 6); assert.equal(TK.bossHp(20), 8);
   // normal tanks are exactly as before: a shell within TANK_R + SHELL_R kills, outside it does not
   const row = (c: string) => Array.from({ length: TK.ROWS }, (_, y) => (y === 6 ? '..P.........' + c + '.......' : '....................'));
   for (const [dist, dead] of [[TK.TANK_R + TK.SHELL_R - 0.5, true], [TK.TANK_R + TK.SHELL_R + 0.5, false]] as const) {
@@ -925,8 +925,26 @@ import * as TK from '../src/games/tanks.ts';
   const hitBoss = (w: TK.World, boss: TK.Tank, dist: number) => { w.shells.push({ id: w.seq++, x: boss.x - dist, y: boss.y, vx: 0.001, vy: 0, b: 0, owner: -9, team: 'p', rocket: false, age: 1 }); TK.step(w, 1 / 600, {}); };
   const bw = TK.newWorld(0, [], [], Math.random, row('B')), boss = bw.tanks[0];
   boss.cool = 1e9; boss.mineCool = 1e9;
+  { // armour: 3 plates break without hp loss, shells bounce off during the armour pause, then hp goes, plates grow back
+    const aw = TK.newWorld(0, [], [], Math.random, row('B')), ab = aw.tanks[0];
+    ab.cool = 1e9; ab.mineCool = 1e9;
+    const d = TK.BOSS_R + TK.SHELL_R - 0.5, hp0 = ab.hp;
+    for (let k = 1; k <= TK.BOSS_ARMOR; k++) {
+      hitBoss(aw, ab, d);
+      assert(ab.armor === TK.BOSS_ARMOR - k && ab.hp === hp0, 'plate ' + k + ' breaks, no hp lost');
+      hitBoss(aw, ab, d); assert.equal(ab.armor, TK.BOSS_ARMOR - k, 'a shell during the armour pause does nothing');
+      assert(aw.shells.length === 1 && aw.shells[0].vx < 0, 'it bounced back');
+      aw.shells = [];
+      for (let i = 0; i < 30; i++) { ab.cool = 1e9; TK.step(aw, 1 / 60, {}); }
+    }
+    assert(aw.events.includes('armor') && aw.events.includes('armorbreak'), 'armor and armorbreak events');
+    hitBoss(aw, ab, d); assert.equal(ab.hp, hp0! - 1, 'armour gone: now hp goes');
+    for (let i = 0; i < TK.ARMOR_REGEN * 60 + 70; i++) { ab.cool = 1e9; TK.step(aw, 1 / 60, {}); }
+    assert(ab.armor! >= 1 && aw.events.includes('armorup'), 'a plate grows back');
+  }
+  boss.armor = 0;
   hitBoss(bw, boss, TK.BOSS_R + TK.SHELL_R - 0.5);
-  assert(boss.alive && boss.hp === TK.BOSS_HP - 1 && bw.events.includes('armor'), 'one hit costs one hp');
+  assert(boss.alive && boss.hp === TK.BOSS_HP - 1 && bw.events.includes('hurt'), 'one hit costs one hp');
   hitBoss(bw, boss, TK.BOSS_R + TK.SHELL_R - 0.5);
   assert.equal(boss.hp, TK.BOSS_HP - 1, 'invulnerable for a moment');
   for (let i = 0; i < 20; i++) { boss.cool = 1e9; TK.step(bw, 1 / 60, {}); }
@@ -1050,8 +1068,28 @@ import * as TK from '../src/games/tanks.ts';
       assert.equal(w.tanks.filter((t) => t.team === 'e' && t.kind !== 'boss').length, TK.rushEnemies(n));
       assert.equal(w.tanks.filter((t) => t.team === 'p').length, 2);
     }
-    assert(TK.rushEnemies(4) > TK.rushEnemies(1) && TK.rushHp(40) === 10 && TK.rushHp(5) > TK.rushHp(1));
+    assert(TK.rushEnemies(4) > TK.rushEnemies(1) && TK.rushHp(40) === 8 && TK.rushHp(5) > TK.rushHp(1));
     assert.equal(TK.newRushWorld(1, ['me']).tanks.find((t) => t.kind === 'boss')!.hp, TK.rushHp(1));
+  }
+  { // AI boss: salvo of >= 2 shells within 0.6 s, silent for the first 1.5 s (spawn protection)
+    const row = (c: string) => Array.from({ length: TK.ROWS }, (_, y) => (y === 6 ? '..P.........' + c + '.......' : '....................'));
+    const w = TK.newWorld(0, ['me'], [], Math.random, row('B')), b = w.tanks.find((t) => t.kind === 'boss')!, me = w.tanks.find((t) => t.pid === 'me')!;
+    b.x = 300; b.y = me.y = 300; me.x = 560; b.turret = b.want = 0; b.cool = 0; b.mineCool = 1e9;
+    const times: number[] = [], seen = new Set<number>();
+    for (let i = 0; i < 60 * 8; i++) {
+      TK.step(w, 1 / 60, {}, () => 0.5); me.x = 560; me.y = 300; me.alive = true;
+      for (const s of w.shells) if (s.owner === b.id && !seen.has(s.id)) { seen.add(s.id); times.push(w.t); }
+    }
+    assert(times.length >= 2 && times[0] >= 1.5, 'no shot before 1.5 s');
+    assert(times.filter((t) => t - times[0] < 0.6).length >= 2, 'salvo: 2+ shots within 0.6 s');
+  }
+  { // co-op training
+    const w = TK.lessonWorld(0, ['a', 'b']);
+    assert.deepEqual(w.tanks.filter((t) => t.team === 'p').map((t) => t.pid), ['a', 'b']);
+    assert.equal(TK.lessonWorld(0, 'a').tanks.length, 1);
+    assert(!TK.lessonDone(0, w));
+    w.tanks[1].x = w.flag!.x; w.tanks[1].y = w.flag!.y;
+    assert(TK.lessonDone(0, w), 'one of the team reaching the flag counts');
   }
   { // 2vs1
     const w = TK.newVersusWorld('2v1', 0, ['a', 'b']);

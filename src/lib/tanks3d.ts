@@ -313,9 +313,12 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
   const scrapColor = (k: string) => (k === 'crate' ? CARTON.chunks[0] : TANK_PAINT[k]?.body ?? '#888');
 
   // ---------- tanks (tanks3d/tank.ts) ----------
-  const kit = tankKit(THREE, RoundedBoxGeometry, mergeGeometries);
+  const kit = tankKit(THREE, RoundedBoxGeometry, mergeGeometries, lite);
   const gun = gunGeometry();
-  const tanks = new Map<number, { model: TankModel; kind: string; alpha: number; hp?: number; big: boolean }>();
+  // armor/max: boss plates last seen; pend: plates were lost this frame (hit side = nearest shell that vanished: hx, hz, hd); smoke: seconds to the next puff of the bare hull; shot: clock of the last heavy shot
+  type Obj = { model: TankModel; kind: string; alpha: number; hp?: number; big: boolean; armor?: number; max: number; pend: boolean; hx: number; hz: number; hd: number; smoke: number; shot: number };
+  const tanks = new Map<number, Obj>();
+  let nPend = 0; // bosses with `pend` this frame
   function dropTank(id: number) {
     const t = tanks.get(id);
     if (!t) return;
@@ -697,11 +700,49 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
   const fragNose = tumbler(new THREE.ConeGeometry(SHELL.radius, SHELL.length * 0.35, 12), FR.noses), fragBody = tumbler(new THREE.CylinderGeometry(SHELL.radius, SHELL.radius, SHELL.length * 0.5, 12), FR.bodies);
   const fragPlate = tumbler(new THREE.BoxGeometry(...BOSS.plate), BOSS.plates), plateCol = new THREE.Color(TANK_PAINT.boss.shade).multiplyScalar(1.6);
   /** A hit on a tank with hit points (the boss): a white flash on the model (done by the caller), a light flash, spark lines and a plate of its armour flying off. */
-  function bossHit(x: number, z: number) {
+  function bossHit(x: number, z: number, plate = true) {
     flash(x, 0.7, z, F.bounce, 1.6);
     for (let i = 0; i < BOSS.sparks; i++) { const a = R() * 6.28, s = between(SP.speed); sparkEmit(x + Math.cos(a) * 0.3, 0.5 + R() * 0.7, z + Math.sin(a) * 0.3, Math.cos(a) * s, between(SP.lift) + 1, Math.sin(a) * s); }
+    if (!plate) return; // a boss with armour plates loses those instead (armorHit)
     const a = R() * 6.28;
     fragPlate.spawn(x + Math.cos(a) * 0.3, 0.9, z + Math.sin(a) * 0.3, Math.cos(a) * 2.2 + spread(1), 3 + R() * 2.5, Math.sin(a) * 2.2 + spread(1), 1, plateCol);
+  }
+  // ---------- the boss's armour (BOSS.armor): a plate breaks off on the side that was hit; the last one goes with a wreath of sparks and a jolt; a regrown one folds back in ----------
+  const AR = BOSS.armor, armorCol = new THREE.Color(AR.color).multiplyScalar(0.55);
+  function armorHit(ob: Obj) {
+    const m = ob.model, bx = m.root.position.x, bz = m.root.position.z;
+    m.armor(ob.armor!, ob.max, false, ob.hd < 9 ? ob.hx : 0, ob.hd < 9 ? ob.hz : 0);
+    const p = m.lastPlate;
+    flash(p.x, p.y, p.z, F.bounce, 1.7);
+    glow.spawn(p.x, p.y, p.z, 0, 0, 0, 0.1, 0.45, 0.9, '#ffffff', '#ffd27a', 1);
+    for (let i = 0, n = many(AR.sparks); i < n; i++) { // a rain of sparks, thrown out and up from the plate
+      const sp = between(SP.speed), k = 0.4 + R() * 0.8;
+      sparkEmit(p.x + spread(0.12), p.y + spread(0.1), p.z + spread(0.12), p.nx * sp * k + spread(sp * 0.4), between(SP.lift) + 1, p.nz * sp * k + spread(sp * 0.4));
+    }
+    fragPlate.spawn(p.x, p.y, p.z, p.nx * 2.4 + spread(1), 3 + R() * 2, p.nz * 2.4 + spread(1), AR.flyScale, armorCol);
+    if (ob.armor) return;
+    flash(bx, 0.6, bz, F.blast, 0.9); // the last plate: a wreath of sparks, dust and a jolt of the camera
+    for (let i = 0, n = many(AR.ring); i < n; i++) {
+      const a = (i / n) * 6.283 + R() * 0.2, sp = between(SP.speed) * 0.9, c = Math.cos(a), sn = Math.sin(a);
+      sparkEmit(bx + c * 0.45, 0.45 + R() * 0.3, bz + sn * 0.45, c * sp, between(SP.lift) + 0.5, sn * sp);
+      if (i % 3 === 0) smoke.spawn(bx + c * 0.5, 0.4, bz + sn * 0.5, c * 0.9, 0.3, sn * 0.9, 0.9, 0.2, 0.7, AR.smoke.to, '#cfc6b8', 0.5, -0.1, 1.5);
+    }
+    kick = Math.max(kick, AR.kick);
+  }
+  function armorUp(ob: Obj) {
+    ob.model.armor(ob.armor!, ob.max, false, 0, 0);
+    const p = ob.model.lastPlate;
+    flash(p.x, p.y, p.z, F.bounce, 0.7);
+    for (let i = 0; i < 3; i++) sparkEmit(p.x + spread(0.1), p.y, p.z + spread(0.1), spread(1.2), 1.5 + R(), spread(1.2));
+  }
+  /** A heavy shot: the muzzle rings glow; the first one after a pause (the start of a salvo) also charges up with a glow and a few puffs of smoke. */
+  function bossShot(ob: Obj, x: number, y: number, z: number, ux: number, uz: number) {
+    ob.model.heat();
+    if (clock - ob.shot > AR.heat.gap) {
+      glow.spawn(x + ux * 0.1, y, z + uz * 0.1, ux * 0.3, 0, uz * 0.3, 0.4, 0.4, 0.05, '#ffb060', '#ff5a10', 0.85);
+      for (let i = 0, n = many(AR.heat.puffs); i < n; i++) smoke.spawn(x + ux * 0.25 + spread(0.1), y + 0.05, z + uz * 0.25 + spread(0.1), ux * (0.4 + R() * 0.5) + spread(0.3), 0.4 + R() * 0.4, uz * (0.4 + R() * 0.5) + spread(0.3), 1.1 + R() * 0.6, 0.22, 0.9, HV.puff.from, HV.puff.to, 0.5, -0.1, 1.5);
+    }
+    ob.shot = clock;
   }
   const fragCol = { nose: new THREE.Color(SHELL.nose), body: new THREE.Color(SHELL.body), rNose: new THREE.Color(SHELL.rocketNose), rBody: new THREE.Color(SHELL.rocketBody), hNose: new THREE.Color(HV.nose), hBody: new THREE.Color(HV.body), hBand: new THREE.Color(HV.band) };
   function shellBreak(x: number, y: number, z: number, vx: number, vy: number, rocket: boolean, heavy: boolean) {
@@ -1130,13 +1171,26 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
       const key = paintKeyOf(t, p2), mk = t.kind + '|' + key; // the model depends on the kind and the paint
       let obj = tanks.get(t.id);
       if (obj && obj.kind !== mk) { dropTank(t.id); obj = undefined; }
-      if (!obj) { obj = { model: kit.make(t.kind, key), kind: mk, alpha: 1, big: t.kind === 'boss' }; tanks.set(t.id, obj); scene.add(obj.model.root); }
+      if (!obj) { obj = { model: kit.make(t.kind, key), kind: mk, alpha: 1, big: t.kind === 'boss', max: 0, pend: false, hx: 0, hz: 0, hd: 9, smoke: 0, shot: -9 }; tanks.set(t.id, obj); scene.add(obj.model.root); }
       let sn = seenT.get(t.id);
       if (!sn) seenT.set(t.id, (sn = { x: 0, z: 0, paint: key, k: 1 }));
       sn.x = SX(t.x); sn.z = SZ(t.y); sn.paint = key; sn.k = obj.big ? BS : 1;
       if (t.hp !== undefined) { // hit points: a drop is a hit (not while frozen: nothing may start then)
-        if (obj.hp !== undefined && t.hp < obj.hp && !o.freeze) { obj.model.hit(); bossHit(sn.x, sn.z); }
+        if (obj.hp !== undefined && t.hp < obj.hp && !o.freeze) { obj.model.hit(); bossHit(sn.x, sn.z, !t.armorMax); }
         obj.hp = t.hp;
+      }
+      if (t.armorMax) { // boss plates: a drop is a hit (resolved after the shells, which tell the side), a gain a plate growing back; the guest sees the same in its snapshots
+        const a = t.armor ?? t.armorMax;
+        obj.max = t.armorMax;
+        if (obj.armor === undefined || o.freeze) obj.model.armor(a, t.armorMax, true, 0, 0);
+        else if (a < obj.armor) { if (!obj.pend) { obj.pend = true; obj.hd = 9; nPend++; } }
+        else if (a > obj.armor) { obj.armor = a; armorUp(obj); }
+        obj.armor = a;
+        if (!a && !lite && dt > 0 && (obj.smoke -= dt) <= 0) { // bare hull: a thin smoke from the rear deck
+          const S = AR.smoke, bc = Math.cos(t.body), bs = Math.sin(t.body);
+          obj.smoke = S.gap * (0.7 + R() * 0.6);
+          smoke.spawn(sn.x - bc * S.back + spread(0.08), S.height, sn.z - bs * S.back + spread(0.08), spread(0.1), 0.55 + R() * 0.4, spread(0.1), S.life * (0.8 + R() * 0.4), S.size[0], between(S.size), S.from, S.to, S.alpha, -0.1, 1.2);
+        }
       }
       if (t.pid) humans++;
       if (t.side !== undefined) versus = true;
@@ -1184,7 +1238,9 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
         o2 = { m, vx: s.vx, vy: s.vy, puff: 0, fast, rocket: s.rocket, heavy, y, trail: takeTrail() };
         m.castShadow = true; scene.add(m); shells.set(s.id, o2);
         muzzle(x, y, z, ang, heavy);
-        tanks.get(s.owner)?.model.fire();
+        const own = tanks.get(s.owner);
+        own?.model.fire();
+        if (heavy && own) bossShot(own, x, y, z, ux, uz);
       } else if (Math.sign(o2.vx) !== Math.sign(s.vx) || Math.sign(o2.vy) !== Math.sign(s.vy)) bounce(x, o2.y, z, ang, fast, o2.heavy);
       o2.vx = s.vx; o2.vy = s.vy;
       o2.m.position.set(x, o2.y, z);
@@ -1213,7 +1269,14 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
     if (nFlame || shownFlames) { flames.count = nFlame; flames.instanceMatrix.needsUpdate = true; flames.instanceColor!.needsUpdate = true; }
     shownFlames = nFlame;
     // a shell that is gone (hit, popped, shot down) flies apart and its streak with it; when frozen (a round ended) it just vanishes
-    for (const [id, o2] of shells) if (!live.has(id)) { if (!o.freeze) shellBreak(o2.m.position.x, o2.m.position.y, o2.m.position.z, o2.vx, o2.vy, o2.rocket, o2.heavy); if (o2.trail) dropTrail(o2.trail); scene.remove(o2.m); shells.delete(id); }
+    for (const [id, o2] of shells) if (!live.has(id)) {
+      if (nPend) for (const ob of tanks.values()) if (ob.pend) { // the vanished shell nearest to a boss that lost a plate was the hit: it says on which side
+        const dx = o2.m.position.x - ob.model.root.position.x, dz = o2.m.position.z - ob.model.root.position.z, d = Math.hypot(dx, dz);
+        if (d < AR.reach && d < ob.hd) { ob.hd = d; ob.hx = dx; ob.hz = dz; }
+      }
+      if (!o.freeze) shellBreak(o2.m.position.x, o2.m.position.y, o2.m.position.z, o2.vx, o2.vy, o2.rocket, o2.heavy); if (o2.trail) dropTrail(o2.trail); scene.remove(o2.m); shells.delete(id);
+    }
+    if (nPend) { for (const ob of tanks.values()) if (ob.pend) { ob.pend = false; armorHit(ob); } nPend = 0; }
     if (freeTrails.length < TR.pool || trailDirty) { trailPosA.needsUpdate = trailColA.needsUpdate = true; trailDirty = false; }
 
     // mines: the lamp blinks (a hot, quicker and redder blink in the last seconds of the fuse), with halo and floor spot

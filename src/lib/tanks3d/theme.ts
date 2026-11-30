@@ -262,7 +262,25 @@ export const SCUFF = { max: 40, size: [0.26, 0.4] as const, width: 0.42, opacity
 /** The boss tank (kind 'boss'): its model is bigger by the game's own radius ratio (BOSS_R / TANK_R); this is the look of what happens to it.
  *  Hit: the whole model flashes white for `flash` seconds (strength 0..1), `sparks` spark lines and a light flash, and a `plate` (size in tiles: length, thickness, width) of its armour
  *  flies off from a small pool (`plates`). Its tread prints and X marker are as much bigger as the tank itself. */
-export const BOSS = { flash: { life: 0.22, strength: 0.8 }, sparks: 9, plates: 6, plate: [0.22, 0.035, 0.15] as const };
+export const BOSS = {
+  flash: { life: 0.22, strength: 0.8 }, sparks: 9, plates: 6, plate: [0.22, 0.035, 0.15] as const,
+  /** The boss's armour (game: Tank.armor of Tank.armorMax intact plates). `slots` = plates on the model (front shield, left, right; the shown number is armor/armorMax of them),
+   *  `color`/`edge` = brushed dark steel and its lighter rim, `roughness`/`metalness`, `rise` = seconds a regrown plate takes to fold back in, `lift`/`slide` = how far (model units) up/out it starts,
+   *  `tilt` = how far (rad) it is tipped open, `sparks` = spark lines of a plate being hit, `ring` = spark wreath when the last plate goes, `flyScale` = size of the flying plate (× BOSS.plate),
+   *  `reach` = how close (tiles) a vanished shell must be to count as the hit, `kick` = camera jolt (tiles) when the last plate breaks, `flare` = brightness of the shield flash on a hit. */
+  armor: {
+    slots: 3, color: '#505762', edge: '#a9b2bf', roughness: 0.5, metalness: 0.6,
+    rise: 0.6, lift: 0.4, slide: 0.22, tilt: 0.7,
+    sparks: 14, ring: 24, flyScale: 2.2, reach: 1.5, kick: 0.1, flare: 1.4,
+    /** Shield shimmer while a plate is left: pale steel-blue fresnel rim (`power` = rim sharpness, `strength` = opacity at the rim, `speed`/`wave` = slow shimmer) on an ellipsoid (`size`, model units, `y` = centre height). */
+    shield: { color: '#9bbad6', power: 2.8, strength: 0.3, speed: 1.4, wave: 0.18, size: [0.74, 0.42, 0.57] as const, y: 0.36, fade: 3 },
+    /** Bare hull after the last plate: light scratches (count per side group), and a thin smoke at the rear deck (gap in s, rise, size, colours, opacity, life). */
+    scratch: { color: '#d3ccb8', count: 7 },
+    smoke: { gap: 0.3, back: 0.5, height: 0.75, life: 2, size: [0.18, 0.75] as const, from: '#2e2b29', to: '#8d877e', alpha: 0.7 },
+    /** The gun after a heavy shot: muzzle rings glow (colour, strength, seconds to cool); the first shot after `gap` s of silence is a salvo: `puffs` smoke puffs and a charge glow. */
+    heat: { color: '#ff5a18', strength: 0.6, life: 1.8, gap: 1.2, puffs: 6 },
+  },
+};
 
 /** The enemy list pictures (tankPictures): `span` = tiles of floor in view across the picture (smaller = the tank fills more; ~0.75 of the width),
  *  body angle of the pose and the turret's extra turn (game angles: a bit towards the viewer shows the front and a flank), `background` = the plain light backdrop the tank stands on,

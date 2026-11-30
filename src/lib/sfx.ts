@@ -227,6 +227,25 @@ const recipes = {
     tone(c, o, f * 2.4, t, 0.025, 'triangle', 0.1);
     burst(c, o, t, 0.015, hi ? 4800 : 2400, 3, hi ? 0.18 : 0.24);
   },
+  // boss armour plate hit: metallic clonk with ringing overtones and a hiss of sparks (clearly not wood)
+  armor: (c: AudioContext, o: AudioNode, t: number) => {
+    tone(c, o, 190, t, 0.12, 'square', 0.12, 110);
+    bell(c, o, vary(920, 0.02), t, 0.35, 0.09, 3.1); bell(c, o, vary(1480, 0.02), t, 0.25, 0.05, 2.7);
+    burst(c, o, t, 0.012, 3000, 2, 0.3);
+    burst(c, o, t + 0.02, 0.4, 7000, 0.8, 0.09, 'highpass'); // spark hiss
+  },
+  // last plate gone: heavy crack, falling thud, rattling scrap
+  armorbreak: (c: AudioContext, o: AudioNode, t: number) => {
+    burst(c, o, t, 0.05, 2600, 1, 0.4, 'highpass');
+    tone(c, o, 150, t, 0.6, 'sine', 0.4, 36);
+    burst(c, o, t, 0.5, 1400, 0.7, 0.3, 'lowpass', 100);
+    bell(c, o, 640, t, 0.6, 0.08, 3);
+    for (let i = 0; i < 8; i++) burst(c, o, t + 0.12 + Math.random() * 0.5, 0.025, 1800 + Math.random() * 3500, 4, 0.1);
+  },
+  // a plate grows back: soft latch
+  armorup: (c: AudioContext, o: AudioNode, t: number) => { tone(c, o, 330, t, 0.05, 'triangle', 0.08, 260); burst(c, o, t + 0.05, 0.02, 2200, 3, 0.07); tone(c, o, 520, t + 0.07, 0.07, 'sine', 0.06); },
+  // boss salvo warning: a short double click
+  salvo: (c: AudioContext, o: AudioNode, t: number) => { tone(c, o, 1300, t, 0.03, 'square', 0.05); tone(c, o, 1300, t + 0.09, 0.03, 'square', 0.05); },
   count: countTick(1),
   countsoft: countTick(0.5),
   // mission cleared: dominant stab, then a C major chord of brass with timpani and snare (resolving the C minor march)

@@ -13,6 +13,7 @@
   import TankIcon from '../components/TankIcon.svelte';
   import FullscreenButton, { fs, toggleFullscreen, canFullscreen } from '../components/FullscreenButton.svelte';
   import { Room } from '../lib/net.svelte';
+  import type { ComponentProps } from 'svelte';
   import { newWorld, step, cleared as isCleared, wiped, goneSlots, enemyCount, missionMap, multFor, bonusLife, lessonWorld, lessonDone, LESSONS, NAMES, SPEC, AW, AH, isBossMission, bossNo, rushHp, newRushWorld, rushBosses, BOSS_PLAYER, bossHp, missionOfNormal, freezeWorld, HOLD_S, newVersus, newVersusWorld, roundWinner, matchWinner, VS_MAPS, type World, type Input, type Kind, type Versus, type VsMode } from '../games/tanks';
   import { PLAYER_PAINTS, TANK_PAINT } from '../lib/tanks3d/theme';
   import { drawStatic, drawWorld, drawAim, drawTank } from '../lib/tankDraw';
@@ -122,7 +123,7 @@
       world = newRushWorld(share.rush, ids, Math.random, paintsNow());
       share.enemies = share.left = world.tanks.filter((t) => t.team === 'e').length;
     } else {
-      world = share.tut ? lessonWorld(share.lesson, room.myId, paintsNow()) : newWorld(share.mission, ids, gone, Math.random, undefined, paintsNow());
+      world = share.tut ? lessonWorld(share.lesson, share.coop ? ids : room.myId, paintsNow()) : newWorld(share.mission, ids, gone, Math.random, undefined, paintsNow());
       share.enemies = share.tut ? world.tanks.filter((t) => t.team === 'e').length : enemyCount(missionMap(share.mission));
       share.left = world.tanks.filter((t) => t.team === 'e').length;
     }
@@ -292,6 +293,10 @@
     if ((e.target as HTMLElement).closest('input, textarea')) return;
     const k = e.key.toLowerCase();
     if (['w', 'a', 's', 'd', 'arrowleft', 'arrowright', 'arrowup', 'arrowdown', ' '].includes(k) && playing()) e.preventDefault();
+    if (down && !e.repeat && card && (k === 'enter' || k === 'escape') && !document.querySelector('dialog[open]')) {
+      if (k === 'enter' && !(e.target as HTMLElement).closest('button, a')) { e.preventDefault(); if (!card.pOff) card.pf(); }
+      else if (k === 'escape' && card.esc) card.sf?.();
+    }
     if (down) keys.add(k); else keys.delete(k);
     if (!down || e.repeat || !playing()) return;
     if (k === ' ' || k === 'k' || k === 'shift') { mineQueued = true; mineN++; }
@@ -379,9 +384,11 @@
     mo.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['open'], childList: true });
     return () => mo.disconnect();
   });
+  let armFlash = $state(false), armFlashT: ReturnType<typeof setTimeout> | undefined;
   function sound(e: string) {
-    const map: Record<string, string> = { fire: 'pop', rocket: 'pump', bounce: 'bounce', pop: 'tick', boom: 'boom', kill: 'boom', mine: 'chip', armor: 'bounce' };
+    const map: Record<string, string> = { fire: 'pop', rocket: 'pump', bounce: 'bounce', pop: 'tick', boom: 'boom', kill: 'boom', mine: 'chip', hurt: 'bounce', armor: 'armor', armorbreak: 'armorbreak', armorup: 'armorup', salvo: 'salvo' };
     if (map[e]) sfx(map[e] as any);
+    if (e === 'armorbreak') { armFlash = true; clearTimeout(armFlashT); armFlashT = setTimeout(() => (armFlash = false), 1800); dipBgm(); }
     if (e === 'fire' || e === 'rocket' || e === 'boom' || e === 'kill' || e === 'mine') dipBgm();
   }
   let myMoving = false;
@@ -419,7 +426,7 @@
     frames++;
     const r = (v: number) => Math.round(v * 10) / 10;
     const out: any = {
-      t: r(w.t), sh: r(w.shake), tanks: w.tanks.filter((t) => t.alive).map((t) => [t.id, t.kind, t.team, r(t.x), r(t.y), r(t.body * 100) / 100, r(t.turret * 100) / 100, r(t.key), Math.round(t.seen * 10) / 10, t.pid ?? '', t.paint ?? '', t.side ?? -1, t.hp ?? -1]),
+      t: r(w.t), sh: r(w.shake), tanks: w.tanks.filter((t) => t.alive).map((t) => [t.id, t.kind, t.team, r(t.x), r(t.y), r(t.body * 100) / 100, r(t.turret * 100) / 100, r(t.key), Math.round(t.seen * 10) / 10, t.pid ?? '', t.paint ?? '', t.side ?? -1, t.hp ?? -1, t.armor ?? -1, t.armorMax ?? -1]),
       shells: w.shells.map((s) => [r(s.x), r(s.y), r(s.vx), r(s.vy), s.rocket ? 1 : 0, s.team, s.heavy ? 1 : 0]), mines: w.mines.map((m) => [r(m.x), r(m.y), r(m.t)]),
       booms: w.booms.map((b) => [r(b.x), r(b.y), r(b.t), b.big ? 1 : 0]), scorch: w.scorch.slice(-30).map((s) => [r(s.x), r(s.y), s.r]),
       debris: w.debris.slice(-160).map((d) => [r(d.x), r(d.y), r(d.a), r(d.s), d.k]), ev,
@@ -428,7 +435,7 @@
     if (gid !== sentGrid || frames % 40 === 0) { out.grid = w.grid.map((row) => row.join('')); sentGrid = gid; }
     return out;
   }
-  const unpack = (a: any[]) => ({ id: a[0], kind: a[1], team: a[2], x: a[3], y: a[4], body: a[5], turret: a[6], key: a[7], seen: a[8], pid: a[9], paint: a[10] || undefined, side: a[11] >= 0 ? a[11] : undefined, hp: a[12] >= 0 ? a[12] : undefined, alive: true, odo: 0, vx: 0, vy: 0 });
+  const unpack = (a: any[]) => ({ id: a[0], kind: a[1], team: a[2], x: a[3], y: a[4], body: a[5], turret: a[6], key: a[7], seen: a[8], pid: a[9], paint: a[10] || undefined, side: a[11] >= 0 ? a[11] : undefined, hp: a[12] >= 0 ? a[12] : undefined, armor: a[13] >= 0 ? a[13] : undefined, armorMax: a[14] >= 0 ? a[14] : undefined, alive: true, odo: 0, vx: 0, vy: 0 });
   const gTracks: { x: number; y: number; a: number; t: number }[] = [];
   const lastMark = new Map<number, { x: number; y: number }>();
   let guestW: World | null = null;
@@ -488,12 +495,19 @@
   }
   /** Boss hit points for the bar at the top (0 = no boss alive) */
   let bossNow = $state(0);
+  /** Boss armour plates (sum over the living bosses; 0 = no armour) and the one-time hint "break the armour" */
+  let armNow = $state(0), armMax = $state(0), armHint = $state(false), armHinted = false;
   const bossMax = $derived(share.vs ? BOSS_PLAYER.hp : share.rush ? rushHp(share.rush) * rushBosses(share.rush) : bossHp(bossNo(share.mission)));
   function render() {
     const w = isHost ? world : guestWorld();
     const shown = w ?? lobbyWorld();
     const bh = w ? w.tanks.filter((t) => t.kind === 'boss' && t.alive).reduce((a, t) => a + Math.max(1, t.hp ?? 1), 0) : 0; // rush: all bosses together
     if (bh !== bossNow) bossNow = bh;
+    const bosses = w ? w.tanks.filter((t) => t.kind === 'boss' && t.alive) : [];
+    const an = bosses.reduce((a, t) => a + (t.armor ?? 0), 0), am = bosses.reduce((a, t) => a + (t.armorMax ?? 0), 0);
+    if (an !== armNow) armNow = an;
+    if (am !== armMax) armMax = am;
+    if (an > 0 && !armHinted && share.phase === 'play') { armHinted = true; armHint = true; setTimeout(() => (armHint = false), 4200); }
     const orange = w?.tanks.find((t) => t.team === 'p' && t.pid && t.pid !== share.hostPid);
     const me = w?.tanks.find((t) => t.pid === room.myId && t.alive);
     const ph = share.phase, freeze = ph === 'between' || ph === 'over' || ((ph === 'clear' || ph === 'boom') && performance.now() - phaseAt > 350) || paused; // the round is decided: the scene holds still
@@ -597,6 +611,25 @@
   const lesson = $derived(share.tut ? LESSONS[share.lesson] : null);
   const inGame = $derived(share.phase !== 'lobby' && share.phase !== 'over');
   const P1 = '#4f7cff';
+  // ---------- cards between missions and at the end: one primary action (Enter), one calm secondary (Esc where harmless) ----------
+  type IconName = ComponentProps<typeof TankIcon>['name'];
+  type CardAct = { p: string; pi: IconName; pf: () => void; pOff?: boolean; s?: string; si?: IconName; sf?: () => void; esc?: boolean };
+  const card = $derived.by((): CardAct | null => {
+    const ph = share.phase;
+    if (!isHost || (ph !== 'between' && ph !== 'over')) return null;
+    const lobby = { s: L('Zur Lobby', 'To the lobby'), si: 'home' as IconName, sf: quit, esc: true };
+    if (ph === 'between') {
+      if (share.tut) return { p: L('Weiter', 'Next'), pi: 'arrow-right', pf: next, s: L('Beenden', 'Stop'), si: 'exit', sf: quit, esc: true };
+      if (share.rush) return { p: `${L('Weiter zu Welle', 'On to wave')} ${share.rush + 1}`, pi: 'arrow-right', pf: next, s: L('Aufhören', 'Stop'), si: 'exit', sf: quit, esc: true };
+      const p = { p: `${L('Weiter zu Mission', 'On to mission')} ${share.mission + 2}`, pi: 'arrow-right' as IconName, pf: next };
+      return myStake ? { ...p, s: `${L('Auszahlen', 'Cash out')} ${fmt(value(myStake))}`, si: 'coin', sf: cashOut } : { ...p, s: L('Aufhören', 'Stop'), si: 'exit', sf: quit, esc: true };
+    }
+    if (share.vs) return { p: L('Nochmal', 'Play again'), pi: 'replay', pf: () => startVersus(share.vs!.mode), ...lobby };
+    if (share.tut) return { p: L('Feldzug starten', 'Start campaign'), pi: 'flag', pf: () => start(false), pOff: broke, ...lobby };
+    if (share.rush) return { p: L('Nochmal', 'Play again'), pi: 'replay', pf: () => start(share.coop && !!guest, false, true), ...lobby };
+    return { p: L('Nochmal', 'Play again'), pi: 'replay', pf: () => start(share.coop && !!guest), pOff: broke, ...lobby };
+  });
+  const focusMe = (n: HTMLElement) => n.focus({ preventScroll: true });
   // ---------- the start menu ----------
   type Pick = 'camp' | 'coop' | 'train' | 'versus' | 'rush' | 'two';
   let pick = $state<Pick>('camp');
@@ -612,7 +645,7 @@
   ];
   const goLabel = $derived(!isHost ? L('Host wählt', 'Host chooses')
     : pick === 'coop' ? (guest ? L(`Koop mit ${guest.name}`, `Co-op with ${guest.name}`) : L('Koop: Freund in den Raum holen', 'Co-op: get a friend into the room'))
-    : pick === 'train' ? L('Training starten', 'Start training')
+    : pick === 'train' ? (guest ? L(`Training mit ${guest.name}`, `Training with ${guest.name}`) : L('Training starten', 'Start training'))
     : pick === 'rush' ? (guest ? L('Boss Rush zu zweit', 'Boss Rush together') : L('Boss Rush starten', 'Start Boss Rush'))
     : pick === 'two' ? L('2 gegen 1 starten', 'Start 2 vs 1')
     : pick === 'versus' ? L(`Versus ${vsMode === 'ffa' ? '1v1v1v1' : vsMode} starten`, `Start versus ${vsMode === 'ffa' ? '1v1v1v1' : vsMode}`)
@@ -620,7 +653,7 @@
   const goOff = $derived(!isHost || broke && (pick === 'camp' || pick === 'coop') || pick === 'coop' && !guest);
   function go() {
     if (goOff) return;
-    if (pick === 'train') start(false, true); else if (pick === 'versus') startVersus(vsMode); else if (pick === 'two') startVersus('2v1'); else if (pick === 'rush') start(!!guest, false, true); else start(pick === 'coop');
+    if (pick === 'train') start(!!guest, true); else if (pick === 'versus') startVersus(vsMode); else if (pick === 'two') startVersus('2v1'); else if (pick === 'rush') start(!!guest, false, true); else start(pick === 'coop');
   }
   const twoHint = $derived(vsBoss === 'me' ? (guest ? L(`Du bist der Boss; ${guest.name} und ein Bot sind das Team.`, `You are the boss; ${guest.name} and a bot are the team.`) : L('Du bist der Boss gegen zwei Bots.', 'You are the boss against two bots.'))
     : vsBoss === 'friend' ? L(`${guest?.name ?? 'Dein Freund'} ist der Boss; du und ein Bot sind das Team.`, `${guest?.name ?? 'Your friend'} is the boss; you and a bot are the team.`)
@@ -690,7 +723,7 @@
           </div>
         {:else if pick === 'rush'}<p class="muted small">{L('Welle um Welle Bosse, ab Welle 3 mehrere. Drei Leben, ohne Einsatz.', 'Wave after wave of bosses, several from wave 3. Three lives, no stake.')}</p>
         {:else if pick === 'coop' && !guest}<p class="muted small">{L('Teile den Raumcode (oben rechts) mit einem Freund.', 'Share the room code (top right) with a friend.')}</p>
-        {:else if pick === 'train'}<p class="muted small">{L('Fünf kurze Lektionen: fahren, zielen, Abpraller, Minen.', 'Five short lessons: driving, aiming, bank shots, mines.')}</p>
+        {:else if pick === 'train'}<p class="muted small">{L(guest ? 'Fünf kurze Lektionen, ihr beide zusammen.' : 'Fünf kurze Lektionen: fahren, zielen, Abpraller, Minen.', guest ? 'Five short lessons, the two of you together.' : 'Five short lessons: driving, aiming, bank shots, mines.')}</p>
         {:else if pick === 'camp' || pick === 'coop'}<p class="muted small">{pick === 'coop' ? L('Gemeinsam durch den Feldzug. Eigenbeschuss ist an.', 'Through the campaign together. Friendly fire is on.') : L('20 Missionen, alle 5 ein Boss. Drei Leben.', '20 missions, a boss every 5th. Three lives.')}</p>
         {/if}
         <div class="row2">
@@ -758,7 +791,10 @@
         {#if bossNow > 0 && inGame && (!share.vs || share.vs.mode === '2v1') && !share.tut && share.phase !== 'between'}
           <div class="bossbar" class:touch={touchUi} role="meter" aria-label={L('Boss-Leben', 'Boss health')} aria-valuemin="0" aria-valuemax={bossMax} aria-valuenow={bossNow}>
             <b>BOSS</b><span class="segs">{#each Array(Math.max(bossMax, bossNow)) as _, i (i)}<i class:on={i < bossNow}></i>{/each}</span>
+            {#if armMax > 0}<span class="plates" role="img" aria-label={L(`Panzerung ${armNow} von ${armMax}`, `Armour ${armNow} of ${armMax}`)}>{#if armMax <= 8}{#each Array(armMax) as _, i (i)}<span class:gone={i >= armNow}><TankIcon name={i < armNow ? 'shield' : 'shield-broken'} size={15} /></span>{/each}{:else}<TankIcon name="shield" size={15} /><span class="pn">{armNow}/{armMax}</span>{/if}</span>{/if}
           </div>
+          {#if armHint && armNow > 0}<div class="armhint" class:touch={touchUi} role="status" in:fly={{ y: -8 }} out:fade><TankIcon name="shield" size={16} /> {L('Panzerung brechen!', 'Break the armour!')}</div>{/if}
+          {#if armFlash}<div class="armflash" role="status" in:scale={{ start: 0.8, duration: 250 }} out:fade><TankIcon name="shield-broken" size={22} /> {L('Panzerung gebrochen', 'Armour broken')}</div>{/if}
         {/if}
         {#if lesson && (share.phase === 'play' || share.phase === 'count')}
           <div class="lesson" in:fly={{ y: -10 }}><b>{share.lesson + 1}. {lesson[settings.lang === 'de' ? 'de' : 'en'][0]}</b><span>{lesson[settings.lang === 'de' ? 'de' : 'en'][1]}</span></div>
@@ -787,45 +823,39 @@
         {:else if share.phase === 'between'}
           <div class="card" in:fly={{ y: 16 }}>
             {#if share.tut}
-              <h2>{L('Lektion', 'Lesson')} {share.lesson + 1} ✓</h2>
+              {@render head('check', `${L('Lektion', 'Lesson')} ${share.lesson + 1} ${L('geschafft', 'done')}`, 'win')}
+              {@render stats([['target', L('Lektion', 'Lesson'), `${share.lesson + 1}/${LESSONS.length}`]])}
               <p>{L('Als Nächstes:', 'Next up:')} <b>{LESSONS[share.lesson + 1][settings.lang === 'de' ? 'de' : 'en'][0]}</b></p>
-              <div class="row"><button class="btn primary big" onclick={next}>{L('Weiter', 'Next')} →</button><button class="btn big" onclick={quit}>{L('Beenden', 'Stop')}</button></div>
+            {:else if share.rush}
+              {@render head('crown', L(`Welle ${share.rush} geschafft`, `Wave ${share.rush} cleared`), 'win')}
+              {@render stats([['crown', L('Welle', 'Wave'), share.rush], ['tank', L('Leben', 'Lives'), '×' + share.lives], ['trophy', L('Rekord', 'Best'), bestRush]])}
+              <p class="bosswarn"><TankIcon name="warn" size={16} /> {L(`Nächste Welle: ${rushBosses(share.rush + 1)}× Boss`, `Next wave: ${rushBosses(share.rush + 1)}× boss`)} <small>{L('Gegner und Boss-Leben nehmen zu.', 'More enemies and tougher bosses.')}</small></p>
             {:else}
-              {#if share.rush}
-                <h2>{L(`Welle ${share.rush} geschafft`, `Wave ${share.rush} cleared`)}</h2>
-                <p class="bosswarn"><TankIcon name="warn" size={16} /> {L(`Nächste Welle: ${rushBosses(share.rush + 1)}× Boss`, `Next wave: ${rushBosses(share.rush + 1)}× boss`)} <small>{L('Gegner und Boss-Leben nehmen zu.', 'More enemies and tougher bosses.')}</small></p>
-                {#if isHost}<div class="row"><button class="btn primary big" onclick={next}>{L('Weiter zu Welle', 'On to wave')} {share.rush + 1} →</button><button class="btn big" onclick={quit}>{L('Aufhören', 'Stop')}</button></div>
-                {:else}<p class="muted">{L('Der Gastgeber entscheidet: weiter oder aufhören.', 'The host decides: go on or stop.')}</p>{/if}
-              {:else}
-              <h2>{L(`${share.cleared} ${share.cleared === 1 ? 'Mission' : 'Missionen'} geschafft`, `${share.cleared} mission${share.cleared === 1 ? '' : 's'} cleared`)}</h2>
+              {@render head('flag', L(`${share.cleared} ${share.cleared === 1 ? 'Mission' : 'Missionen'} geschafft`, `${share.cleared} mission${share.cleared === 1 ? '' : 's'} cleared`), 'win')}
+              {@render stats([['flag', 'Mission', share.mission + 1], ['tank', L('Leben', 'Lives'), '×' + share.lives], ['trophy', L('Rekord', 'Best'), best]])}
               {#if myStake}<p>{L('Dein Einsatz ist jetzt', 'Your stake is now worth')} <b class="mono gold">{fmt(value(myStake))}</b> <small class="mono">(×{multFor(share.cleared).toFixed(2)})</small>. {L('Nächste Mission:', 'Next mission:')} <b class="mono">×{multFor(share.cleared + 1).toFixed(2)}</b></p>{/if}
               {#if isBossMission(share.mission + 1)}<p class="bosswarn"><TankIcon name="warn" size={16} /> {L('Nächste Mission: Boss!', 'Next mission: Boss!')} <small>{L('Gross, gepanzert, hält mehrere Treffer aus.', 'Big, armoured, takes several hits.')}</small></p>{/if}
-              {#if isHost}
-                <div class="row"><button class="btn primary big" onclick={next}>{L('Weiter zu Mission', 'On to mission')} {share.mission + 2} →</button>{#if myStake}<button class="btn big" onclick={cashOut}><TankIcon name="coin" /> {L('Auszahlen', 'Cash out')} {fmt(value(myStake))}</button>{:else}<button class="btn big" onclick={quit}>{L('Aufhören', 'Stop')}</button>{/if}</div>
-              {:else}<p class="muted">{L('Der Gastgeber entscheidet: weiter oder auszahlen.', 'The host decides: go on or cash out.')}</p>{/if}
-              {/if}
             {/if}
+            {@render foot()}
           </div>
         {:else if share.phase === 'over'}
           <div class="card" in:fly={{ y: 16 }}>
             {#if share.vs}
               {@const win = matchWinner(share.vs)}
-              <h2>{L('Match vorbei', 'Match over')}: {win >= 0 ? sideName(win) : ''} <TankIcon name="trophy" size={24} /></h2>
-              <p>{L('Rundenstand', 'Rounds')}: <b class="mono">{share.vs.wins.join(' : ')}</b> · {L('ohne Einsatz', 'no stake')}</p>
-              {#if isHost}<div class="row"><button class="btn primary big" onclick={() => startVersus(share.vs!.mode)}>{L('Nochmal', 'Play again')}</button><button class="btn big" onclick={quit}>{L('Zur Lobby', 'To the lobby')}</button></div>{:else if room.role === 'guest'}<p class="muted">{L('Der Gastgeber startet die nächste Partie.', 'The host starts the next game.')}</p><div class="row"><button class="btn big" onclick={leaveMatch}>{L('Match verlassen', 'Leave match')}</button></div>{/if}
+              {@render head('trophy', `${L('Match vorbei', 'Match over')}${win >= 0 ? ': ' + sideName(win) : ''}`, 'win')}
+              {@render stats([['trophy', L('Rundenstand', 'Rounds'), share.vs.wins.join(' : ')], ['flag', L('Runden', 'Rounds played'), share.vs.round]])}
             {:else if share.tut}
-              <h2>{L('Training geschafft!', 'Training complete!')} <TankIcon name="medal" size={24} /></h2>
+              {@render head('medal', L('Training geschafft!', 'Training complete!'), 'win')}
+              {@render stats([['target', L('Lektionen', 'Lessons'), `${LESSONS.length}/${LESSONS.length}`]])}
               <p>{L('Du kannst fahren, zielen, über Banden schiessen und Minen legen. Bereit für den Feldzug.', 'You can drive, aim, bank shots and lay mines. Ready for the campaign.')}</p>
-              {#if isHost}<div class="row"><button class="btn primary big" disabled={broke} onclick={() => start(false)}>{L('Feldzug starten', 'Start campaign')}</button><button class="btn big" onclick={quit}>{L('Zur Lobby', 'To the lobby')}</button></div>{/if}
             {:else if share.rush}
-              <h2>{L('Boss Rush vorbei', 'Boss Rush over')}</h2>
-              <p>{L('Erreicht: Welle', 'Reached: wave')} <b class="mono">{share.rush}</b> · {L('geschafft', 'cleared')} <b class="mono">{share.cleared}</b> · {L('Rekord', 'Best')} <b class="mono">{bestRush}</b></p>
-              {#if isHost}<div class="row"><button class="btn primary big" onclick={() => start(share.coop && !!guest, false, true)}>{L('Nochmal', 'Play again')}</button><button class="btn big" onclick={quit}>{L('Zur Lobby', 'To the lobby')}</button></div>{:else if room.role === 'guest'}<div class="row"><button class="btn big" onclick={leaveMatch}>{L('Raum verlassen', 'Leave room')}</button></div>{/if}
+              {@render head('crown', L('Boss Rush vorbei', 'Boss Rush over'), 'lose')}
+              {@render stats([['crown', L('Erreicht', 'Reached'), `${L('Welle', 'Wave')} ${share.rush}`], ['flag', L('Geschafft', 'Cleared'), share.cleared], ['trophy', L('Rekord', 'Best'), bestRush]])}
             {:else}
-              <h2>{share.cashed ? L('Ausgezahlt!', 'Cashed out!') : L('Feldzug vorbei', 'Campaign over')}</h2>
-              <p>{L('Geschafft:', 'Cleared:')} <b class="mono">{share.cleared}</b> {L('Missionen', 'missions')}{#if myStake} · {share.cashed ? L('Gewinn', 'Win') : L('Einsatz verloren', 'Stake lost')} <b class="mono" class:gold={share.cashed}>{share.cashed ? fmt(value(myStake)) : fmt(myStake)}</b>{/if}</p>
-              {#if isHost}<div class="row"><button class="btn primary big" disabled={broke} onclick={() => start(share.coop && !!guest)}>{L('Nochmal', 'Play again')}</button><button class="btn big" onclick={quit}>{L('Zur Lobby', 'To the lobby')}</button></div>{/if}
+              {@render head(share.cashed ? 'coin' : 'shield-broken', share.cashed ? L('Ausgezahlt!', 'Cashed out!') : L('Feldzug vorbei', 'Campaign over'), share.cashed ? 'win' : 'lose')}
+              {@render stats([['flag', L('Geschafft', 'Cleared'), `${share.cleared} ${L('Missionen', 'missions')}`], ['trophy', L('Rekord', 'Best'), best], ...(myStake ? [['coin', share.cashed ? L('Gewinn', 'Win') : L('Einsatz verloren', 'Stake lost'), fmt(share.cashed ? value(myStake) : myStake)] as [IconName, string, string | number]] : [])])}
             {/if}
+            {@render foot()}
           </div>
         {:else if share.phase === 'lobby'}
           <div class="lobbycta">
@@ -843,6 +873,24 @@
     </div>
   </div>
 </section>
+
+{#snippet head(icon: IconName, title: string, tone: 'win' | 'lose')}
+  <div class="chead {tone}"><span class="badge"><TankIcon name={icon} size={26} /></span><h2>{title}</h2></div>
+{/snippet}
+{#snippet stats(items: [IconName, string, string | number][])}
+  <div class="kpis">{#each items as [ic, lab, val]}<span class="kpi"><TankIcon name={ic} size={15} /><small>{lab}</small><b class="mono">{val}</b></span>{/each}</div>
+{/snippet}
+{#snippet foot()}
+  {#if card}
+    <div class="acts">
+      <button class="btn primary big" use:focusMe disabled={card.pOff} onclick={card.pf}><TankIcon name={card.pi} size={20} /> {card.p}{#if !touchUi}<kbd>Enter</kbd>{/if}</button>
+      {#if card.s && card.sf}<button class="btn ghost" onclick={card.sf}><TankIcon name={card.si ?? 'exit'} size={16} /> {card.s}</button>{/if}
+    </div>
+  {:else if room.role === 'guest'}
+    <p class="wait"><i></i>{L('Warte auf Host', 'Waiting for the host')}</p>
+    <div class="acts"><button class="btn ghost" onclick={leaveMatch}><TankIcon name="exit" size={16} /> {share.vs ? L('Match verlassen', 'Leave match') : L('Raum verlassen', 'Leave room')}</button></div>
+  {/if}
+{/snippet}
 
 {#if rosterOpen}
   <dialog class="roster" use:modal onclose={() => (rosterOpen = false)} aria-labelledby="enc-h">
@@ -978,6 +1026,13 @@
   @keyframes alarm { from { opacity: .15; } to { opacity: 1; } }
   .bossbar { position: absolute; left: 50%; top: 12px; translate: -50% 0; display: flex; align-items: center; gap: 8px; max-width: calc(100% - 150px); box-sizing: border-box; padding: 5px 12px; border-radius: 10px; border: 1px solid rgba(255,120,100,.5); background: rgba(50,10,8,.78); backdrop-filter: blur(8px); color: #ffd2c8; font: 800 0.72rem 'Geist Mono Variable', monospace; letter-spacing: .12em; pointer-events: none; z-index: 2; }
   .bossbar.touch { top: 44px; }
+  .bossbar .plates { display: flex; align-items: center; gap: 2px; margin-left: 4px; padding-left: 8px; border-left: 1px solid rgba(255,160,140,.35); color: #e7edf3; }
+  .bossbar .plates .gone { color: #8b6a62; opacity: .75; }
+  .bossbar .pn { margin-left: 3px; }
+  .armhint { position: absolute; left: 50%; top: 52px; translate: -50% 0; display: flex; align-items: center; gap: 6px; padding: 6px 14px; border-radius: 999px; background: rgba(40,48,58,.88); color: #e7edf3; border: 1px solid rgba(190,210,230,.55); font-weight: 800; font-size: 0.85rem; pointer-events: none; z-index: 2; animation: armpulse .6s ease-in-out infinite alternate; }
+  .armhint.touch { top: 84px; }
+  @keyframes armpulse { from { box-shadow: 0 0 0 0 rgba(190,210,230,0); } to { box-shadow: 0 0 20px 3px rgba(190,210,230,.55); } }
+  .armflash { position: absolute; left: 50%; top: 30%; translate: -50% 0; display: flex; align-items: center; gap: 8px; padding: 10px 20px; border-radius: 14px; background: rgba(40,48,58,.9); color: #fff; border: 1px solid rgba(255,200,170,.6); font-weight: 800; font-size: 1.05rem; box-shadow: 0 0 40px 6px rgba(255,150,90,.4); pointer-events: none; z-index: 2; }
   .bossbar .segs { display: flex; gap: 3px; }
   .bossbar i { width: 22px; height: 10px; border-radius: 3px; background: rgba(255,255,255,.12); transition: background .15s, transform .15s; }
   .bossbar i.on { background: linear-gradient(180deg, #ff7a5c, #d6361f); box-shadow: 0 0 6px rgba(255,80,50,.6); }
@@ -998,8 +1053,24 @@
   .card .btn.primary { background: linear-gradient(180deg, #f6cf86, #e0a050); color: #2a180b; font-weight: 800; border: 1px solid #ffe3ac; box-shadow: 0 6px 16px -6px rgba(224,160,80,.7), inset 0 1px 0 rgba(255,255,255,.5); }
   .card .btn.primary:hover:not(:disabled) { filter: brightness(1.08); transform: translateY(-1px); }
   .card .btn.primary:active:not(:disabled) { transform: translateY(1px) scale(.98); filter: brightness(.96); }
-  .card .btn:not(.primary) { background: rgba(255,243,223,.08); color: #fff3df; border: 1px solid rgba(255,228,184,.4); }
-  .card .btn:not(.primary):hover:not(:disabled) { background: rgba(255,243,223,.16); transform: translateY(-1px); }
+  .card .chead { display: flex; align-items: center; gap: 12px; }
+  .card .chead h2 { font-size: 1.45rem; line-height: 1.15; }
+  .card .badge { flex: none; display: grid; place-items: center; width: 46px; height: 46px; border-radius: 14px; background: rgba(240,201,138,.16); color: #f2c06b; box-shadow: inset 0 0 0 1px rgba(240,201,138,.45); }
+  .card .chead.lose .badge { background: rgba(200,56,31,.22); color: #ffb4a8; box-shadow: inset 0 0 0 1px rgba(255,110,90,.5); }
+  .card .kpis { display: flex; flex-wrap: wrap; gap: 6px; }
+  .card .kpi { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 999px; background: rgba(255,243,223,.08); color: #e6cfa8; }
+  .card .kpi small { font-size: 0.74rem; letter-spacing: .04em; text-transform: uppercase; } .card .kpi b { color: #fff3df; font-size: 0.9rem; }
+  .card .acts { display: grid; gap: 8px; margin-top: 4px; }
+  .card .acts .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+  .card .acts .btn.primary { min-height: 56px; font-size: 1.05rem; }
+  .card .acts kbd { margin-left: 4px; padding: 1px 6px; border-radius: 5px; background: rgba(42,24,11,.18); font: 700 0.7rem 'Geist Mono Variable', monospace; }
+  .card .btn.ghost { background: transparent; border-color: transparent; color: #e6cfa8; min-height: 40px; font-weight: 600; }
+  .card .btn.ghost:hover:not(:disabled) { background: rgba(255,243,223,.1); color: #fff3df; }
+  .card .wait { display: flex; align-items: center; justify-content: center; gap: 8px; font-weight: 700; }
+  .card .wait i { width: 9px; height: 9px; border-radius: 50%; background: #f2c06b; animation: armpulse .7s ease-in-out infinite alternate; }
+  @media (max-width: 560px) { .card .chead h2 { font-size: 1.1rem; } .card .badge { width: 38px; height: 38px; } .card .kpi { padding: 3px 8px; } .card .acts .btn.primary { min-height: 48px; font-size: 0.95rem; } }
+  .card .btn:not(.primary):not(.ghost) { background: rgba(255,243,223,.08); color: #fff3df; border: 1px solid rgba(255,228,184,.4); }
+  .card .btn:not(.primary):not(.ghost):hover:not(:disabled) { background: rgba(255,243,223,.16); transform: translateY(-1px); }
   .card .btn:not(.primary):active:not(:disabled) { transform: translateY(1px) scale(.98); }
   @media (max-width: 560px) { .card { gap: 8px; padding: 14px 12px 12px; width: 94%; } .card h2 { font-size: 1.05rem; } .card p { font-size: 0.78rem; line-height: 1.3; } .card .row { grid-template-columns: 1fr 1fr; gap: 6px; } .card .btn { min-height: 44px; padding: 6px 8px; font-size: 0.8rem; } .banner { padding: 12px 20px; } .lesson { top: 52px; padding: 8px 12px 6px; } .lesson b { font-size: 0.88rem; } .lesson span { font-size: 0.78rem; } .lobbycta { bottom: 12px; padding: 8px 14px 6px; } }
   .lobbycta { position: absolute; left: 50%; bottom: 22px; translate: -50% 0; max-width: calc(100% - 24px); box-sizing: border-box; display: grid; justify-items: center; gap: 2px; padding: 12px 24px 10px; border-radius: 16px; border: 1px solid rgba(255,228,184,.22); background: rgba(32,20,12,.78); backdrop-filter: blur(10px); color: #fff3df; box-shadow: 0 16px 36px -12px rgba(0,0,0,.65), inset 0 3px 0 #f0c98a; text-align: center; pointer-events: none; }
@@ -1057,5 +1128,5 @@
   @media (max-width: 640px) { .enc { grid-template-columns: 1fr; padding: 8px 12px 18px; } .ec.boss { grid-template-columns: 1fr; } .ec.boss .pic { aspect-ratio: 4 / 3; } }
   @keyframes pulse { 50% { opacity: .45; } }
   @keyframes rise { from { opacity: 0; transform: translateY(10px); } }
-  @media (prefers-reduced-motion: reduce) { .ec, .roster[open], .skel, .banner.boss, .alarm { animation: none !important; } }
+  @media (prefers-reduced-motion: reduce) { .armhint, .wait i, .ec, .roster[open], .skel, .banner.boss, .alarm { animation: none !important; } }
 </style>

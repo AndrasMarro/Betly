@@ -6,9 +6,12 @@ import { PLAYER_PAINTS } from '../lib/tanks3d/theme.ts';
 export const T = 40, COLS = 20, ROWS = 14, AW = COLS * T, AH = ROWS * T;
 export const TANK_R = 15, SHELL_R = 4, SHELL_R_HEAVY = 7, MINE_R = 9, BLAST = 66;
 /** The boss tank: bigger body (collision radius in px) and how many hits it takes. */
-export const BOSS_R = 23, BOSS_HP = 6;
+export const BOSS_R = 23, BOSS_HP = 5;
+/** Armour plates of every boss: a hit on an intact plate breaks it (no hp damage) and the boss is safe for ARMOR_INV s (shells bounce off);
+ *  a plate grows back after ARMOR_REGEN s without a hit. Only with armor 0 do hits cost hp. */
+export const BOSS_ARMOR = 3, ARMOR_REGEN = 7, ARMOR_INV = 0.45;
 /** A human-driven boss (2vs1): quicker than the AI boss, a steadier gun, a little more armour. Overrides SPEC.boss while `pid` is set. */
-export const BOSS_PLAYER = { speed: 62, cd: [0.45, 0.45] as [number, number], max: 3, hp: 8 };
+export const BOSS_PLAYER = { speed: 62, cd: [0.45, 0.45] as [number, number], max: 3, hp: 6 };
 
 export type Team = 'p' | 'e';
 export type Kind = 'player' | 'dummy' | 'rust' | 'patrol' | 'arrow' | 'sapper' | 'hunter' | 'sniper' | 'commander' | 'phantom' | 'shadow' | 'bot' | 'boss';
@@ -46,6 +49,10 @@ export type Tank = {
   odo: number; seen: number; spawn: number; key: number;
   /** Seconds of invulnerability left after a hit (boss). */
   inv?: number;
+  /** Boss armour: intact plates now / at most, and seconds since the last hit (regrowth timer). */
+  armor?: number; armorMax?: number; armorT?: number;
+  /** AI boss salvo: shots still to fire in the current salvo. */
+  burst?: number; shots?: number;
   /** Lacquer key in TANK_PAINT (tanks3d/theme.ts) when it is not given by the kind: chosen player colours, versus bots. */
   paint?: string;
   /** Versus: the side (team index) this tank fights for; tanks of the same side are friends. Unset outside versus. */
@@ -58,8 +65,8 @@ export type Tank = {
 /** Collision radius of a tank in px (the boss is bigger). */
 export const shellR = (s: { heavy?: boolean }) => (s.heavy ? SHELL_R_HEAVY : SHELL_R);
 export const radiusOf = (t: { kind: Kind }) => (t.kind === 'boss' ? BOSS_R : TANK_R);
-/** Hits the boss of the nth boss mission takes (index of the boss mission, 0 = mission 5): one more every time, at most 9. */
-export const bossHp = (bossNo: number) => Math.min(9, BOSS_HP + Math.max(0, bossNo));
+/** Hits the boss of the nth boss mission takes (index of the boss mission, 0 = mission 5): one more every time, at most 8. */
+export const bossHp = (bossNo: number) => Math.min(8, BOSS_HP + Math.max(0, bossNo));
 export type Shell = { id: number; x: number; y: number; vx: number; vy: number; b: number; owner: number; team: Team; rocket: boolean; age: number; side?: number; heavy?: boolean };
 export type Mine = { id: number; x: number; y: number; owner: number; team: Team; t: number; side?: number };
 export type Boom = { x: number; y: number; t: number; big: boolean };
@@ -178,7 +185,7 @@ export function newWorld(n: number, players: string[], gone: number[] = [], rnd 
 }
 function mk(w: World, kind: Kind, team: Team, gx: number, gy: number, a: number, spawn: number): Tank {
   const t: Tank = { id: w.seq++, kind, team, x: gx * T + T / 2, y: gy * T + T / 2, body: a, turret: a, alive: true, cool: team === 'p' ? 0 : 1 + Math.random(), mineCool: team === 'p' ? 0 : 2, vx: 0, vy: 0, goal: [], think: 0, want: a, aimOk: false, odo: 0, seen: 0, spawn, key: 0 };
-  if (kind === 'boss') t.hp = bossHp(bossNo(w.mission));
+  if (kind === 'boss') { t.hp = bossHp(bossNo(w.mission)); t.armor = t.armorMax = BOSS_ARMOR; t.armorT = 0; }
   return t;
 }
 const cell = (w: World, x: number, y: number) => { const gx = Math.floor(x / T), gy = Math.floor(y / T); return gx < 0 || gy < 0 || gx >= COLS || gy >= ROWS ? '#' : w.grid[gy][gx]; };
@@ -270,12 +277,21 @@ function explode(w: World, x: number, y: number) {
 function hit(w: World, t: Tank, n: number, x: number, y: number) {
   if (t.hp === undefined) { kill(w, t); return true; }
   if (!t.alive || (t.inv ?? 0) > 0) return false;
+  t.armorT = 0;
+  if (t.armor) { // an intact plate takes the hit: no hp lost
+    t.armor = Math.max(0, t.armor - n); t.inv = ARMOR_INV;
+    w.booms.push({ x, y, t: 0, big: false });
+    w.shake = Math.max(w.shake, 0.2);
+    w.events.push('armor');
+    if (!t.armor) w.events.push('armorbreak');
+    return false;
+  }
   t.hp -= n;
   if (t.hp <= 0) { t.hp = 0; kill(w, t); return true; }
   t.inv = 0.15;
   w.booms.push({ x, y, t: 0, big: false });
   w.shake = Math.max(w.shake, 0.15);
-  w.events.push('armor');
+  w.events.push('hurt'); // hp lost (armour gone)
   return false;
 }
 function kill(w: World, t: Tank) {
@@ -324,6 +340,18 @@ function pathTo(w: World, from: Tank, tx: number, ty: number): { x: number; y: n
   for (let c = gy * COLS + gx; c !== -1 && c !== sy * COLS + sx; c = prev.get(c)!) out.unshift({ x: (c % COLS) * T + T / 2, y: Math.floor(c / COLS) * T + T / 2 });
   return out.slice(0, 6);
 }
+/** AI boss: a salvo of 2-3 heavy shells in a small fan, then a long pause. Silent in the first 1.5 s of a round (spawn protection). */
+function salvo(w: World, t: Tank, rnd: () => number) {
+  if (w.t < 1.5 || t.cool > 0) return;
+  if (!t.burst) { t.burst = rnd() < 0.5 ? 2 : 3; t.shots = t.burst; w.events.push('salvo'); }
+  const a = t.turret;
+  t.turret = a + (t.shots! - t.burst - (t.shots! - 1) / 2) * 0.16;
+  const ok = fire(w, t);
+  t.turret = a;
+  if (!ok) return;
+  t.burst--;
+  t.cool = t.burst ? 0.2 : 2.6 + rnd() * 1.4;
+}
 function brain(w: World, t: Tank, dt: number, rnd: () => number) {
   const s = SPEC[t.kind];
   const foes = w.tanks.filter((x) => x.alive && hostile(w, t, x));
@@ -362,7 +390,7 @@ function brain(w: World, t: Tank, dt: number, rnd: () => number) {
   if (t.aimOk && Math.abs(ang(t.turret - t.want)) < 0.06) {
     // never fire into a friend
     const m = muzzle(t), h = trace(w, m.x, m.y, t.turret, s.bounce, 1400, t.id);
-    if (h && hostile(w, t, h)) fire(w, t);
+    if (h && hostile(w, t, h)) { if (t.kind === 'boss') salvo(w, t, rnd); else fire(w, t); }
   }
   // mines
   t.mineCool -= dt;
@@ -390,10 +418,11 @@ function brain(w: World, t: Tank, dt: number, rnd: () => number) {
     let want: { x: number; y: number } | null = null;
     if (s.move === 'chase') {
       // close in, but stop at a fighting distance; inside the band [0.75, 1.15] x keep it stands still
-      const d = dist(foe), keep = t.kind === 'shadow' ? 120 : 170;
-      if (d >= keep * 0.75 && d <= keep * 1.15) { t.goal = []; hold = true; }
+      const d = dist(foe), keep = t.kind === 'shadow' ? 120 : t.kind === 'boss' ? 230 : 170;
+      // the boss only stands still with a clear line of fire; otherwise it creeps on to find one
+      if (d >= keep * 0.75 && d <= keep * 1.15 && (t.kind !== 'boss' || t.aimOk)) { t.goal = []; hold = true; }
       else {
-        const k = d > keep ? 1 : -0.6;
+        const k = d > keep || (t.kind === 'boss' && !t.aimOk) ? 1 : -0.6;
         want = { x: t.x + (foe.x - t.x) * 0.6 * k + (rnd() - 0.5) * 80, y: t.y + (foe.y - t.y) * 0.6 * k + (rnd() - 0.5) * 80 };
       }
     } else want = { x: t.x + (rnd() - 0.5) * 320, y: t.y + (rnd() - 0.5) * 320 };
@@ -417,6 +446,7 @@ export function step(w: World, dt: number, inputs: Record<string, Input>, rnd = 
     if (!t.alive) continue;
     t.cool -= dt;
     if (t.inv) t.inv = Math.max(0, t.inv - dt);
+    if (t.armorMax && t.armor! < t.armorMax && (t.armorT = (t.armorT ?? 0) + dt) >= ARMOR_REGEN) { t.armor!++; t.armorT = 0; w.events.push('armorup'); }
     if (t.team === 'p') {
       const i = inputs[t.pid ?? ''];
       t.mineCool -= dt;
@@ -469,7 +499,16 @@ export function step(w: World, dt: number, inputs: Record<string, Input>, rnd = 
       if (hard(w, s.x, s.y + sy)) { if (s.b-- <= 0) { dead.add(s.id); w.booms.push({ x: s.x, y: s.y, t: 0, big: false }); w.events.push('pop'); break; } s.vy = -s.vy; w.events.push('bounce'); } else s.y += sy;
       for (const t of w.tanks) {
         if (!t.alive || (t.id === s.owner && s.age < 0.25)) continue;
-        if ((t.x - s.x) ** 2 + (t.y - s.y) ** 2 < (radiusOf(t) + shellR(s)) ** 2) { if (t.kind !== 'boss' || s.team === 'p' || w.versus) hit(w, t, 1, s.x, s.y); dead.add(s.id); break; } // the boss shrugs off its escort's shells
+        if ((t.x - s.x) ** 2 + (t.y - s.y) ** 2 < (radiusOf(t) + shellR(s)) ** 2) {
+          if (t.armorMax && hostile(w, t, s) && (t.inv ?? 0) > 0) { // armour still ringing: the shell glances off
+            const nx = s.x - t.x, ny = s.y - t.y, d = Math.hypot(nx, ny) || 1, dot = (s.vx * nx + s.vy * ny) / d;
+            if (dot < 0) { s.vx -= 2 * dot * nx / d; s.vy -= 2 * dot * ny / d; }
+            const r = radiusOf(t) + shellR(s) + 1; s.x = t.x + nx / d * r; s.y = t.y + ny / d * r; s.age = 0;
+            w.events.push('bounce'); break;
+          }
+          if (t.kind !== 'boss' || s.team === 'p' || w.versus) hit(w, t, 1, s.x, s.y);
+          dead.add(s.id); break;
+        } // the boss shrugs off its escort's shells
       }
       for (const m of w.mines) if ((m.x - s.x) ** 2 + (m.y - s.y) ** 2 < (MINE_R + shellR(s)) ** 2) { dead.add(s.id); m.t = 1e9; }
     }
@@ -542,7 +581,7 @@ export function newVersusWorld(mode: VsMode, map: number, humans: string[], pain
     const [gx, gy] = at[slot], human = !!mine[i], boss = mode === '2v1' && side === 1;
     const t = mk(w, boss ? 'boss' : human ? 'player' : 'bot', human ? 'p' : 'e', gx, gy, Math.atan2(AH / 2 - (gy * T + T / 2), AW / 2 - (gx * T + T / 2)), human ? -1 - i : i);
     if (human) t.pid = humans[i];
-    if (boss) t.hp = BOSS_PLAYER.hp;
+    if (boss) t.hp = BOSS_PLAYER.hp; // armour comes from mk()
     t.paint = human ? mine[i] : pick(); t.side = side;
     w.tanks.push(t);
   });
@@ -561,8 +600,8 @@ export const matchWinner = (v: Versus) => v.wins.findIndex((n) => n >= v.target)
 export const rushBosses = (wave: number) => (wave >= 6 ? 3 : wave >= 3 ? 2 : 1);
 /** Escort tanks in a wave (without the bosses): grows with the wave; the arena has room for 6 slots in all. */
 export const rushEnemies = (wave: number) => Math.min(7 - rushBosses(wave), wave + 1);
-/** Hits a boss takes in a wave: 6, one more every second wave, at most 10. */
-export const rushHp = (wave: number) => Math.min(10, BOSS_HP + Math.floor((wave - 1) / 2));
+/** Hits a boss takes in a wave: 5, one more every second wave, at most 8. */
+export const rushHp = (wave: number) => Math.min(8, BOSS_HP + Math.floor((wave - 1) / 2));
 /** A fresh boss rush world for wave `wave` (1, 2, ...); `players` as in the campaign. Arenas rotate through BOSS_ARENAS. */
 export function newRushWorld(wave: number, players: string[], rnd = Math.random, paints?: Record<string, string>): World {
   const nb = rushBosses(wave), ne = rushEnemies(wave), pool = wave < 3 ? 'gt' : wave < 5 ? 'yrs' : wave < 8 ? 'rpw' : 'pwk';
@@ -584,16 +623,17 @@ export const LESSONS: Lesson[] = [
   { map: open({ 4: '..........cc........', 5: '..........cc........', 6: '..P.......cc........', 7: '..........cc........', 8: '..........cc........' }), goal: 'crates', de: ['Minen', 'Fahr an die Kartons, leg mit Leertaste (oder Rechtsklick, 💣) eine Mine und fahr schnell weg. Sprenge alle Kartons.'], en: ['Mines', 'Drive up to the cardboard boxes, lay a mine with Space (or right click, 💣) and get away fast. Blow up all boxes.'] },
   { map: open({ 3: '......#.....#.......', 6: '..P...........b.....', 9: '......#.....#.......' }), goal: 'kill', de: ['Ernstfall', 'Diese Rostlaube schiesst zurück. Schiess ihre Geschosse ab oder weich aus, dann erwisch sie.'], en: ['For real', 'This one shoots back. Shoot its shells down or dodge them, then get it.'] },
 ];
-export function lessonWorld(i: number, player: string, paints?: Record<string, string>): World {
+/** `players`: one id or two (co-op: both spawn, the lesson goal counts for the team). */
+export function lessonWorld(i: number, players: string | string[], paints?: Record<string, string>): World {
   const l = LESSONS[i];
-  const w = newWorld(0, [player], [], Math.random, l.map, paints);
+  const w = newWorld(0, [players].flat().slice(0, 2), [], Math.random, l.map, paints);
   if (l.flag) w.flag = { x: l.flag[0] * T + T / 2, y: l.flag[1] * T + T / 2 };
   for (const t of w.tanks) if (t.kind === 'rust') t.cool = 3;
   return w;
 }
 export function lessonDone(i: number, w: World) {
-  const l = LESSONS[i], me = w.tanks.find((t) => t.team === 'p');
-  if (l.goal === 'reach') return !!me && !!w.flag && Math.hypot(me.x - w.flag.x, me.y - w.flag.y) < 26;
+  const l = LESSONS[i];
+  if (l.goal === 'reach') return !!w.flag && w.tanks.some((t) => t.team === 'p' && t.alive && Math.hypot(t.x - w.flag!.x, t.y - w.flag!.y) < 26);
   if (l.goal === 'crates') return !w.grid.some((r) => r.includes('c'));
   return cleared(w);
 }

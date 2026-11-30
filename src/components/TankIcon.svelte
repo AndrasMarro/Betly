@@ -19,6 +19,13 @@
     medal: '<circle cx="12" cy="15" r="5"/><path d="M8.5 11L6 3h4l2 4 2-4h4l-2.5 8"/>',
     book: '<path d="M4 5a2 2 0 012-2h13v16H6a2 2 0 00-2 2z"/><path d="M4 19V5M9 8h6"/>',
     crown: '<path d="M3 18l1.5-10 4.5 5 3-7 3 7 4.5-5L21 18zM3 21h18"/>',
+    'arrow-right': '<path d="M4 12h15M13 6l6 6-6 6"/>',
+    home: '<path d="M3 11l9-8 9 8M5 9.5V21h14V9.5M10 21v-6h4v6"/>',
+    replay: '<path d="M4 12a8 8 0 108-8H7M7 1l-3 3 3 3"/>',
+    shield: '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/>',
+    'shield-broken': '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M13 5l-3 5 4 2-3 6"/>',
+    check: '<path d="M5 12.5l4.5 4.5L19 7"/>',
+    clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
     exit: '<path d="M10 4H5v16h5M15 8l4 4-4 4M19 12H9"/>',
   };
 </script>

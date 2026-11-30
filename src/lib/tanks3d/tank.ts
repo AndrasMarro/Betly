@@ -26,6 +26,12 @@ export type TankModel = {
   fire(): void;
   /** A hit: the whole model flashes white and fades back (only for tanks that own their materials: the boss). */
   hit(): void;
+  /** Boss armour: show n of max plates (instant = no animation). (hx, hz) = world direction of the hit: the plate facing it goes. True when a plate came or went;
+   *  `lastPlate` then holds where it was (world position, outward direction). Models without plates ignore this. */
+  armor(n: number, max: number, instant: boolean, hx: number, hz: number): boolean;
+  lastPlate: { x: number; y: number; z: number; nx: number; nz: number };
+  /** A heavy shot: the muzzle rings of the boss glow and cool down again. */
+  heat(): void;
   /** 1 = solid; the phantom fades towards 0. */
   setOpacity(a: number): void;
   dispose(): void;
@@ -36,7 +42,8 @@ export function gunGeometry() {
   return { muzzle: (TANK.turretRadius * 0.7 + TANK.barrelLength + 0.03) * TANK.scale, height: TANK.barrelHeight * TANK.scale };
 }
 
-export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGeometries: typeof import('three/examples/jsm/utils/BufferGeometryUtils.js').mergeGeometries) {
+/** `lite`: the light preview (pictures, guide films): the boss gets its plates but no shield shimmer. */
+export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGeometries: typeof import('three/examples/jsm/utils/BufferGeometryUtils.js').mergeGeometries, lite = false) {
   const owned: { dispose(): void }[] = [];
   const keep = <X extends { dispose(): void }>(x: X) => (owned.push(x), x);
   const K = TANK, R = K.turretRadius, xs = K.hullLength / 2, gz = K.trackGap / 2, top = K.hullTop;
@@ -104,7 +111,19 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGeome
     bossExtractor: keep(axisX(new THREE.CylinderGeometry(K.barrelRadius * 2.2, K.barrelRadius * 2.2, 0.07, 20))),
     bossMuzzle: keep(axisX(new THREE.CylinderGeometry(K.barrelRadius * 2.25, K.barrelRadius * 2.25, 0.1, 20))),
     bossBore: keep(new THREE.CircleGeometry(K.barrelRadius * 1.2, 16)).rotateY(Math.PI / 2),
+    // the boss's armour plates (bevelled slabs) and the shield dome (a unit sphere, stretched over the hull)
+    armorFront: keep(new RoundedBoxGeometry(0.3, 0.035, 0.36, 3, 0.012)),
+    armorSide: keep(new RoundedBoxGeometry(0.5, 0.19, 0.035, 3, 0.012)),
+    dome: keep(new THREE.SphereGeometry(1, 32, 18)),
   };
+  // brushed steel for the plates: fine light/dark streaks along the long side and a lighter rim (made once, when the first boss is built)
+  let armorTex: THREE_NS.CanvasTexture | null = null;
+  const armorMap = () => armorTex ??= keep(tex(THREE, 128, 64, (c) => {
+    c.fillStyle = BOSS.armor.color; c.fillRect(0, 0, 128, 64);
+    let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    for (let y = 0; y < 64; y++) { c.fillStyle = rnd() < 0.5 ? 'rgba(255,255,255,' + (0.02 + rnd() * 0.07) + ')' : 'rgba(0,0,0,' + (0.04 + rnd() * 0.1) + ')'; c.fillRect(0, y, 128, 1); }
+    c.strokeStyle = BOSS.armor.edge; c.lineWidth = 6; c.strokeRect(0, 0, 128, 64);
+  }));
   // soft contact shadow under a tank: a blurred rounded rectangle that follows it (a decal on the floor)
   const shadowTex = keep(tex(THREE, 64, 64, (c) => {
     c.fillStyle = '#000'; c.fillRect(0, 0, 64, 64);
@@ -250,13 +269,16 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGeome
     const gy = K.barrelHeight - top, start = R * 0.7; // the barrel starts inside the mantlet
     add(boss ? G.bossMantlet : G.mantlet, shade, R * 0.92, gy, 0, turret);
     const gunGroup = new THREE.Group(); gunGroup.position.y = gy; turret.add(gunGroup);
+    // the boss's muzzle rings glow after a heavy shot (own material, driven by heat())
+    const AR = BOSS.armor, hot = boss ? new THREE.MeshStandardMaterial({ color: K.gunMetal.color, roughness: K.gunMetal.roughness, metalness: K.gunMetal.metalness, emissive: AR.heat.color, emissiveIntensity: 0 }) : null;
+    if (hot) mats.push(hot);
     const rocket = !!spec?.rocket && kind !== 'sniper';
     const barrel = boss ? G.bossBarrel : kind === 'sniper' ? G.longBarrel : rocket ? G.fatBarrel : G.barrel;
     const bl = boss ? 0.3 : kind === 'sniper' ? K.barrelLength * 1.18 : rocket ? K.barrelLength * 0.85 : K.barrelLength; // (the boss' thick gun ends where its shells start: 0.8 tiles out)
     if (!boss) add(G.sleeve, gun, R * 0.92 + 0.1, 0, 0, gunGroup);
     add(barrel, barrelMat, start + bl / 2, 0, 0, gunGroup);
-    add(boss ? G.bossMuzzle : G.muzzle, gun, start + bl - (boss ? 0.03 : 0), 0, 0, gunGroup);
-    if (boss) add(G.bossExtractor, gun, start + bl * 0.45, 0, 0, gunGroup);
+    add(boss ? G.bossMuzzle : G.muzzle, hot ?? gun, start + bl - (boss ? 0.03 : 0), 0, 0, gunGroup);
+    if (boss) add(G.bossExtractor, hot ?? gun, start + bl * 0.45, 0, 0, gunGroup);
     add(boss ? G.bossBore : G.bore, dark, start + bl + (boss ? 0.021 : 0.031), 0, 0, gunGroup).castShadow = false;
 
     // ---------- decoration per kind ----------
@@ -319,9 +341,74 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGeome
 
     const casters = meshes.filter((m) => m.castShadow); // the phantom stops casting while it is faded out
 
+    // ---------- boss armour: loose plates (front shield, left, right; not merged, they come and go), a shield shimmer while any is left, scratches when none is ----------
+    type Plate = { m: THREE_NS.Mesh; x: number; y: number; z: number; rz: number; nx: number; nz: number; on: boolean; t: number };
+    const plates: Plate[] = [], lastPlate = { x: 0, y: 0, z: 0, nx: 0, nz: 0 };
+    let shield: THREE_NS.Mesh | null = null, shieldMat: THREE_NS.ShaderMaterial | null = null, scratches: THREE_NS.Mesh | null = null;
+    let shieldK = 0, shieldGoal = 0, flare = 0, heatK = 0;
+    if (boss) {
+      const plateMat = new THREE.MeshStandardMaterial({ map: armorMap(), roughness: AR.roughness, metalness: AR.metalness });
+      mats.push(plateMat);
+      for (const [geo, x, y, z, rz, nx, nz] of [[G.armorFront, 0.325, 0.4, 0, -0.33, 1, 0], [G.armorSide, 0.1, 0.385, -0.36, 0, 0, -1], [G.armorSide, 0.1, 0.385, 0.36, 0, 0, 1]] as const) {
+        const m = new THREE.Mesh(geo, plateMat); m.castShadow = m.receiveShadow = true; m.position.set(x, y, z); m.rotation.z = rz; root.add(m);
+        plates.push({ m, x, y, z, rz, nx, nz, on: true, t: 1 });
+      }
+      // scratches on the bare hull: thin light streaks on the glacis and both flanks
+      const sg: THREE_NS.BufferGeometry[] = [], q = new THREE.Quaternion(), e = new THREE.Euler(0, 0, 0, 'ZYX'), one = new THREE.Vector3(1, 1, 1);
+      let seed = 11; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+      for (let i = 0; i < AR.scratch.count; i++) {
+        const len = 0.07 + rnd() * 0.1, side = i % 3; // 0 = glacis, 1/2 = flanks
+        const g = new THREE.BoxGeometry(len, side ? 0.008 : 0.004, side ? 0.014 : 0.005);
+        if (side) g.applyMatrix4(M4.compose(V3.set(-0.2 + rnd() * 0.5, 0.31 + rnd() * 0.08, (side === 1 ? -1 : 1) * 0.334), q.setFromEuler(e.set(0, 0, (rnd() - 0.5) * 0.6)), one));
+        else { const x = 0.28 + rnd() * 0.1; g.applyMatrix4(M4.compose(V3.set(x, 0.31 + (0.44 - x) * 0.33 + 0.036, (rnd() - 0.5) * 0.28), q.setFromEuler(e.set(0, (rnd() - 0.5) * 1.2, -0.33)), one)); }
+        sg.push(g);
+      }
+      const sgeo = mergeGeometries(sg)!; sg.forEach((g) => g.dispose()); merged.push(sgeo);
+      scratches = new THREE.Mesh(sgeo, new THREE.MeshStandardMaterial({ color: AR.scratch.color, roughness: 0.5, metalness: 0.3 }));
+      mats.push(scratches.material as THREE_NS.Material); scratches.visible = false; root.add(scratches);
+      if (!lite) {
+        const S = AR.shield;
+        shieldMat = new THREE.ShaderMaterial({
+          uniforms: { uColor: { value: new THREE.Color(S.color) }, uK: { value: 0 }, uTime: { value: 0 } },
+          vertexShader: 'varying vec3 vN; varying vec3 vV; varying float vY; void main() { vec4 mv = modelViewMatrix * vec4(position, 1.0); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); vY = position.y; gl_Position = projectionMatrix * mv; }',
+          fragmentShader: `uniform vec3 uColor; uniform float uK; uniform float uTime; varying vec3 vN; varying vec3 vV; varying float vY;
+            void main() { float f = pow(1.0 - abs(dot(normalize(vN), normalize(vV))), ${S.power.toFixed(2)}); float sh = ${(1 - S.wave).toFixed(3)} + ${S.wave.toFixed(3)} * sin(uTime * ${S.speed.toFixed(2)} * 3.0 + vY * 9.0);
+              gl_FragColor = vec4(uColor, f * sh * uK);
+              #include <colorspace_fragment>
+            }`,
+          transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false,
+        });
+        shield = new THREE.Mesh(G.dome, shieldMat); shield.scale.set(...S.size); shield.position.y = S.y; shield.renderOrder = 4; shieldK = shieldGoal = 1; root.add(shield); // (full armour until the game says otherwise)
+      }
+    }
+    const placePlate = (p: Plate) => { // t = 0..1: folds in from above and outside, tipped open
+      const k = (1 - p.t) ** 3, front = p.nx > 0;
+      p.m.visible = p.on && p.t > 0;
+      p.m.position.set(p.x + p.nx * k * AR.slide, p.y + k * AR.lift, p.z + p.nz * k * AR.slide);
+      p.m.rotation.z = p.rz - (front ? k * AR.tilt : 0);
+      p.m.rotation.x = front ? 0 : p.nz * k * AR.tilt;
+    };
+    /** The plate facing world direction (hx, hz) among those that are `on` (or all when none is). Scratch: no allocation. */
+    const facing = (on: boolean, hx: number, hz: number) => {
+      const a = -root.rotation.y, lx = hx * Math.cos(a) + hz * Math.sin(a), lz = -hx * Math.sin(a) + hz * Math.cos(a), known = hx !== 0 || hz !== 0;
+      let best = -1, bs = -9;
+      for (let i = 0; i < plates.length; i++) {
+        if (plates[i].on !== on) continue;
+        const sc = known ? plates[i].nx * lx + plates[i].nz * lz : i; // unknown direction: the last one
+        if (sc > bs) { bs = sc; best = i; }
+      }
+      return best;
+    };
+    const noteAt = (p: Plate) => { // where a plate is (world) and which way it faces
+      root.updateWorldMatrix(true, false);
+      V3.set(p.x, p.y, p.z); root.localToWorld(V3);
+      const a = -root.rotation.y, c = Math.cos(a), sn = Math.sin(a);
+      lastPlate.x = V3.x; lastPlate.y = V3.y; lastPlate.z = V3.z; lastPlate.nx = p.nx * c - p.nz * sn; lastPlate.nz = p.nx * sn + p.nz * c;
+    };
+
     // ---------- hit flash (own materials only): all emissive colours lerp to white and back ----------
     const white = new THREE.Color(1, 1, 1);
-    const glowing = own ? (mats.filter((m) => 'emissive' in m) as THREE_NS.MeshStandardMaterial[]).map((m) => ({ m, c: m.emissive.clone(), i: m.emissiveIntensity })) : [];
+    const glowing = own ? (mats.filter((m) => 'emissive' in m && m !== hot) as THREE_NS.MeshStandardMaterial[]).map((m) => ({ m, c: m.emissive.clone(), i: m.emissiveIntensity })) : [];
     let flashK = 0;
     const paintFlash = () => { for (const g of glowing) { g.m.emissive.copy(g.c).lerp(white, flashK); g.m.emissiveIntensity = g.i + (BOSS.flash.strength - g.i) * flashK; } };
 
@@ -339,7 +426,29 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGeome
         kick = Math.max(0, kick - dt * 6);
         gunGroup.position.x = -K.recoil * (kick * kick * (3 - 2 * kick)); // smooth return
         if (flashK > 0 && dt > 0) { flashK = Math.max(0, flashK - dt / BOSS.flash.life); paintFlash(); }
+        if (!boss || dt <= 0) return;
+        for (const p of plates) if (p.on && p.t < 1) { p.t = Math.min(1, p.t + dt / AR.rise); placePlate(p); }
+        if (heatK > 0) { heatK = Math.max(0, heatK - dt / AR.heat.life); hot!.emissiveIntensity = AR.heat.strength * heatK * heatK; }
+        if (shield) {
+          shieldK += Math.max(-1, Math.min(1, shieldGoal - shieldK)) * Math.min(1, dt * AR.shield.fade); flare = Math.max(0, flare - dt * 3);
+          const u = shieldMat!.uniforms; u.uK.value = Math.min(1.5, shieldK * AR.shield.strength * (1 + flare * AR.flare * 2)); u.uTime.value += dt;
+          shield.visible = u.uK.value > 0.004;
+        }
       },
+      lastPlate,
+      armor(n, max, instant, hx, hz) {
+        if (!plates.length) return false;
+        const want = Math.max(0, Math.min(plates.length, Math.round((n / Math.max(1, max)) * plates.length)));
+        let have = 0, changed = false;
+        for (const p of plates) if (p.on) have++;
+        while (have > want) { const i = facing(true, hx, hz), p = plates[i]; noteAt(p); p.on = false; p.t = 0; placePlate(p); have--; changed = true; flare = 1; }
+        while (have < want) { const i = facing(false, 0, 0), p = plates[i]; p.on = true; p.t = instant ? 1 : 0; placePlate(p); noteAt(p); have++; changed = true; }
+        if (!changed && have) noteAt(plates[facing(true, hx, hz)]);
+        shieldGoal = have ? 0.55 + (0.45 * have) / plates.length : 0; if (instant) shieldK = shieldGoal;
+        if (scratches) scratches.visible = !have;
+        return changed;
+      },
+      heat() { heatK = 1; if (hot) hot.emissiveIntensity = AR.heat.strength; },
       fire() { kick = 1; },
       hit() { if (!glowing.length) return; flashK = 1; paintFlash(); },
       setOpacity(a) {
@@ -351,7 +460,7 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGeome
         for (const m of casters) m.castShadow = a > 0.5;
         shadowMat.opacity = K.shadow.strength * a;
       },
-      dispose() { mats.forEach((m) => m.dispose()); merged.forEach((g) => g.dispose()); spinMeshes.forEach((s) => s.im.dispose()); if (own) shadowMat.dispose(); tread.dispose(); },
+      dispose() { mats.forEach((m) => m.dispose()); shieldMat?.dispose(); merged.forEach((g) => g.dispose()); spinMeshes.forEach((s) => s.im.dispose()); if (own) shadowMat.dispose(); tread.dispose(); },
     };
   }
   return { make, dispose: () => { for (const p of palettes.values()) p.mats.forEach((m) => m.dispose()); sharedShadow.dispose(); owned.forEach((o) => o.dispose()); } };
