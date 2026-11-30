@@ -2,7 +2,7 @@
 // Painted once into canvases (colour, roughness and a normal map from a height field). Colours and strengths come
 // from theme.ts; the caller disposes the textures.
 import type * as THREE_NS from 'three';
-import { WOOD, type WoodPalette } from './theme';
+import { WOOD, DECALS, type WoodPalette } from './theme';
 
 type THREE = typeof THREE_NS;
 type Maps = { map: THREE_NS.Texture; normal: THREE_NS.Texture; rough: THREE_NS.Texture };
@@ -96,4 +96,87 @@ export function treadPrint(THREE: THREE) {
   const t = canvasTex(THREE, w, h, data, false);
   t.colorSpace = THREE.NoColorSpace;
   return t;
+}
+
+/** Paints the floor decals of one mission into a canvas covering the field (`px` pixels per tile; canvas top = far edge): worn stickers (star, a "fragile" glass,
+ *  an approval stamp), stencil arrows and a ruler scale along a free side edge. Seeded by `seed` (the mission), placed only where the cell and its eight neighbours
+ *  are free ('.' in the grid), so never under blocks, crates, holes or spawn points. Colours and amounts: theme.ts DECALS. */
+export function paintDecals(c: CanvasRenderingContext2D, grid: string[][], seed: number, px: number) {
+  const rows = grid.length, cols = grid[0].length, D = DECALS, K = D.colors, rnd = rng(seed * 7919 + 13), r2 = (a: number, b: number) => a + rnd() * (b - a);
+  c.clearRect(0, 0, c.canvas.width, c.canvas.height);
+  const free = (x: number, y: number) => x >= 0 && y >= 0 && x < cols && y < rows && grid[y][x] === '.';
+  const used = new Uint8Array(cols * rows);
+  const spot = () => {
+    for (let i = 0; i < 160; i++) {
+      const x = 1 + Math.floor(rnd() * (cols - 2)), y = 1 + Math.floor(rnd() * (rows - 2));
+      let ok = true;
+      for (let dy = -1; dy <= 1 && ok; dy++) for (let dx = -1; dx <= 1; dx++) if (!free(x + dx, y + dy) || used[(y + dy) * cols + x + dx]) { ok = false; break; }
+      if (!ok) continue;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) used[(y + dy) * cols + x + dx] = 1;
+      return { x: x + 0.5 + r2(-0.12, 0.12), y: y + 0.5 + r2(-0.12, 0.12) };
+    }
+    return null;
+  };
+  const scuff = (w: number, h: number) => { // worn spots and scratches: erase a little of what was just painted
+    c.globalCompositeOperation = 'destination-out'; c.globalAlpha = 1;
+    for (let i = 0; i < D.wear; i++) {
+      c.fillStyle = `rgba(0,0,0,${r2(0.35, 0.9)})`;
+      const x = r2(-w / 2, w / 2), y = r2(-h / 2, h / 2);
+      if (i % 4 === 0) { c.save(); c.translate(x, y); c.rotate(r2(0, 3)); c.fillRect(0, 0, r2(0.1, 0.3) * px, 0.012 * px + 0.4); c.restore(); } else { c.beginPath(); c.arc(x, y, r2(0.012, 0.045) * px, 0, 6.3); c.fill(); }
+    }
+    c.globalCompositeOperation = 'source-over';
+  };
+  // everything below is drawn in tiles (scaled), the scuffs in pixels
+  const decal = (at: { x: number; y: number }, rot: number, size: number, draw: () => void) => {
+    c.save(); c.translate(at.x * px, at.y * px); c.rotate(rot);
+    c.save(); c.globalAlpha = r2(D.opacity[0], D.opacity[1]); c.scale(px, px); draw(); c.restore();
+    scuff(size * px, size * px);
+    c.restore();
+  };
+  const poly = (pts: number[][]) => { c.beginPath(); pts.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y))); c.closePath(); };
+  const sticker = [
+    () => { // a star on a round sticker
+      c.fillStyle = K.star; c.beginPath(); c.arc(0, 0, 0.42, 0, 6.3); c.fill();
+      c.strokeStyle = K.paper; c.lineWidth = 0.025; c.beginPath(); c.arc(0, 0, 0.36, 0, 6.3); c.stroke();
+      c.fillStyle = K.paper; poly(Array.from({ length: 10 }, (_, i) => { const a = -Math.PI / 2 + (i * Math.PI) / 5, r = i % 2 ? 0.1 : 0.26; return [Math.cos(a) * r, Math.sin(a) * r]; })); c.fill();
+    },
+    () => { // "fragile": a glass with a crack on a square label
+      c.fillStyle = K.paper; c.strokeStyle = K.care; c.lineWidth = 0.045; c.beginPath(); c.roundRect(-0.36, -0.36, 0.72, 0.72, 0.08); c.fill(); c.stroke();
+      c.fillStyle = K.care; poly([[-0.17, -0.24], [0.17, -0.24], [0.09, 0], [0.02, 0.05], [0.02, 0.19], [0.12, 0.23], [0.12, 0.29], [-0.12, 0.29], [-0.12, 0.23], [-0.02, 0.19], [-0.02, 0.05], [-0.09, 0]]); c.fill();
+      c.strokeStyle = K.paper; c.lineWidth = 0.03; c.beginPath(); c.moveTo(-0.08, -0.24); c.lineTo(0, -0.14); c.lineTo(-0.04, -0.08); c.lineTo(0.05, 0); c.stroke();
+    },
+    () => { // an approval stamp: double ring and a tick
+      c.strokeStyle = K.stamp; c.lineWidth = 0.045; c.beginPath(); c.arc(0, 0, 0.4, 0, 6.3); c.stroke();
+      c.lineWidth = 0.02; c.beginPath(); c.arc(0, 0, 0.32, 0, 6.3); c.stroke();
+      c.lineWidth = 0.075; c.lineCap = 'round'; c.lineJoin = 'round'; c.beginPath(); c.moveTo(-0.17, 0.01); c.lineTo(-0.04, 0.14); c.lineTo(0.19, -0.14); c.stroke();
+    },
+  ];
+  for (let i = 0; i < D.stickers; i++) { const at = spot(); if (at) decal(at, r2(-0.5, 0.5), 0.9, sticker[i % sticker.length]); }
+  for (let i = 0; i < D.arrows; i++) { // a stencilled arrow: the gaps are where the stencil's bridges were
+    const at = spot();
+    if (at) decal(at, Math.floor(rnd() * 4) * (Math.PI / 2) + r2(-0.08, 0.08), 1, () => {
+      c.fillStyle = K.arrow; poly([[-0.46, -0.1], [0.1, -0.1], [0.1, -0.23], [0.48, 0], [0.1, 0.23], [0.1, 0.1], [-0.46, 0.1]]); c.fill();
+      c.globalCompositeOperation = 'destination-out'; c.fillStyle = '#000'; c.fillRect(-0.18, -0.3, 0.035, 0.6); c.fillRect(0.19, -0.3, 0.035, 0.6); c.globalCompositeOperation = 'source-over';
+    });
+  }
+  if (D.ruler) { // the longest free stretch along the right or left edge (the left one lies in the frame's shadow, the near and far ones hide behind the frame), up to ten tiles; ticks point into the field
+    let best = { len: 0, at: 0, col: 0 };
+    for (const col of [cols - 1, 0]) for (let y = 0, run = 0; y <= rows; y++) {
+      if (y < rows && grid[y][col] === '.') run++; else { if (run > best.len) best = { len: run, at: y - run, col }; run = 0; }
+    }
+    if (best.len >= 6) {
+      const n = Math.min(10, best.len - 1), right = best.col > 0, start = (best.at + 0.5 + (best.len - 1 - n) / 2) * px;
+      c.save(); c.translate((right ? cols - 0.12 : 0.12) * px, right ? start + n * px : start); c.rotate(right ? -Math.PI / 2 : Math.PI / 2); // local x runs along the edge
+      c.globalAlpha = r2(D.opacity[0], D.opacity[1]); c.strokeStyle = c.fillStyle = K.ruler; c.lineWidth = Math.max(1, px * 0.025);
+      c.beginPath(); c.moveTo(0, 0); c.lineTo(n * px, 0); c.stroke();
+      c.font = `${Math.round(px * 0.17)}px sans-serif`; c.textAlign = 'center'; c.textBaseline = 'bottom';
+      for (let k = 0; k <= n * 10; k++) {
+        const len = k % 10 === 0 ? 0.2 : k % 5 === 0 ? 0.13 : 0.07;
+        c.beginPath(); c.moveTo((k / 10) * px, 0); c.lineTo((k / 10) * px, -len * px); c.stroke();
+        if (k % 10 === 0) c.fillText(String(k / 10), (k / 10) * px, -0.22 * px);
+      }
+      c.globalAlpha = 1; c.translate((n * px) / 2, -0.15 * px); scuff(n * px, 0.3 * px);
+      c.restore();
+    }
+  }
 }

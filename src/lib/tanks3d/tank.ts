@@ -139,10 +139,12 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGeome
   const newShadow = () => maskByHoles(THREE, new THREE.MeshBasicMaterial({ color: '#000', alphaMap: shadowTex, transparent: true, opacity: K.shadow.strength, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }));
   const sharedShadow = newShadow();
 
-  function make(kind: Kind, p2 = false): TankModel {
-    const paint: TankPaint = TANK_PAINT[p2 ? 'player2' : kind] ?? TANK_PAINT.patrol;
+  /** `paintKey`: a key of TANK_PAINT (hull colour); without it the colour of the kind is used. */
+  function make(kind: string, paintKey?: string): TankModel {
+    const spec = (SPEC as Record<string, (typeof SPEC)[Kind] | undefined>)[kind], key = paintKey && TANK_PAINT[paintKey] ? paintKey : kind;
+    const paint: TankPaint = TANK_PAINT[key] ?? TANK_PAINT.patrol;
     // the phantom fades, so it needs materials of its own; everybody else shares the set of their paint
-    const own = !!SPEC[kind]?.stealth, key = p2 ? 'player2' : kind;
+    const own = !!spec?.stealth;
     let pal = own ? undefined : palettes.get(key);
     if (!pal) { pal = palette(paint); if (!own) palettes.set(key, pal); }
     const mats: THREE_NS.Material[] = own ? [...pal.mats] : []; // what this tank owns (and fades)
@@ -234,7 +236,7 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGeome
     const gy = K.barrelHeight - top, start = R * 0.7; // the barrel starts inside the mantlet
     add(G.mantlet, shade, R * 0.92, gy, 0, turret);
     const gunGroup = new THREE.Group(); gunGroup.position.y = gy; turret.add(gunGroup);
-    const rocket = !!SPEC[kind]?.rocket && kind !== 'sniper';
+    const rocket = !!spec?.rocket && kind !== 'sniper';
     const barrel = kind === 'sniper' ? G.longBarrel : rocket ? G.fatBarrel : G.barrel;
     const bl = kind === 'sniper' ? K.barrelLength * 1.18 : rocket ? K.barrelLength * 0.85 : K.barrelLength;
     add(G.sleeve, gun, R * 0.92 + 0.1, 0, 0, gunGroup);

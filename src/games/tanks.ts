@@ -2,11 +2,12 @@
 // being hit. Shells bounce off walls, shells shoot each other down, mines go off when an enemy rolls by, when shot
 // or after their fuse, and blow up cardboard crates. Holes in the floor stop tanks but not shells.
 // Pure game logic: the page feeds inputs, calls step() and draws the world (lib/tankDraw.ts).
+import { PLAYER_PAINTS } from '../lib/tanks3d/theme.ts';
 export const T = 40, COLS = 20, ROWS = 14, AW = COLS * T, AH = ROWS * T;
 export const TANK_R = 15, SHELL_R = 4, MINE_R = 9, BLAST = 66;
 
 export type Team = 'p' | 'e';
-export type Kind = 'player' | 'dummy' | 'rust' | 'patrol' | 'arrow' | 'sapper' | 'hunter' | 'sniper' | 'commander' | 'phantom' | 'shadow';
+export type Kind = 'player' | 'dummy' | 'rust' | 'patrol' | 'arrow' | 'sapper' | 'hunter' | 'sniper' | 'commander' | 'phantom' | 'shadow' | 'bot';
 type Spec = {
   speed: number; turn: number; cd: [number, number]; max: number; bounce: number; shell: number; rocket?: boolean;
   mines?: number; mineCd?: number; aim: 'direct' | 'lead' | 'bank'; move: 'still' | 'wander' | 'chase'; dodge?: boolean; stealth?: boolean; noise?: number;
@@ -23,21 +24,27 @@ export const SPEC: Record<Kind, Spec> = {
   sniper: { speed: 0, turn: 2.6, cd: [1.8, 2.8], max: 1, bounce: 2, shell: 320, rocket: true, aim: 'bank', move: 'still' },
   commander: { speed: 96, turn: 3.6, cd: [0.35, 0.8], max: 4, bounce: 1, shell: 195, mines: 2, mineCd: 5, aim: 'lead', move: 'chase', dodge: true },
   phantom: { speed: 78, turn: 2.8, cd: [0.9, 1.8], max: 2, bounce: 1, shell: 190, aim: 'lead', move: 'chase', dodge: true, stealth: true },
+  /** Versus opponent (not in the campaign): a quick, dodging hunter that also lays a few mines. */
+  bot: { speed: 82, turn: 3, cd: [0.6, 1.2], max: 3, bounce: 1, shell: 190, mines: 2, mineCd: 6, aim: 'lead', move: 'chase', dodge: true },
   shadow: { speed: 128, turn: 4.2, cd: [0.5, 1.1], max: 3, bounce: 0, shell: 340, rocket: true, mines: 2, mineCd: 4, aim: 'lead', move: 'chase', dodge: true },
 };
 export const KIND_OF: Record<string, Kind> = { d: 'dummy', b: 'rust', g: 'patrol', t: 'arrow', y: 'sapper', r: 'hunter', s: 'sniper', p: 'commander', w: 'phantom', k: 'shadow' };
 export const NAMES: Record<Kind, [string, string]> = {
   player: ['Du', 'You'], dummy: ['Zielscheibe', 'Target'], rust: ['Rostlaube', 'Rust Bucket'], patrol: ['Patrouille', 'Patrol'], arrow: ['Pfeil', 'Dart'], sapper: ['Pionier', 'Sapper'],
-  hunter: ['Jäger', 'Hunter'], sniper: ['Scharfschütze', 'Marksman'], commander: ['Kommandant', 'Commander'], phantom: ['Phantom', 'Phantom'], shadow: ['Schatten', 'Shadow'],
+  hunter: ['Jäger', 'Hunter'], sniper: ['Scharfschütze', 'Marksman'], commander: ['Kommandant', 'Commander'], phantom: ['Phantom', 'Phantom'], shadow: ['Schatten', 'Shadow'], bot: ['Bot', 'Bot'],
 };
 
 export type Tank = {
   id: number; pid?: string; kind: Kind; team: Team; x: number; y: number; body: number; turret: number; alive: boolean;
   cool: number; mineCool: number; vx: number; vy: number; goal: { x: number; y: number }[]; think: number; want: number; aimOk: boolean;
   odo: number; seen: number; spawn: number; key: number;
+  /** Lacquer key in TANK_PAINT (tanks3d/theme.ts) when it is not given by the kind: chosen player colours, versus bots. */
+  paint?: string;
+  /** Versus: the side (team index) this tank fights for; tanks of the same side are friends. Unset outside versus. */
+  side?: number;
 };
-export type Shell = { id: number; x: number; y: number; vx: number; vy: number; b: number; owner: number; team: Team; rocket: boolean; age: number };
-export type Mine = { id: number; x: number; y: number; owner: number; team: Team; t: number };
+export type Shell = { id: number; x: number; y: number; vx: number; vy: number; b: number; owner: number; team: Team; rocket: boolean; age: number; side?: number };
+export type Mine = { id: number; x: number; y: number; owner: number; team: Team; t: number; side?: number };
 export type Boom = { x: number; y: number; t: number; big: boolean };
 export type Mark = { x: number; y: number; a: number; t: number };
 /** What stays on the floor: scraps of a crate or a tank (k: 'crate' or the tank kind). */
@@ -45,7 +52,12 @@ export type Scrap = { x: number; y: number; a: number; s: number; k: string };
 export type World = {
   mission: number; grid: string[][]; tanks: Tank[]; shells: Shell[]; mines: Mine[]; booms: Boom[]; tracks: Mark[]; scorch: { x: number; y: number; r: number }[];
   t: number; seq: number; events: string[]; dirty: boolean; debris: Scrap[]; shake: number; flag?: { x: number; y: number } | null;
+  /** Set in versus matches: enmity is then decided by `side`, not by `team`. */
+  versus?: Versus;
 };
+/** Versus match state: `wins` per side (2 sides, or 4 in a free-for-all), the round being played, rounds needed to win. */
+export type VsMode = '1v1' | '2v2' | 'ffa';
+export type Versus = { mode: VsMode; wins: number[]; round: number; target: number };
 export type Input = { mx: number; my: number; aim: number; fire: boolean; mine: boolean };
 
 // ---------- missions: 20 x 14, '#' tin block, 'c' cardboard crate, 'o' hole, P/Q players, letters enemies ----------
@@ -101,7 +113,7 @@ export const multFor = (cleared: number) => Math.round((1 + 0.03 * cleared + 0.0
 
 // ---------- the world ----------
 /** A fresh world for mission n. `players`: ids of the human tanks (1 or 2). `gone`: enemy slots already destroyed (kept on a retry). */
-export function newWorld(n: number, players: string[], gone: number[] = [], rnd = Math.random, custom?: string[]): World {
+export function newWorld(n: number, players: string[], gone: number[] = [], rnd = Math.random, custom?: string[], paints?: Record<string, string>): World {
   const rows = custom ?? missionMap(n, rnd);
   const grid = rows.map((r) => r.split(''));
   const w: World = { mission: n, grid, tanks: [], shells: [], mines: [], booms: [], tracks: [], scorch: [], t: 0, seq: 1, events: [], dirty: true, debris: [], shake: 0, flag: null };
@@ -117,7 +129,7 @@ export function newWorld(n: number, players: string[], gone: number[] = [], rnd 
     }
   }
   const P = pts.P ?? [2, 6], Q = pts.Q ?? [P[0], Math.min(ROWS - 1, P[1] + 2)];
-  players.forEach((pid, i) => { const t = mk(w, 'player', 'p', ...(i ? Q : P), 0, -1 - i); t.pid = pid; w.tanks.push(t); });
+  players.forEach((pid, i) => { const t = mk(w, 'player', 'p', ...(i ? Q : P), 0, -1 - i); t.pid = pid; if (paints?.[pid]) t.paint = paints[pid]; w.tanks.push(t); });
   return w;
 }
 function mk(w: World, kind: Kind, team: Team, gx: number, gy: number, a: number, spawn: number): Tank {
@@ -147,6 +159,21 @@ export function trace(w: World, x: number, y: number, a: number, bounces: number
   }
   return null;
 }
+/** The flight path of a shell from (x, y) at angle a, as the same wall bounces as trace(): start, every bounce point and the end
+ *  (first tank touched, the wall where it pops, or after `len` pixels). For the aiming aid; does not change the world. */
+export function shellPath(w: World, x: number, y: number, a: number, bounces: number, len = 900, skip = -1): { x: number; y: number }[] {
+  let vx = Math.cos(a) * 4, vy = Math.sin(a) * 4, b = bounces;
+  const pts = [{ x, y }];
+  for (let d = 0; d < len; d += 4) {
+    const nx = x + vx;
+    if (hard(w, nx, y)) { if (b-- <= 0) break; vx = -vx; pts.push({ x, y }); } else x = nx;
+    const ny = y + vy;
+    if (hard(w, x, ny)) { if (b-- <= 0) break; vy = -vy; pts.push({ x, y }); } else y = ny;
+    if (w.tanks.some((t) => t.alive && t.id !== skip && (x - t.x) ** 2 + (y - t.y) ** 2 < (TANK_R + 2) ** 2)) break;
+  }
+  pts.push({ x, y });
+  return pts;
+}
 const muzzle = (t: Tank) => ({ x: t.x + Math.cos(t.turret) * 24, y: t.y + Math.sin(t.turret) * 24 });
 
 function fire(w: World, t: Tank) {
@@ -154,7 +181,7 @@ function fire(w: World, t: Tank) {
   if (t.cool > 0 || w.shells.filter((x) => x.owner === t.id).length >= s.max) return false;
   const m = muzzle(t);
   if (hard(w, m.x, m.y)) return false; // barrel in a wall
-  w.shells.push({ id: w.seq++, x: m.x, y: m.y, vx: Math.cos(t.turret) * s.shell, vy: Math.sin(t.turret) * s.shell, b: s.bounce, owner: t.id, team: t.team, rocket: !!s.rocket, age: 0 });
+  w.shells.push({ id: w.seq++, x: m.x, y: m.y, vx: Math.cos(t.turret) * s.shell, vy: Math.sin(t.turret) * s.shell, b: s.bounce, owner: t.id, team: t.team, rocket: !!s.rocket, age: 0, side: t.side });
   t.cool = s.cd[0] + Math.random() * (s.cd[1] - s.cd[0]);
   w.events.push(s.rocket ? 'rocket' : 'fire');
   return true;
@@ -163,7 +190,7 @@ function layMine(w: World, t: Tank) {
   const s = SPEC[t.kind];
   if (t.mineCool > 0 || w.mines.filter((m) => m.owner === t.id).length >= (s.mines ?? 0)) return;
   if (w.mines.some((m) => (m.x - t.x) ** 2 + (m.y - t.y) ** 2 < 30 * 30)) return;
-  w.mines.push({ id: w.seq++, x: t.x, y: t.y, owner: t.id, team: t.team, t: 0 });
+  w.mines.push({ id: w.seq++, x: t.x, y: t.y, owner: t.id, team: t.team, t: 0, side: t.side });
   t.mineCool = t.team === 'p' ? 0.4 : (s.mineCd ?? 4);
   w.events.push('mine');
 }
@@ -190,7 +217,7 @@ function kill(w: World, t: Tank) {
   t.alive = false;
   w.booms.push({ x: t.x, y: t.y, t: 0, big: true });
   w.scorch.push({ x: t.x, y: t.y, r: 30 });
-  scraps(w, t.x, t.y, t.kind === 'player' && t.spawn === -2 ? 'player2' : t.kind, 12, 30);
+  scraps(w, t.x, t.y, t.paint ?? (t.kind === 'player' && t.spawn === -2 ? 'player2' : t.kind), 12, 30);
   w.shake = Math.max(w.shake, t.team === 'p' ? 0.7 : 0.4);
   w.events.push(t.team === 'p' ? 'lost' : 'kill');
 }
@@ -201,6 +228,9 @@ function scraps(w: World, x: number, y: number, k: string, n: number, r: number)
 }
 
 // ---------- enemy brains ----------
+type Camp = { team: Team; side?: number };
+/** Who fights whom: in versus every side for itself (same side = friends), otherwise player team against enemies. */
+export const hostile = (w: World, a: Camp, b: Camp) => (w.versus ? a.side !== b.side : a.team !== b.team);
 function pathTo(w: World, from: Tank, tx: number, ty: number): { x: number; y: number }[] {
   const sx = Math.floor(from.x / T), sy = Math.floor(from.y / T), gx = Math.floor(tx / T), gy = Math.floor(ty / T);
   const prev = new Map<number, number>(), q = [sy * COLS + sx];
@@ -223,14 +253,14 @@ function pathTo(w: World, from: Tank, tx: number, ty: number): { x: number; y: n
 }
 function brain(w: World, t: Tank, dt: number, rnd: () => number) {
   const s = SPEC[t.kind];
-  const foes = w.tanks.filter((x) => x.alive && x.team === 'p');
+  const foes = w.tanks.filter((x) => x.alive && hostile(w, t, x));
   if (!foes.length) return;
   const foe = foes.reduce((a, b) => ((a.x - t.x) ** 2 + (a.y - t.y) ** 2 < (b.x - t.x) ** 2 + (b.y - t.y) ** 2 ? a : b));
   t.think -= dt;
   // aiming
   if (t.think <= 0) {
     t.think = s.aim === 'bank' ? 0.45 : 0.25;
-    const hitsFoe = (a: number) => { const m = { x: t.x + Math.cos(a) * 24, y: t.y + Math.sin(a) * 24 }; const h = trace(w, m.x, m.y, a, s.bounce, 1400, t.id); return !!h && h.team === 'p'; };
+    const hitsFoe = (a: number) => { const m = { x: t.x + Math.cos(a) * 24, y: t.y + Math.sin(a) * 24 }; const h = trace(w, m.x, m.y, a, s.bounce, 1400, t.id); return !!h && hostile(w, t, h); };
     let want = Math.atan2(foe.y - t.y, foe.x - t.x);
     if (s.aim === 'lead') {
       const d = Math.hypot(foe.x - t.x, foe.y - t.y), time = d / s.shell;
@@ -254,7 +284,7 @@ function brain(w: World, t: Tank, dt: number, rnd: () => number) {
   if (t.aimOk && Math.abs(ang(t.turret - t.want)) < 0.06) {
     // never fire into a friend
     const m = muzzle(t), h = trace(w, m.x, m.y, t.turret, s.bounce, 1400, t.id);
-    if (h && h.team === 'p') fire(w, t);
+    if (h && hostile(w, t, h)) fire(w, t);
   }
   // mines
   t.mineCool -= dt;
@@ -264,7 +294,7 @@ function brain(w: World, t: Tank, dt: number, rnd: () => number) {
   let mx = 0, my = 0;
   // dodge incoming shells and keep away from mines
   if (s.dodge) for (const sh of w.shells) {
-    if (sh.team === t.team) continue;
+    if (!hostile(w, t, sh)) continue;
     const rx = t.x - sh.x, ry = t.y - sh.y, sp = Math.hypot(sh.vx, sh.vy), along = (rx * sh.vx + ry * sh.vy) / sp;
     if (along < 0 || along > 160) continue;
     const side = (rx * sh.vy - ry * sh.vx) / sp;
@@ -363,7 +393,7 @@ export function step(w: World, dt: number, inputs: Record<string, Input>, rnd = 
   const going: Mine[] = [];
   for (const m of w.mines) {
     m.t += dt;
-    const near = m.t > 0.6 && w.tanks.some((t) => t.alive && t.team !== m.team && (t.x - m.x) ** 2 + (t.y - m.y) ** 2 < 42 * 42);
+    const near = m.t > 0.6 && w.tanks.some((t) => t.alive && hostile(w, t, m) && (t.x - m.x) ** 2 + (t.y - m.y) ** 2 < 42 * 42);
     if (near || m.t > 10) going.push(m);
   }
   if (going.length) { w.mines = w.mines.filter((m) => !going.includes(m)); for (const m of going) explode(w, m.x, m.y); }
@@ -377,6 +407,54 @@ export const wiped = (w: World) => !w.tanks.some((t) => t.alive && t.team === 'p
 /** Enemy slots destroyed so far (they stay destroyed when the mission is tried again). */
 export const goneSlots = (w: World, before: number[]) => [...before, ...w.tanks.filter((t) => t.team === 'e' && !t.alive).map((t) => t.spawn)];
 
+// ---------- versus: no stake, no campaign; first side to win 3 rounds takes the match ----------
+/** Four-fold symmetric maps (so every corner is as good as every other), built from the top left quarter (10 x 7).
+ *  Spawns: 1 top left, 2 bottom right, 3 bottom left, 4 top right. */
+const quad4 = (q: string[]) => {
+  const top = q.map((r) => r + [...r].reverse().join('')), g = [...top, ...[...top].reverse()].map((r) => r.split(''));
+  g[1][1] = '1'; g[12][18] = '2'; g[12][1] = '3'; g[1][18] = '4';
+  return g.map((r) => r.join(''));
+};
+export const VS_MAPS: string[][] = [
+  ['..........', '..........', '...#..cc..', '...#......', '.......o..', '..cc......', '......####'], // the slab
+  ['..........', '.....#....', '.....#....', '..oo......', '..oo..cc..', '..........', '#.......oo'], // the pits
+  ['..........', '..........', '.####.....', '.........c', '....#.....', '....#..cc.', '..........'], // the walls
+].map(quad4);
+/** Who sits where, in the order humans take the seats (host first): 1v1 host vs guest, 2v2 host and guest as a team
+ *  against two bots, free-for-all everybody on their own. Empty seats are bots. */
+const VS_SEATS: Record<VsMode, { slot: string; side: number }[]> = {
+  '1v1': [{ slot: '1', side: 0 }, { slot: '2', side: 1 }],
+  '2v2': [{ slot: '1', side: 0 }, { slot: '3', side: 0 }, { slot: '2', side: 1 }, { slot: '4', side: 1 }],
+  ffa: [{ slot: '1', side: 0 }, { slot: '2', side: 1 }, { slot: '3', side: 2 }, { slot: '4', side: 3 }],
+};
+export const newVersus = (mode: VsMode): Versus => ({ mode, wins: Array(mode === 'ffa' ? 4 : 2).fill(0), round: 1, target: 3 });
+/** A fresh versus round on map `map`. `humans`: ids of the human tanks (host first); `paints`: their chosen colours.
+ *  Everybody gets a different colour from PLAYER_PAINTS (humans keep theirs where possible, bots take what is free). */
+export function newVersusWorld(mode: VsMode, map: number, humans: string[], paints: Record<string, string> = {}, rnd = Math.random, v: Versus = newVersus(mode)): World {
+  const grid = VS_MAPS[map % VS_MAPS.length].map((r) => r.split(''));
+  const w: World = { mission: v.round - 1, grid, tanks: [], shells: [], mines: [], booms: [], tracks: [], scorch: [], t: 0, seq: 1, events: [], dirty: true, debris: [], shake: 0, flag: null, versus: { ...v, wins: [...v.wins] } };
+  const at: Record<string, [number, number]> = {};
+  for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) if (grid[y][x] >= '1' && grid[y][x] <= '4') { at[grid[y][x]] = [x, y]; grid[y][x] = '.'; }
+  const seats = VS_SEATS[mode], used = new Set<string>();
+  const pick = (want?: string) => { const k = want && !used.has(want) && (PLAYER_PAINTS as readonly string[]).includes(want) ? want : PLAYER_PAINTS.find((p) => !used.has(p))!; used.add(k); return k; };
+  const mine = humans.slice(0, seats.length).map((pid) => pick(paints[pid]));
+  seats.forEach(({ slot, side }, i) => {
+    const [gx, gy] = at[slot], human = i < mine.length;
+    const t = mk(w, human ? 'player' : 'bot', human ? 'p' : 'e', gx, gy, Math.atan2(AH / 2 - (gy * T + T / 2), AW / 2 - (gx * T + T / 2)), human ? -1 - i : i);
+    if (human) t.pid = humans[i];
+    t.paint = human ? mine[i] : pick(); t.side = side;
+    w.tanks.push(t);
+  });
+  return w;
+}
+/** The side that wins the round: null while two or more sides are alive, -1 when everybody is gone (draw). */
+export function roundWinner(w: World): number | null {
+  const alive = new Set(w.tanks.filter((t) => t.alive).map((t) => t.side));
+  return alive.size > 1 ? null : alive.size ? [...alive][0]! : -1;
+}
+/** The side that has won enough rounds, or -1. */
+export const matchWinner = (v: Versus) => v.wins.findIndex((n) => n >= v.target);
+
 // ---------- the training: five short lessons ----------
 export type Lesson = { map: string[]; goal: 'reach' | 'kill' | 'crates'; flag?: [number, number]; de: [string, string]; en: [string, string] };
 const open = (rows: Record<number, string>) => Array.from({ length: ROWS }, (_, y) => rows[y] ?? '....................');
@@ -387,9 +465,9 @@ export const LESSONS: Lesson[] = [
   { map: open({ 4: '..........cc........', 5: '..........cc........', 6: '..P.......cc........', 7: '..........cc........', 8: '..........cc........' }), goal: 'crates', de: ['Minen', 'Fahr an die Schaumstoffblöcke, leg mit Leertaste (oder Rechtsklick, 💣) eine Mine und fahr schnell weg. Sprenge alle Blöcke.'], en: ['Mines', 'Drive up to the foam blocks, lay a mine with Space (or right click, 💣) and get away fast. Blow up all blocks.'] },
   { map: open({ 3: '......#.....#.......', 6: '..P...........b.....', 9: '......#.....#.......' }), goal: 'kill', de: ['Ernstfall', 'Diese Rostlaube schiesst zurück. Schiess ihre Geschosse ab oder weich aus, dann erwisch sie.'], en: ['For real', 'This one shoots back. Shoot its shells down or dodge them, then get it.'] },
 ];
-export function lessonWorld(i: number, player: string): World {
+export function lessonWorld(i: number, player: string, paints?: Record<string, string>): World {
   const l = LESSONS[i];
-  const w = newWorld(0, [player], [], Math.random, l.map);
+  const w = newWorld(0, [player], [], Math.random, l.map, paints);
   if (l.flag) w.flag = { x: l.flag[0] * T + T / 2, y: l.flag[1] * T + T / 2 };
   for (const t of w.tanks) if (t.kind === 'rust') t.cool = 3;
   return w;

@@ -892,3 +892,83 @@ import * as TK from '../src/games/tanks.ts';
   for (let c = 2; c < 30; c++) assert(TK.multFor(c + 1) - TK.multFor(c) >= TK.multFor(c) - TK.multFor(c - 1), 'every mission adds at least as much as the one before');
   console.log('tanks checks passed', losses);
 }
+
+// Pappkameraden Versus: symmetric maps, seats per mode, sides, bots spare their own side, rounds and match
+{
+  // the campaign is untouched: player team 'p', enemies 'e', no sides, no versus
+  const c = TK.newWorld(0, ['me']);
+  assert(!c.versus && c.tanks.every((t) => t.side === undefined && t.paint === undefined && t.team === (t.pid ? 'p' : 'e')), 'campaign world has no sides');
+  assert.equal(TK.newWorld(0, ['me'], [], Math.random, undefined, { me: 'player3' }).tanks.find((t) => t.pid === 'me')!.paint, 'player3');
+
+  const open = (c: string) => c !== '#' && c !== 'c' && c !== 'o';
+  TK.VS_MAPS.forEach((m, i) => {
+    assert(m.length === TK.ROWS && m.every((r) => r.length === TK.COLS), `versus map ${i} is 20x14`);
+    // four-fold symmetry (spawn digits aside) and every spawn can reach every other
+    const g = m.map((r) => r.replace(/[1-4]/g, '.'));
+    for (let y = 0; y < TK.ROWS; y++) for (let x = 0; x < TK.COLS; x++) assert(g[y][x] === g[TK.ROWS - 1 - y][x] && g[y][x] === g[y][TK.COLS - 1 - x], `versus map ${i} symmetric at ${x},${y}`);
+    const seen = new Set<number>(), q = [1 * TK.COLS + 1];
+    while (q.length) { const k = q.pop()!; if (seen.has(k)) continue; seen.add(k); const x = k % TK.COLS, y = Math.floor(k / TK.COLS); for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const nx = x + dx, ny = y + dy; if (nx >= 0 && ny >= 0 && nx < TK.COLS && ny < TK.ROWS && open(g[ny][nx])) q.push(ny * TK.COLS + nx); } }
+    for (const [x, y] of [[18, 12], [1, 12], [18, 1]]) assert(seen.has(y * TK.COLS + x), `versus map ${i} spawns are connected`);
+  });
+
+  const sides = (w: TK.World) => w.tanks.map((t) => t.side);
+  const w11 = TK.newVersusWorld('1v1', 0, ['a'], { a: 'player3' });
+  assert.deepEqual(sides(w11), [0, 1]);
+  assert(w11.tanks[0].pid === 'a' && w11.tanks[0].paint === 'player3' && w11.tanks[1].kind === 'bot' && w11.tanks[1].paint !== 'player3', '1v1: me against a bot in another colour');
+  assert.deepEqual(TK.newVersusWorld('1v1', 0, ['a', 'b']).tanks.map((t) => t.pid), ['a', 'b']);
+  const w22 = TK.newVersusWorld('2v2', 1, ['a', 'b'], { a: 'player', b: 'player' });
+  assert.deepEqual(sides(w22), [0, 0, 1, 1]);
+  assert.deepEqual(w22.tanks.map((t) => t.kind), ['player', 'player', 'bot', 'bot'], 'host and guest are one team, bots the other');
+  assert.equal(new Set(w22.tanks.map((t) => t.paint)).size, 4, 'four different colours, even when both humans asked for the same');
+  const wff = TK.newVersusWorld('ffa', 2, ['a']);
+  assert.deepEqual(sides(wff), [0, 1, 2, 3]);
+  assert.equal(new Set(wff.tanks.map((t) => t.paint)).size, 4);
+  assert(wff.tanks.every((t) => !'1234'.includes(wff.grid[Math.floor(t.y / TK.T)][Math.floor(t.x / TK.T)])) && wff.grid.flat().every((c) => !'1234'.includes(c)), 'spawn digits are gone from the grid');
+  assert.equal(w22.versus!.mode, '2v2');
+
+  // enmity: versus by side, otherwise by team
+  assert(TK.hostile(w22, w22.tanks[0], w22.tanks[2]) && !TK.hostile(w22, w22.tanks[0], w22.tanks[1]));
+  assert(TK.hostile(c, { team: 'p' }, { team: 'e' }) && !TK.hostile(c, { team: 'e' }, { team: 'e' }));
+
+  // a bot never fires into its team mate: the mate stands in the line of fire, the only foe is behind it
+  const f = TK.newVersusWorld('2v2', 0, []), [b1, b2, e1] = f.tanks; // all bots; seats 1,3 (side 0), 2,4 (side 1)
+  f.grid = f.grid.map((r, y) => r.map(() => (y === 5 ? '.' : '#'))); f.tanks = [b1, b2, e1]; // a one-tile corridor
+  b1.x = 100; b1.y = 220; b2.x = 200; b2.y = 220; e1.x = 400; e1.y = 220; b1.turret = 0;
+  b2.cool = e1.cool = 1e9; const bank = TK.SPEC.bot.bounce; TK.SPEC.bot.bounce = 0; // no bank shots around the mate
+  for (let i = 0; i < 600; i++) { b1.mineCool = b2.mineCool = e1.mineCool = 99; TK.step(f, 1 / 60, {}); b1.x = 100; b1.y = 220; b2.vx = b2.vy = 0; }
+  assert(b2.alive && f.shells.every((s) => s.owner !== b1.id || s.x < b2.x), 'a bot does not shoot through its mate');
+  TK.SPEC.bot.bounce = bank;
+  // with a clear line it does shoot the foe
+  f.tanks = [b1, e1]; b1.x = 100; b1.y = 220; e1.x = 400; e1.y = 220; let shots = 0;
+  for (let i = 0; i < 600 && e1.alive; i++) { b1.mineCool = b2.mineCool = e1.mineCool = 99; TK.step(f, 1 / 60, {}); b1.x = 100; b1.y = 220; shots += f.shells.filter((s) => s.owner === b1.id && s.age < 0.02).length; }
+  assert(shots > 0, 'a bot shoots at a foe it can see');
+
+  // a mine of one side ignores its own side and goes off for the other
+  const mw = TK.newVersusWorld('2v2', 0, []); mw.tanks[1].x = mw.tanks[0].x + 10; mw.tanks[1].y = mw.tanks[0].y;
+  mw.tanks = mw.tanks.slice(0, 2);
+  mw.mines.push({ id: 900, x: mw.tanks[0].x, y: mw.tanks[0].y, owner: 77, team: 'e', t: 1, side: 0 });
+  TK.step(mw, 0.05, {});
+  assert.equal(mw.mines.length, 1, 'own side does not set the mine off');
+  mw.mines[0].side = 1; TK.step(mw, 0.05, {});
+  assert.equal(mw.mines.length, 0, 'the other side does');
+
+  // rounds
+  const rw = TK.newVersusWorld('2v2', 0, ['a', 'b']);
+  assert.equal(TK.roundWinner(rw), null);
+  rw.tanks[2].alive = false; assert.equal(TK.roundWinner(rw), null, 'one bot left');
+  rw.tanks[3].alive = false; assert.equal(TK.roundWinner(rw), 0, 'team 0 wins 2v2');
+  rw.tanks[0].alive = false; assert.equal(TK.roundWinner(rw), 0, 'team mate alone is enough');
+  rw.tanks[1].alive = false; assert.equal(TK.roundWinner(rw), -1, 'everybody gone is a draw');
+  const r1 = TK.newVersusWorld('1v1', 0, ['a']); r1.tanks[0].alive = false; assert.equal(TK.roundWinner(r1), 1);
+  const rf = TK.newVersusWorld('ffa', 0, ['a']); rf.tanks[1].alive = rf.tanks[2].alive = false; assert.equal(TK.roundWinner(rf), null, 'two left in FFA');
+  rf.tanks[3].alive = false; assert.equal(TK.roundWinner(rf), 0);
+  const v = TK.newVersus('ffa'); assert.equal(v.wins.length, 4);
+  v.wins[2] = 2; assert.equal(TK.matchWinner(v), -1); v.wins[2] = 3; assert.equal(TK.matchWinner(v), 2);
+  { // aiming aid: a shell fired at a wall bounces once and the path says where
+    const w = TK.newWorld(0, ['me'], [], () => 0.5, Array.from({ length: TK.ROWS }, (_, y) => (y === 6 ? '..P.........#.......' : '....................')));
+    const me = w.tanks.find((t) => t.pid === 'me')!, p = TK.shellPath(w, me.x + 24, me.y, 0, 1, 900, me.id);
+    assert(p.length === 3 && Math.abs(p[1].x - (12 * TK.T - 1)) < 5 && p[2].x < p[1].x, 'shellPath bounces off the wall and comes back');
+    assert(TK.shellPath(w, me.x + 24, me.y, 0, 0, 900, me.id).length === 2, 'shellPath without bounces ends at the wall');
+  }
+  console.log('versus checks passed');
+}

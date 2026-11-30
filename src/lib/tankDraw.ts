@@ -4,9 +4,14 @@
 import { T, COLS, ROWS, AW, AH, MINE_R, SPEC, type World, type Tank, type Kind } from '../games/tanks';
 
 type Paint = { body: string; dark: string; trim: string; deco: 'star' | 'rust' | 'stripes' | 'dots' | 'hazard' | 'flames' | 'camo' | 'crown' | 'pearl' | 'eyes' | 'ring' };
-export const PAINT: Record<Kind | 'player2', Paint> = {
+export const PAINT: Record<string, Paint> = {
   player: { body: '#4f7cff', dark: '#2a4bb8', trim: '#ffffff', deco: 'star' },
   player2: { body: '#ff8a2a', dark: '#b85a10', trim: '#fff3e6', deco: 'star' },
+  player3: { body: '#1fb24a', dark: '#127a31', trim: '#eaffe8', deco: 'star' },
+  player4: { body: '#ff3f9a', dark: '#c21868', trim: '#fff0f7', deco: 'star' },
+  player5: { body: '#ffd21a', dark: '#c79d00', trim: '#2a2618', deco: 'star' },
+  player6: { body: '#eef1f5', dark: '#a9b1bc', trim: '#20242c', deco: 'star' },
+  bot: { body: '#9aa1ab', dark: '#5b6068', trim: '#f0f2f5', deco: 'stripes' },
   dummy: { body: '#e8dcc4', dark: '#a8946c', trim: '#e5484d', deco: 'ring' },
   rust: { body: '#b0703f', dark: '#6b3d20', trim: '#e2a676', deco: 'rust' },
   patrol: { body: '#9aa1ab', dark: '#5b6068', trim: '#f0f2f5', deco: 'stripes' },
@@ -102,8 +107,8 @@ function hole(ctx: CanvasRenderingContext2D, x: number, y: number, seed: number)
 }
 
 /** One cardboard tank. `alpha` for the phantom. */
-export function drawTank(ctx: CanvasRenderingContext2D, t: Pick<Tank, 'x' | 'y' | 'body' | 'turret' | 'kind' | 'key'>, p2 = false, alpha = 1) {
-  const pt = PAINT[p2 ? 'player2' : t.kind];
+export function drawTank(ctx: CanvasRenderingContext2D, t: Pick<Tank, 'x' | 'y' | 'body' | 'turret' | 'kind' | 'key' | 'paint'>, p2 = false, alpha = 1) {
+  const pt = PAINT[t.paint ?? (p2 ? 'player2' : t.kind)] ?? PAINT.player;
   ctx.save();
   ctx.globalAlpha = alpha;
   ctx.translate(t.x, t.y);
@@ -166,9 +171,9 @@ const SCRAP: Record<string, string[]> = { crate: ['#efe2c8', '#d9c7a3', '#e5484d
 const scrapColors = (k: string) => SCRAP[k] ?? [PAINT[k as Kind]?.body ?? '#999', PAINT[k as Kind]?.dark ?? '#555', '#d9b484', '#4a3a2a'];
 
 /** Everything that moves, on top of the static layer (drawn at the same scale). */
-export function drawWorld(ctx: CanvasRenderingContext2D, w: World, stat: HTMLCanvasElement, p2Id = -1) {
+export function drawWorld(ctx: CanvasRenderingContext2D, w: World, stat: HTMLCanvasElement, p2Id = -1, freeze = false) {
   ctx.save();
-  if (w.shake > 0) { const k = w.shake * 9; ctx.translate((Math.random() - 0.5) * k, (Math.random() - 0.5) * k); }
+  if (w.shake > 0 && !freeze) { const k = w.shake * 9; ctx.translate((Math.random() - 0.5) * k, (Math.random() - 0.5) * k); }
   ctx.drawImage(stat, 0, 0, AW, AH);
   for (const s of w.scorch) { const g = ctx.createRadialGradient(s.x, s.y, 2, s.x, s.y, s.r); g.addColorStop(0, 'rgba(0,0,0,.55)'); g.addColorStop(1, 'rgba(0,0,0,0)'); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, 7); ctx.fill(); }
   // scraps of everything that was destroyed stay on the floor

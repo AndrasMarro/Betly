@@ -123,13 +123,16 @@ export const BLOCK = {
 };
 
 /** The destructible blocks ('c' in the game): cardboard boxes from a baked GLB (kraft paper, packing tape over the lid seam), see
- *  scripts/blender and tanks3d/assets.ts. The GLB measures 0.94 × 1.2 tiles; the variation per box is set here. */
+ *  scripts/blender and tanks3d/assets.ts. The GLB has four variants (single a/b 0.94 × 0.94, long 2 × 1, big 2 × 2 tiles); the variation per box is set here. */
 export const CARTON = {
   width: 0.94, height: 1.2, // footprint (tiles, at most 1) and height: clearly taller than a tank (as modelled in the GLB)
   /** Strength of the paper's normal map. */
   normal: 0.9,
   /** Variation per box: random turn (radians), lightness spread, height spread (share). */
   yaw: 0.05, tint: 0.07, heightVar: 0.04,
+  /** Merging: share of the possible 2×2 blocks and neighbouring pairs of crates drawn as one big / long box (the rest stay single boxes), the turn of
+   *  such a big box as a share of `yaw`, and its largest shift inside its tiles (tiles). Purely visual: the game still treats every cell on its own. */
+  group: 0.57, groupYaw: 0.4, groupShift: 0.02,
   /** Pieces and scraps of a burst box. */
   chunks: ['#c8945a', '#b98348', '#d6a56b', '#a87440', '#dcb07a'],
 };
@@ -144,8 +147,8 @@ export const FX = {
   /** One blast: size (tiles) of the short bright flash, small fire puffs, sparks, smoke clouds, flying dots, thrown 3D pieces.
    *  `big` = a tank or mine, `small` = a carton bursting. */
   blast: {
-    big: { flash: 1.0, fire: 0, sparks: 7, smoke: 4, dots: 0, chunks: 5 }, // the fireball and the halo come from FX.fireball / GLOW.blast
-    small: { flash: 0.55, fire: 0, sparks: 4, smoke: 3, dots: 3, chunks: 4 },
+    big: { flash: 1.0, fire: 9, sparks: 7, smoke: 4, dots: 0, chunks: 4 }, // fire = soft additive fire puffs around the fireballs (FX.fireball), the halo comes from GLOW.blast
+    small: { flash: 0.55, fire: 0, sparks: 3, smoke: 3, dots: 0, chunks: 3 }, // no confetti dots: only a few clearly readable pieces
   },
   /** Height of the smoke clouds' rise (1 = default). */
   column: 1.1,
@@ -153,30 +156,41 @@ export const FX = {
   muzzle: { flash: 0.36, smoke: 2 },
   /** A shell bouncing: size of the flash and number of sparks. */
   bounce: { flash: 0.4, sparks: 3 },
-  /** Rockets only: one tiny smoke dot every `gap` seconds (shells leave no trail). */
-  rocketPuff: { gap: 0.14, size: 0.12 },
-  /** 3D pieces thrown out by explosions (pool size, size in tiles, colours = carton scraps). */
-  chunks: { pool: 48, size: 0.17, colors: CARTON.chunks },
-  /** Light preview mode (createView lite: true): smaller particle pools and fewer tread prints. */
-  lite: { glow: 160, smoke: 100, tracks: 500, chunks: 16 },
-  /** The fireball of a big blast: pool, lifetime (s), reach (tiles) and colour at the start / middle / end; the dark smoke ring that follows it: lifetime, reach, colour, opacity. */
-  fireball: { pool: 4, life: 0.4, radius: 1.05, colors: ['#fff6c0', '#ffa426', '#c22a0a'], ring: { life: 0.9, radius: 1.7, color: '#241a14', opacity: 0.4 } },
+  /** Rockets only: a few soft smoke puffs (one every `gap` seconds): start size and growth factor (tiles), opacity, lifetime (s). Shells leave no trail. */
+  rocketPuff: { gap: 0.3, size: 0.2, grow: 3, alpha: 0.35, life: 0.9 },
+  /** 3D pieces thrown out by explosions: pool size, size in tiles and its spread (0 = all alike), colours = carton scraps. Few and big, no confetti. */
+  chunks: { pool: 32, size: 0.25, vary: 0.25, colors: CARTON.chunks },
+  /** Light preview mode (createView lite: true): smaller particle pools and fewer tread prints; `lumps` = fireballs per big blast. */
+  lite: { glow: 160, smoke: 100, tracks: 500, chunks: 12, lumps: 2, fireballs: 8 },
+  /** The fire of a big blast: several swelling balls (`lumps`: offset in tiles, delay in s, size share, rise in tiles) each made of three nested layers
+   *  (outer deep red-orange, inner orange-yellow, white-hot core; colours from the start to the end of their life). `life` (s) and `radius` (tiles) of the main ball,
+   *  `coreLife` = share of the life the core lasts; the dark smoke ring that follows: lifetime, reach, colour, opacity.
+   *  `puff` = the soft fire puffs (size range in tiles, life range in s, colours), `light` = warm point light of the blast (2 pooled lights, always in the scene). */
+  fireball: {
+    pool: 16, life: 0.55, radius: 1.0, coreLife: 0.5,
+    outer: ['#ff6414', '#6e0e03'], inner: ['#ff9a24', '#d83a08'], core: ['#ffe8a0', '#ffa83a'],
+    lumps: [{ dx: 0, dz: 0, delay: 0, k: 1, rise: 0 }, { dx: 0.55, dz: 0.15, delay: 0.05, k: 0.7, rise: 0.15 }, { dx: -0.5, dz: 0.35, delay: 0.09, k: 0.62, rise: 0.25 }, { dx: 0.08, dz: -0.55, delay: 0.14, k: 0.55, rise: 0.1 }],
+    ring: { life: 0.9, radius: 1.7, color: '#241a14', opacity: 0.4 },
+    puff: { size: [0.55, 0.95] as const, life: [0.45, 0.85] as const, colors: ['#ffd878', '#b8300c'] as const },
+    light: { color: '#ff8a3a', intensity: 22, distance: 7, decay: 2, life: 0.9, height: 0.9 },
+  },
   /** A shell that is destroyed or pops flies apart: pool (noses, casings), lifetime (s), launch speed, fall acceleration, spin (rad/s). Few particles on top (sparks). */
   frags: { noses: 8, bodies: 16, life: 1.0, speed: 2.2, gravity: 11, spin: 18, sparks: 2 },
 };
 
-/** The shells: a toy grenade (brass body, dark band, pointed nose) and the rocket (red with white band and nose); sizes in tiles, roughly
- *  x2 the old pill so they read at a glance. They cast their own shadow on the floor. */
+/** The shells: a slim metal grenade (brass casing, copper driving band, steel ogive nose, length 0.34 and radius 0.07 tiles; the game's hit circle is 0.1)
+ *  and the rocket (slender, painted red with a white band, a steel nose and four fins). They cast their own shadow on the floor. */
 export const SHELL = {
-  radius: 0.12, length: 0.4, body: '#ffd24a', band: '#2a1c10', nose: '#fff0b0',
-  rocketRadius: 0.1, rocketLength: 0.56, rocketBody: '#ff3a2e', rocketBand: '#ffffff', rocketNose: '#ffffff',
-  roughness: 0.35, metalness: 0.2, glow: '#7a4a00', // self light so they stay bright in shade against the darker floor
-  /** Dark contour around every shell (inverted hull): colour and how much bigger than the shell. */
-  outline: '#150c06', outlineScale: 1.22,
+  radius: 0.07, length: 0.34, ogive: 0.5, body: '#d9b04a', band: '#b8683a', nose: '#bcc4cf', // ogive = share of the length taken by the pointed nose
+  rocketRadius: 0.06, rocketLength: 0.5, rocketBody: '#ee3b2e', rocketBand: '#ffffff', rocketNose: '#d9dde3', rocketFin: '#aeb6c1', finSize: 0.1, // finSize: how far the fins reach out (tiles)
+  roughness: 0.3, metalness: 0.8, rocketMetalness: 0.45, env: 1.8, // env: reflection strength (the studio light is dim, metal needs it)
+  glow: '#2e1a00', // a little self light so they stay readable in shade
+  /** Dark contour around every shell (inverted hull): colour and how much bigger than the grenade / the rocket (smaller, its fins are thin). */
+  outline: '#150c06', outlineScale: 1.2, rocketOutlineScale: 1.12,
   /** Speed (arena px/s) above which a shell counts as fast (rockets): it gets a flame and a bigger halo. */
   fast: 250,
-  /** The flame behind a fast shell: length, width (tiles), colour and strength (0..1). */
-  flame: { length: 1.35, width: 0.36, color: '#ffa03a', strength: 1.0, pool: 16 },
+  /** The flame behind a fast shell: one tapering additive quad. Length, width (tiles), colour and strength (0..1). */
+  flame: { length: 1.2, width: 0.22, color: '#ffa03a', strength: 1.0, pool: 16 },
 };
 
 /** Fake bloom and dynamic light without post processing: soft additive halo sprites and flat warm light spots on the floor, from small
@@ -188,7 +202,9 @@ export const GLOW = {
   bounce: { halo: 0.8, spot: 1.7, life: 0.14, color: '#fff1c0', strength: 0.75 },
   pop: { halo: 1.1, spot: 2.2, life: 0.18, color: '#ffb85a', strength: 0.8 },
   /** the explosion core: halo grows to `halo` tiles, floor flash `spot` tiles; `small` = a carton bursting */
-  blast: { halo: 3.4, spot: 6.0, life: 0.6, color: '#ffb060', strength: 1.0 },
+  blast: { halo: 2.4, spot: 6.0, life: 0.7, color: '#ff9a44', strength: 0.8 },
+  /** the embers after a big blast: a long, weak, deep orange glow on the floor */
+  afterglow: { halo: 2.2, spot: 4.6, life: 1.6, color: '#ff6a20', strength: 0.4 },
   small: { halo: 1.4, spot: 2.8, life: 0.3, color: '#ffc880', strength: 0.55 },
   /** under every shell (dim) and under a fast one (stronger, orange) */
   shell: { halo: 0.5, spot: 1.0, color: '#ffd27a', strength: 0.2 },
@@ -207,6 +223,33 @@ export const CARTON_MARKS = {
 /** Tread prints on the floor: seconds until gone, darkness (0..1) and its tint per colour channel (more blue
  *  taken away than red = a warm brown print). Gentle: a slightly darkened trace that fades slowly. */
 export const TRACKS = { fade: 22, strength: 0.2, tint: [0.7, 1, 1.4] as const };
+
+/** The aim help: clean dots on the floor from the barrel to the cross hair (in the colour of the player's paint), evenly spaced and anchored at the barrel,
+ *  fading in at the start and out before the ring. `spacing`/`dot` in tiles, `alpha` peak opacity, `fade` = dots fading in / out, `max` = longest line in dots.
+ *  `ring` = the small clean ring and ticks at the cross hair (inner and outer radius, tick length and width, gap between ring and ticks). */
+export const AIM = {
+  spacing: 0.3, dot: 0.11, alpha: 0.85, fadeIn: 3, fadeOut: 2, max: 80,
+  ring: { inner: 0.15, outer: 0.185, tick: 0.2, width: 0.03, gap: 0.07 },
+  /** The predicted bounce: dots beyond the cross hair and after a bounce are this share as strong / this much smaller; the small ring at each bounce
+   *  (inner and outer radius, opacity) and how many bounces are shown at most. */
+  bounce: { alpha: 0.55, size: 0.75, ring: [0.09, 0.125] as const, ringOpacity: 0.7, max: 3 },
+};
+
+/** Markers: the contrast ring under every human tank (size in tiles, pulse share and speed, how much the paint colour is lightened for the rim, opacity of the dark inside),
+ *  the chevron above it in co-op/versus (size, height, bob), and the cross where a tank was destroyed (most remembered, bar length and width in tiles, darkening of
+ *  the paint colour, opacity). */
+export const MARKS = {
+  ring: { size: 1.7, pulse: 0.05, speed: 3, lighten: 0.3, inside: 0.4, max: 8 },
+  chevron: { size: 0.17, height: 1.3, bob: 0.06, speed: 4 },
+  cross: { max: 24, length: 0.85, width: 0.17, darken: 0.75, opacity: 0.92 },
+};
+
+/** Quiet decals painted on the floor once per mission (seeded by the mission number): worn stickers, stencil arrows and a ruler scale along a free edge.
+ *  `px` = canvas pixels per tile (lite: `litePx`), `opacity` range, how many of each, and the colours. Never under blocks, crates or holes. */
+export const DECALS = {
+  px: 48, litePx: 24, opacity: [0.36, 0.58] as const, stickers: 3, arrows: 3, ruler: true, wear: 22, // wear = scuffs per decal
+  colors: { star: '#b3382c', care: '#2f5d8a', stamp: '#2f7d52', arrow: '#2a2420', ruler: '#3a2a1c', paper: '#f3e6c8' },
+};
 
 /** Post processing (three's EffectComposer): optional ambient occlusion and bloom. With both off (the default) no composer is built at all
  *  and the scene is drawn straight to the canvas with hardware anti-aliasing, which is the cheapest path; the tank pictures in the enemy
@@ -256,6 +299,9 @@ export const TANK = {
   lens: '#58e3ff', // optics
 };
 
+/** The colours players (and versus bots) can drive in, in order of preference: clearly apart from each other. Keys of TANK_PAINT. */
+export const PLAYER_PAINTS = ['player', 'player2', 'player3', 'player4', 'player5', 'player6'] as const;
+
 export type TankPaint = {
   /** main body, darker second tone (lower hull, mantlet), bright trim (stripes, hatch, antenna tip), and decoration */
   body: string; shade: string; trim: string; deco: 'star' | 'target' | 'patch' | 'beacon' | 'pods' | 'hazard' | 'stripes' | 'scope' | 'crown' | 'ghost' | 'spikes';
@@ -264,6 +310,10 @@ export type TankPaint = {
 export const TANK_PAINT: Record<string, TankPaint> = {
   player: { body: '#0d6bff', shade: '#0a3fc0', trim: '#eaf2ff', deco: 'star' },
   player2: { body: '#ff8a1c', shade: '#cc5f05', trim: '#fff4e0', deco: 'star' },
+  player3: { body: '#1fb24a', shade: '#127a31', trim: '#eaffe8', deco: 'star' },
+  player4: { body: '#ff3f9a', shade: '#c21868', trim: '#fff0f7', deco: 'star' },
+  player5: { body: '#ffd21a', shade: '#c79d00', trim: '#2a2618', deco: 'star' },
+  player6: { body: '#eef1f5', shade: '#a9b1bc', trim: '#20242c', deco: 'star' },
   dummy: { body: '#ff5c9a', shade: '#c92f6c', trim: '#fff1f5', deco: 'target' },
   rust: { body: '#a9501f', shade: '#702f10', trim: '#ffd7a3', deco: 'patch' },
   patrol: { body: '#5f7691', shade: '#3d4f66', trim: '#ffcf33', deco: 'beacon' },

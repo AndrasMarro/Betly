@@ -3,24 +3,24 @@
 // Arena pixels (800 × 560) map to scene units of one tile (40 px): x → X, y → Z, height is Y.
 // Effects (muzzle flash, sparks, explosions, smoke) come from what changes between two frames.
 import type * as THREE_NS from 'three';
-import { T, COLS, ROWS, AW, AH, SPEC, KIND_OF, newWorld, type World, type Kind } from '../games/tanks';
+import { T, COLS, ROWS, AW, AH, SPEC, KIND_OF, newWorld, shellPath, type World, type Kind } from '../games/tanks';
 import { buildArena } from './tanks3d/arena';
-import { ARENA, HOLES, TANK, TANK_PAINT, IDLE_BREATH, WOOD, BLOCK, CARTON, CARTON_MARKS, SHELL, TRACKS, FX, GLOW, POST } from './tanks3d/theme';
-import { treadPrint, maskByHoles } from './tanks3d/materials';
+import { ARENA, HOLES, TANK, TANK_PAINT, IDLE_BREATH, WOOD, BLOCK, CARTON, CARTON_MARKS, SHELL, TRACKS, FX, GLOW, POST, AIM, MARKS, DECALS } from './tanks3d/theme';
+import { treadPrint, maskByHoles, paintDecals } from './tanks3d/materials';
 import { loadAssets } from './tanks3d/assets';
 import { tankKit, gunGeometry, type TankModel } from './tanks3d/tank';
 
 type THREE = typeof THREE_NS;
 export type RenderOpts = {
-  /** Id of the second player's tank (drawn orange). */
+  /** Id of the second player's tank (drawn orange) when its `paint` is not set. */
   p2Id?: number;
-  /** The cross hair in arena pixels, drawn on the floor with a dotted line from `from` (the player's tank). */
+  /** The cross hair in arena pixels, drawn on the floor with a line of dots from `from` (the player's tank; the line takes that tank's paint colour). */
   aim?: { x: number; y: number; from?: { x: number; y: number; turret: number } } | null;
   /** Film mode for the guide: frame a band of `w` arena pixels around (x, y) instead of the whole arena. */
   focus?: { x: number; y: number; w: number } | null;
   /** Light pulse for the lobby (slow camera drift). */
   idle?: boolean;
-  /** Stand still: particles, shock waves, flying pieces and the gun recoil stop moving, no camera shake and no idle breath. The scene is still drawn (and resized). */
+  /** Stand still: effects, animations and the internal clock stop (particles, fire, shock waves, pieces, gun recoil, reticle, flag, pulses, blinking), no camera shake and no idle breath. The scene is still drawn (and resized). */
   freeze?: boolean;
 };
 export type View3D = {
@@ -29,6 +29,9 @@ export type View3D = {
   pick(clientX: number, clientY: number): { x: number; y: number };
   /** Arena pixels per screen pixel at the middle of the arena (for pointer lock movement). */
   unitsPerPx(): number;
+  /** Clears every running effect and mark (particles, fire, pieces, tread prints, scorch, crosses, ...) as if a new round began. render() does this by itself
+   *  when `w.mission` changes or `w.t` jumps back; call it for anything else that restarts a round. */
+  reset(): void;
   dispose(): void;
 };
 
@@ -124,8 +127,11 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
   const cartonMats = assets.carton.materials.map((m) => { const c = keep(m.clone()); c.normalScale.set(CARTON.normal, CARTON.normal); return c; });
   const mSide = cartonMats[0];
   const walls = new THREE.InstancedMesh(wallGeo, wallMat, COLS * ROWS);
-  const boxes = new THREE.InstancedMesh(assets.carton.geometry, cartonMats, COLS * ROWS); // groups: carton, tape
-  walls.castShadow = walls.receiveShadow = boxes.castShadow = boxes.receiveShadow = true;
+  // the cardboard boxes: one instanced mesh per variant (1×1 a and b, 2×1 long, 2×2 big), all with the same two materials (groups: carton, tape)
+  const boxMesh = (g: THREE_NS.BufferGeometry, n: number) => { const m = new THREE.InstancedMesh(g, cartonMats, n); m.castShadow = m.receiveShadow = true; return m; };
+  const CV = assets.carton.variants, boxA = boxMesh(CV.a, COLS * ROWS), boxB = boxMesh(CV.b, COLS * ROWS), boxLong = boxMesh(CV.long, (COLS * ROWS) >> 1), boxBig = boxMesh(CV.big, (COLS * ROWS) >> 2);
+  const boxes = [boxA, boxB, boxLong, boxBig];
+  walls.castShadow = walls.receiveShadow = true;
   // holes: a real shaft. An invisible "cutter" disc writes stencil 1 over the opening; the mat, its slab and the base
   // skip those pixels (maskByHoles), so the eye looks down a wooden shaft: wall (dark towards the bottom), floor, and a
   // bevelled wooden edge around it.
@@ -147,11 +153,11 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
   const holeRims = new THREE.InstancedMesh(keep(new THREE.LatheGeometry(rimProfile, 40)), keep(new THREE.MeshStandardMaterial({ color: HOLES.rim, roughness: HOLES.rimRoughness })), HN);
   holeRims.castShadow = true; holeRims.receiveShadow = true; shaftWall.receiveShadow = true;
   for (const m of [cutter, shaftWall, shaftGround, holeRims]) m.frustumCulled = false;
-  scene.add(cutter, walls, boxes, shaftWall, shaftGround, holeRims);
+  scene.add(cutter, walls, ...boxes, shaftWall, shaftGround, holeRims);
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), V = new THREE.Vector3(), S1 = new THREE.Vector3(1, 1, 1), S2 = new THREE.Vector3(), C = new THREE.Color(), UP = new THREE.Vector3(0, 1, 0);
   const flat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
   let gridKey = '';
-  const prevBox = new Uint8Array(COLS * ROWS), goneAt = new Map<number, number>(); // boxes of the last grid; cells whose box just burst (and until when)
+  const taken = new Uint8Array(COLS * ROWS), prevBox = new Uint8Array(COLS * ROWS), goneAt = new Map<number, number>(); // boxes of the last grid; cells whose box just burst (and until when)
   function buildGrid(w: World) {
     const key = w.grid.map((r) => r.join('')).join('');
     if (key === gridKey) return;
@@ -162,18 +168,35 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
       if (prevBox[i] && !isBox) { leaveMarks(i % COLS, Math.floor(i / COLS)); goneAt.set(i, clock + 1.5); }
       prevBox[i] = isBox;
     }
-    let nw = 0, nf = 0, nh = 0;
+    // cartons: 2×2 blocks and neighbouring pairs of 'c' cells become one big / long box (a share of them, picked by a hash of the cell and the mission), the rest single a / b boxes
+    const hash = (x: number, y: number, k: number) => (Math.imul(x + 1, 73856093) ^ Math.imul(y + 1, 19349663) ^ Math.imul(w.mission + 1, 83492791) ^ Math.imul(k + 1, 2654435761)) >>> 0, pick = (x: number, y: number, k: number) => (hash(x, y, k) % 1000) / 1000;
+    const isC = (x: number, y: number) => x < COLS && y < ROWS && w.grid[y][x] === 'c' && !taken[y * COLS + x];
+    taken.fill(0);
+    const cnt = [0, 0, 0, 0];
+    const place = (mesh: THREE_NS.InstancedMesh, n: number, cx: number, cz: number, yaw: number, x: number, y: number, shift: number) => {
+      const r = pick(x, y, 5) - 0.5, sx = (pick(x, y, 6) - 0.5) * 2 * shift, sz = (pick(x, y, 7) - 0.5) * 2 * shift;
+      mesh.setMatrixAt(n, M.compose(V.set(cx + sx, 0, cz + sz), Q.setFromAxisAngle(UP, yaw), S2.set(1, 1 + r * 2 * CARTON.heightVar, 1)));
+      mesh.setColorAt(n, C.setRGB(1, 1, 1).offsetHSL(((x + 2 * y) % 3 - 1) * 0.008, 0, ((x * 3 + y * 7) % 5 - 2) * (CARTON.tint / 4)));
+    };
+    for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) {
+      if (!isC(x, y)) continue;
+      const cx = x - COLS / 2 + 0.5, cz = y - ROWS / 2 + 0.5, r = pick(x, y, 5) - 0.5, quarter = Math.floor(pick(x, y, 1) * 4) * (Math.PI / 2), half = Math.floor(pick(x, y, 1) * 2) * Math.PI, gy = r * 2 * CARTON.yaw * CARTON.groupYaw;
+      let kind = 0; // 0 single (a or b), 1 long along X, 2 long along Z, 3 big
+      if (isC(x + 1, y) && isC(x, y + 1) && isC(x + 1, y + 1) && pick(x, y, 2) < CARTON.group) kind = 3;
+      else if (isC(x + 1, y) && pick(x, y, 3) < CARTON.group) kind = 1;
+      else if (isC(x, y + 1) && pick(x, y, 4) < CARTON.group) kind = 2;
+      if (kind === 3) { taken[y * COLS + x] = taken[y * COLS + x + 1] = taken[(y + 1) * COLS + x] = taken[(y + 1) * COLS + x + 1] = 1; place(boxBig, cnt[3]++, cx + 0.5, cz + 0.5, half + gy, x, y, CARTON.groupShift); }
+      else if (kind === 1) { taken[y * COLS + x] = taken[y * COLS + x + 1] = 1; place(boxLong, cnt[2]++, cx + 0.5, cz, half + gy, x, y, CARTON.groupShift); }
+      else if (kind === 2) { taken[y * COLS + x] = taken[(y + 1) * COLS + x] = 1; place(boxLong, cnt[2]++, cx, cz + 0.5, half + Math.PI / 2 + gy, x, y, CARTON.groupShift); }
+      else { taken[y * COLS + x] = 1; const b = (x + y + (hash(x, y, 8) & 1)) & 1; place(b ? boxB : boxA, cnt[b]++, cx, cz, quarter + r * 2 * CARTON.yaw, x, y, 0.015); }
+    }
+    let nw = 0, nh = 0;
     for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) {
       const c = w.grid[y][x], px = x - COLS / 2 + 0.5, pz = y - ROWS / 2 + 0.5, h = (x * 7 + y * 13) % 5; // h: a cheap per-cell variation, the same every time
       if (c === '#') {
         walls.setMatrixAt(nw, M.compose(V.set(px, 0, pz), Q.identity(), S1));
         // a whisper of colour variation so rows of blocks do not look like one slab
         walls.setColorAt(nw++, C.setRGB(1, 1, 1).offsetHSL(0, 0, h * -BLOCK.shade / 4));
-      } else if (c === 'c') {
-        // every box: turned a quarter (so the tape runs the other way), a hair crooked, a bit taller or lower, and a tint of its own
-        const r = ((x * 31 + y * 17) % 11) / 10 - 0.5, quarter = ((x * 5 + y * 3) % 4) * (Math.PI / 2);
-        boxes.setMatrixAt(nf, M.compose(V.set(px, 0, pz), Q.setFromAxisAngle(UP, quarter + r * 2 * CARTON.yaw), S2.set(1, 1 + r * 2 * CARTON.heightVar, 1)));
-        boxes.setColorAt(nf++, C.setRGB(1, 1, 1).offsetHSL(((x + 2 * y) % 3 - 1) * 0.008, 0, ((x * 3 + y * 7) % 5 - 2) * (CARTON.tint / 4)));
       } else if (c === 'o') {
         cutter.setMatrixAt(nh, M.compose(V.set(px, 0.01, pz), Q.identity(), S1));
         shaftWall.setMatrixAt(nh, M.compose(V.set(px, 0, pz), Q.identity(), S1));
@@ -181,8 +204,8 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
         holeRims.setMatrixAt(nh++, M.compose(V.set(px, 0, pz), Q.identity(), S1));
       }
     }
-    walls.count = nw; boxes.count = nf; cutter.count = shaftWall.count = shaftGround.count = holeRims.count = nh;
-    for (const m of [walls, boxes, cutter, shaftWall, shaftGround, holeRims]) { m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; }
+    walls.count = nw; boxA.count = cnt[0]; boxB.count = cnt[1]; boxLong.count = cnt[2]; boxBig.count = cnt[3]; cutter.count = shaftWall.count = shaftGround.count = holeRims.count = nh;
+    for (const m of [walls, ...boxes, cutter, shaftWall, shaftGround, holeRims]) { m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; }
   }
 
   // ---------- floor marks: tread marks, scorch marks, scraps ----------
@@ -216,19 +239,40 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
   }
 
   // ---------- shells, mines, flag ----------
-  // a toy grenade / rocket: a lathe body (axis +X after the turn) with colours per ring of vertices, so one geometry and one material do it all
+  // a slim metal grenade and a rocket: lathe bodies (axis +X after the turn) with a colour per ring of vertices, so one geometry and one material do each
   function projectile(R: number, L: number, ring: [number, number, number][], cols: string[]) { // ring: [radius factor, position 0..1 along the body, colour index]
     const pts = ring.map(([r, f]) => new THREE.Vector2(r * R, (f - 0.5) * L));
     const g = new THREE.LatheGeometry(pts, 20), col = new Float32Array(g.attributes.position.count * 3), cc = cols.map((c) => new THREE.Color(c));
     for (let i = 0; i < col.length / 3; i++) { const c = cc[ring[i % ring.length][2]]; col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b; }
     g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    return keep(g.rotateZ(-Math.PI / 2));
+    return g.rotateZ(-Math.PI / 2);
+  }
+  /** The pointed nose (tangent ogive) as ring entries from `f0` (where it starts, 0..1) to the tip: radius factors from the ogive's circle. */
+  function ogive(R: number, L: number, f0: number, colour: number, steps = 7): [number, number, number][] {
+    const Lo = L * (1 - f0), rho = (R * R + Lo * Lo) / (2 * R);
+    return Array.from({ length: steps }, (_, i) => { const x = (Lo * (i + 1)) / steps; return [Math.max(0, (Math.sqrt(Math.max(0, rho * rho - x * x)) + R - rho) / R), f0 + (1 - f0) * ((i + 1) / steps), colour] as [number, number, number]; });
   }
   const e = 0.004; // a hair of length between two colours, so the lathe has no zero-length step
-  // grenade: brass body, dark band, light pointed nose; rocket: red body, white nozzle, band and nose
-  const shellGeo = projectile(SHELL.radius, SHELL.length, [[0, 0, 0], [0.62, 0, 0], [0.95, 0.05, 0], [1, 0.1, 0], [1, 0.3, 0], [1.05, 0.3 + e, 1], [1.05, 0.46, 1], [1, 0.46 + e, 0], [1, 0.58, 0], [1, 0.58 + e, 2], [0.9, 0.7, 2], [0.66, 0.82, 2], [0.34, 0.93, 2], [0, 1, 2]], [SHELL.body, SHELL.band, SHELL.nose]);
-  const rocketGeo = projectile(SHELL.rocketRadius, SHELL.rocketLength, [[0, 0, 1], [0.7, 0, 1], [0.8, 0.06, 1], [0.8, 0.12, 1], [1, 0.12 + e, 0], [1, 0.42, 0], [1.05, 0.42 + e, 1], [1.05, 0.5, 1], [1, 0.5 + e, 0], [1, 0.62, 0], [1, 0.62 + e, 2], [0.8, 0.78, 2], [0.45, 0.92, 2], [0, 1, 2]], [SHELL.rocketBody, SHELL.rocketBand, SHELL.rocketNose]);
-  const shellMat = keep(new THREE.MeshStandardMaterial({ vertexColors: true, emissive: SHELL.glow, roughness: SHELL.roughness, metalness: SHELL.metalness }));
+  const og = 1 - SHELL.ogive;
+  // grenade: brass casing with a flat base, copper driving band, steel ogive nose
+  const shellGeo = keep(projectile(SHELL.radius, SHELL.length, [[0, 0, 0], [0.74, 0, 0], [0.92, 0.03, 0], [1, 0.07, 0], [1, 0.36, 0], [1.07, 0.36 + e, 1], [1.07, 0.46, 1], [1, 0.46 + e, 2], [1, og, 2], ...ogive(SHELL.radius, SHELL.length, og, 2)], [SHELL.body, SHELL.band, SHELL.nose]));
+  // rocket: slender red body, white band, steel nozzle and nose, four fins (thin swept plates, merged into the same geometry)
+  const rocketGeo = keep((() => {
+    const R = SHELL.rocketRadius, L = SHELL.rocketLength, F = SHELL.finSize, og2 = 0.56, x0 = -L / 2;
+    const body = projectile(R, L, [[0, 0, 2], [0.6, 0, 2], [0.74, 0.05, 2], [0.74, 0.09, 2], [1, 0.09 + e, 0], [1, 0.36, 0], [1.04, 0.36 + e, 1], [1.04, 0.44, 1], [1, 0.44 + e, 0], [1, og2, 0], ...ogive(R, L, og2, 0).map((r, i, all) => (i >= all.length - 2 ? [r[0], r[1], 2] : r) as [number, number, number])], [SHELL.rocketBody, SHELL.rocketBand, SHELL.rocketNose]); // red nose cone, steel tip
+    const fin = new THREE.Shape([[x0 + 0.17, R * 0.8], [x0 + 0.04, R + F], [x0 - 0.02, R + F], [x0 - 0.02, R * 0.8]].map(([x, y]) => new THREE.Vector2(x, y)));
+    const fc = new THREE.Color(SHELL.rocketFin), parts = [body.toNonIndexed()];
+    for (let k = 0; k < 4; k++) {
+      const g = new THREE.ExtrudeGeometry(fin, { depth: 0.014, bevelEnabled: false }).translate(0, 0, -0.007).rotateX((k * Math.PI) / 2);
+      g.setAttribute('color', new THREE.BufferAttribute(Float32Array.from({ length: g.attributes.position.count * 3 }, (_, i) => [fc.r, fc.g, fc.b][i % 3]), 3));
+      parts.push(g);
+    }
+    const merged = mergeGeometries(parts)!;
+    parts.forEach((g) => g.dispose());
+    return merged;
+  })());
+  const metal = (metalness: number) => { const m = keep(new THREE.MeshStandardMaterial({ vertexColors: true, emissive: SHELL.glow, roughness: SHELL.roughness, metalness })); m.envMap = scene.environment; m.envMapIntensity = SHELL.env; return m; };
+  const shellMat = metal(SHELL.metalness), rocketMat = metal(SHELL.rocketMetalness);
   // dark contour: the same shape a little bigger, only its back faces drawn (inverted hull), so a shell never melts into the floor
   const outlineMat = keep(new THREE.MeshBasicMaterial({ color: SHELL.outline, side: THREE.BackSide, fog: false }));
   const shells = new Map<number, { m: THREE_NS.Mesh; vx: number; vy: number; puff: number; fast: boolean; rocket: boolean }>();
@@ -273,24 +317,6 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
     flag.add(pole, cloth, glow); flag.visible = false; scene.add(flag);
   }
 
-  // ---------- aim: a ring on the floor and a dotted line from the barrel ----------
-  const reticle = new THREE.Group();
-  {
-    const ring = new THREE.Mesh(keep(new THREE.RingGeometry(0.18, 0.24, 40)), keep(new THREE.MeshBasicMaterial({ color: '#2f6bff', transparent: true, opacity: 0.95, depthTest: false })));
-    ring.rotation.x = -Math.PI / 2;
-    const cross = new THREE.Mesh(keep(new THREE.PlaneGeometry(0.62, 0.05)), keep(new THREE.MeshBasicMaterial({ color: '#2f6bff', transparent: true, opacity: 0.9, depthTest: false })));
-    cross.rotation.x = -Math.PI / 2;
-    const cross2 = cross.clone(); cross2.rotation.z = Math.PI / 2;
-    const dot = new THREE.Mesh(keep(new THREE.CircleGeometry(0.04, 12)), cross.material);
-    dot.rotation.x = -Math.PI / 2;
-    reticle.add(ring, cross, cross2, dot); reticle.renderOrder = 10; reticle.visible = false;
-    for (const c of reticle.children) c.renderOrder = 10;
-    scene.add(reticle);
-  }
-  const aimGeo = keep(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(1, 0, 0)]));
-  const aimLine = new THREE.Line(aimGeo, keep(new THREE.LineDashedMaterial({ color: '#2f6bff', dashSize: 0.12, gapSize: 0.12, transparent: true, opacity: 0.75, depthTest: false })));
-  aimLine.renderOrder = 9; aimLine.visible = false; scene.add(aimLine);
-
   // ---------- particles: one additive system (fire, sparks, flashes) and one normal (smoke, chips); small pools, a few particles per effect ----------
   const dotTex = keep(canvasTex(THREE, 64, 64, (c) => { const g = c.createRadialGradient(32, 32, 0, 32, 32, 32); g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.4, 'rgba(255,255,255,.7)'); g.addColorStop(1, 'rgba(255,255,255,0)'); c.fillStyle = g; c.fillRect(0, 0, 64, 64); }));
   const scaleU = { value: 600 }, gainU = { value: 1 }, noGain = { value: 1 };
@@ -326,6 +352,8 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
         tmp0.set(from); tmp1.set(to);
         c0[i * 3] = tmp0.r; c0[i * 3 + 1] = tmp0.g; c0[i * 3 + 2] = tmp0.b; c1[i * 3] = tmp1.r; c1[i * 3 + 1] = tmp1.g; c1[i * 3 + 2] = tmp1.b;
       },
+      /** Removes everything at once (a new round). */
+      clear() { life.fill(0); alpha.fill(0); alphaA.needsUpdate = true; live = false; },
       update(dt: number) {
         if (!live) return;
         let any = false;
@@ -363,6 +391,7 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
     const w = waves[nextWave++ % waves.length];
     w.m.position.set(x, 0.03, z); w.t = 0; w.len = len; w.r = r; w.m.visible = true;
   }
+  function clearWaves() { for (const w of waves) w.m.visible = false; }
   function updateWaves(dt: number) {
     for (const w of waves) {
       if (!w.m.visible) continue;
@@ -386,7 +415,7 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
     for (let k = 0; k < n; k++) {
       const i = nextChunk; nextChunk = (nextChunk + 1) % CKN;
       const c = chunks[i], a = R() * 6.283, v = (0.5 + R()) * speed;
-      c.life = 1.6 + R() * 1.2; c.s = CK.size * (0.6 + R() * 0.9);
+      c.life = 1.6 + R() * 1.2; c.s = CK.size * (1 - CK.vary + R() * CK.vary * 2);
       c.x = x + spread(0.3); c.y = 0.3 + R() * 0.3; c.z = z + spread(0.3);
       c.vx = Math.cos(a) * v; c.vy = 2 + R() * 3.5; c.vz = Math.sin(a) * v;
       c.rx = R() * 6; c.ry = R() * 6; c.rz = R() * 6; c.wx = spread(16); c.wy = spread(16); c.wz = spread(16);
@@ -395,6 +424,7 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
     }
     if (chunkMesh.instanceColor) chunkMesh.instanceColor.needsUpdate = true;
   }
+  function clearChunks() { for (let i = 0; i < CKN; i++) { chunks[i].life = 0; chunkMesh.setMatrixAt(i, hide); } chunksLive = 0; chunkMesh.instanceMatrix.needsUpdate = true; }
   function updateChunks(dt: number) {
     if (!chunksLive) return;
     let live = 0;
@@ -418,19 +448,24 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
   // ---------- fake bloom: halos (soft additive points) and warm light spots on the floor; small pools, rewritten every frame, no lights added ----------
   const QI = new THREE.Quaternion();
   const haloTex = keep(canvasTex(THREE, 64, 64, (c) => { const g = c.createRadialGradient(32, 32, 0, 32, 32, 32); g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.2, 'rgba(255,255,255,.55)'); g.addColorStop(0.55, 'rgba(255,255,255,.14)'); g.addColorStop(1, 'rgba(255,255,255,0)'); c.fillStyle = g; c.fillRect(0, 0, 64, 64); }));
-  const halos = (() => {
-    const n = GLOW.pools.halos, pos = new Float32Array(n * 3), col = new Float32Array(n * 3), size = new Float32Array(n), alpha = new Float32Array(n);
+  /** A fixed set of point sprites rewritten by the caller (halos, aim dots): arrays to fill, then `flush(n)` draws the first n. */
+  function pointSet(n: number, map: THREE_NS.Texture, additive: boolean, order: number) {
+    const pos = new Float32Array(n * 3), col = new Float32Array(n * 3), size = new Float32Array(n), alpha = new Float32Array(n);
     const geo = keep(new THREE.BufferGeometry());
     const A = ([['position', pos, 3], ['color', col, 3], ['size', size, 1], ['alpha', alpha, 1]] as const).map(([name, arr, k]) => { const a = new THREE.BufferAttribute(arr, k).setUsage(THREE.DynamicDrawUsage); geo.setAttribute(name, a); return a; });
-    const pts = new THREE.Points(geo, pointMat(haloTex, noGain, true));
-    pts.frustumCulled = false; pts.renderOrder = 7; scene.add(pts);
+    const pts = new THREE.Points(geo, pointMat(map, noGain, additive));
+    pts.frustumCulled = false; pts.renderOrder = order; scene.add(pts);
+    return { pos, col, size, alpha, pts, flush(count: number) { geo.setDrawRange(0, count); for (const a of A) a.needsUpdate = true; } };
+  }
+  const halos = (() => {
+    const n = GLOW.pools.halos, ps = pointSet(n, haloTex, true, 7), { pos, col, size, alpha } = ps;
     let k = 0, shown = 0;
     return {
       add(x: number, y: number, z: number, s: number, c: THREE_NS.Color, a: number) {
         if (k >= n) return;
         pos[k * 3] = x; pos[k * 3 + 1] = y; pos[k * 3 + 2] = z; col[k * 3] = c.r; col[k * 3 + 1] = c.g; col[k * 3 + 2] = c.b; size[k] = s; alpha[k++] = a;
       },
-      flush() { if (k || shown) { geo.setDrawRange(0, k); for (const a of A) a.needsUpdate = true; } shown = k; k = 0; },
+      flush() { if (k || shown) ps.flush(k); shown = k; k = 0; },
     };
   })();
   const spotTex = keep(canvasTex(THREE, 64, 64, (c) => { const g = c.createRadialGradient(32, 32, 0, 32, 32, 32); g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.3, 'rgba(255,255,255,.55)'); g.addColorStop(0.65, 'rgba(255,255,255,.12)'); g.addColorStop(1, 'rgba(255,255,255,0)'); c.fillStyle = g; c.fillRect(0, 0, 64, 64); }));
@@ -450,7 +485,7 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
   // a short flash = halo in the air + light spot on the floor, both decaying; a pool of 40
   type FlashCfg = { halo: number; spot: number; life: number; color: THREE_NS.Color; strength: number };
   const fc = (g: { halo: number; spot: number; life: number; color: string; strength: number }): FlashCfg => ({ ...g, color: new THREE.Color(g.color) });
-  const F = { muzzle: fc(GLOW.muzzle), bounce: fc(GLOW.bounce), pop: fc(GLOW.pop), blast: fc(GLOW.blast), small: fc(GLOW.small) };
+  const F = { muzzle: fc(GLOW.muzzle), bounce: fc(GLOW.bounce), pop: fc(GLOW.pop), blast: fc(GLOW.blast), small: fc(GLOW.small), after: fc(GLOW.afterglow) };
   const flashes = Array.from({ length: 40 }, () => ({ t: 1, x: 0, y: 0, z: 0, f: F.pop, k: 1 }));
   let nextFlash = 0;
   function flash(x: number, y: number, z: number, f: FlashCfg, k = 1) {
@@ -469,52 +504,74 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
   }
   const lampCol = { shell: new THREE.Color(GLOW.shell.color), fast: new THREE.Color(GLOW.fast.color), mine: new THREE.Color(GLOW.mine.color), hot: new THREE.Color(GLOW.mine.hot) };
 
-  // ---------- fireballs: an expanding, jagged sphere (two nested layers, yellow → orange → red) and a dark smoke ring on the floor ----------
-  const FB = FX.fireball, fbCol = FB.colors.map((c) => new THREE.Color(c));
+  // ---------- fireballs: a big blast is several swelling, jagged balls with slightly shifted timing; each is three nested layers (deep red-orange shell,
+  // orange-yellow middle, white-hot core), the first one also leaves a dark smoke ring on the floor and drives one of two pooled warm lights ----------
+  const FB = FX.fireball, LI = FB.light, col3 = (l: readonly string[]) => l.map((c) => new THREE.Color(c));
+  const fbCol = { outer: col3(FB.outer), inner: col3(FB.inner), core: col3(FB.core) };
+  const lumps = FB.lumps.slice(0, lite ? FX.lite.lumps : FB.lumps.length);
   const ballGeo = keep((() => {
     const g = new THREE.IcosahedronGeometry(1, 3), p = g.attributes.position; // a lumpy shape: the push depends on the position only, so shared corners stay together
     for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i), k = 1 + 0.07 * Math.sin(x * 6.1 + y * 4.3) * Math.cos(z * 5.7 + x * 2.3); p.setXYZ(i, x * k, y * k, z * k); }
     return g;
   })());
   const ringGeo = keep(new THREE.TorusGeometry(1, 0.11, 8, 48).rotateX(Math.PI / 2));
-  const balls = Array.from({ length: FB.pool }, () => {
+  // two warm point lights without shadows, always in the scene (a constant light count means no shader recompiles); intensity 0 while free. Not in the light preview.
+  const blastLights = lite ? [] : [0, 1].map(() => { const l = new THREE.PointLight(LI.color, 0, LI.distance, LI.decay); scene.add(l); return { l, owner: null as object | null }; });
+  let nextLight = 0;
+  type Ball = { on: boolean; age: number; x: number; z: number; k: number; rise: number; main: boolean; light: (typeof blastLights)[number] | null; outer: THREE_NS.Mesh; inner: THREE_NS.Mesh; core: THREE_NS.Mesh; ring: THREE_NS.Mesh };
+  const balls: Ball[] = Array.from({ length: lite ? FX.lite.fireballs : FB.pool }, () => {
     const fire = () => keep(new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, fog: false, blending: THREE.AdditiveBlending }));
     const add = (geo: THREE_NS.BufferGeometry, mat: THREE_NS.MeshBasicMaterial, order: number) => { const m = new THREE.Mesh(geo, mat); m.visible = false; m.renderOrder = order; m.frustumCulled = false; scene.add(m); return m; };
     return {
-      age: 9, x: 0, z: 0, k: 1,
-      outer: add(ballGeo, fire(), 8), inner: add(ballGeo, fire(), 8),
+      on: false, age: 0, x: 0, z: 0, k: 1, rise: 0, main: false, light: null,
+      outer: add(ballGeo, fire(), 8), inner: add(ballGeo, fire(), 8), core: add(ballGeo, fire(), 8),
       ring: add(ringGeo, keep(new THREE.MeshBasicMaterial({ color: FB.ring.color, transparent: true, depthWrite: false, fog: false, clippingPlanes: fieldClip })), 4),
     };
   });
   let nextBall = 0;
   function fireball(x: number, z: number, k: number) {
-    const b = balls[nextBall]; nextBall = (nextBall + 1) % balls.length;
-    b.age = 0; b.x = x; b.z = z; b.k = k; b.outer.visible = b.inner.visible = b.ring.visible = true;
+    lumps.forEach((l, i) => {
+      const b = balls[nextBall]; nextBall = (nextBall + 1) % balls.length;
+      b.on = true; b.age = -l.delay; b.x = x + l.dx * k; b.z = z + l.dz * k; b.k = k * l.k; b.rise = l.rise; b.main = i === 0; b.light = null;
+      b.outer.visible = b.inner.visible = b.core.visible = b.ring.visible = false;
+      if (b.main && blastLights.length) { b.light = blastLights[nextLight++ % blastLights.length]; b.light.owner = b; b.light.l.position.set(x, LI.height, z); }
+    });
+  }
+  function clearBalls() {
+    for (const b of balls) { b.on = false; b.light = null; b.outer.visible = b.inner.visible = b.core.visible = b.ring.visible = false; }
+    for (const L of blastLights) { L.l.intensity = 0; L.owner = null; }
   }
   function updateBalls(dt: number) {
     for (const b of balls) {
-      if (!b.ring.visible) continue;
+      if (!b.on) continue;
       b.age += dt;
-      const k = Math.min(1, b.age / FB.life), kr = b.age / FB.ring.life;
-      if (kr >= 1) { b.outer.visible = b.inner.visible = b.ring.visible = false; continue; }
-      const re = 1 - (1 - kr) ** 2, R2 = FB.ring.radius * b.k * re;
-      b.ring.scale.set(R2, R2 * 0.55, R2); b.ring.position.set(b.x, 0.1 + 0.2 * re, b.z);
-      (b.ring.material as THREE_NS.MeshBasicMaterial).opacity = FB.ring.opacity * (1 - kr) ** 1.3 * Math.min(1, kr * 10);
-      b.outer.visible = b.inner.visible = k < 1;
+      if (b.age < 0) continue; // waiting for its turn
+      const k = b.age / FB.life, kr = b.age / FB.ring.life, kc = k / FB.coreLife;
+      if (b.light?.owner === b) { const kl = b.age / LI.life; b.light.l.intensity = kl < 1 ? LI.intensity * (1 - kl) ** 2 : 0; if (kl >= 1) b.light = null; }
+      b.ring.visible = b.main && kr < 1;
+      b.outer.visible = b.inner.visible = k < 1; b.core.visible = kc < 1;
+      if (k >= 1 && !b.ring.visible) { b.on = false; continue; }
+      if (b.ring.visible) {
+        const re = 1 - (1 - kr) ** 2, R2 = FB.ring.radius * b.k * re;
+        b.ring.scale.set(R2, R2 * 0.55, R2); b.ring.position.set(b.x, 0.1 + 0.2 * re, b.z);
+        (b.ring.material as THREE_NS.MeshBasicMaterial).opacity = FB.ring.opacity * (1 - kr) ** 1.3 * Math.min(1, kr * 10);
+      }
       if (k >= 1) continue;
-      const e = 1 - (1 - k) ** 3, R = FB.radius * b.k * (0.25 + 0.75 * e), om = b.outer.material as THREE_NS.MeshBasicMaterial, im = b.inner.material as THREE_NS.MeshBasicMaterial;
-      b.outer.scale.set(R, R * 0.85, R); b.outer.position.set(b.x, 0.25 + 0.3 * e, b.z);
-      b.inner.scale.set(R * 0.58, R * 0.5, R * 0.58); b.inner.position.copy(b.outer.position);
-      if (k < 0.45) om.color.lerpColors(fbCol[0], fbCol[1], k / 0.45); else om.color.lerpColors(fbCol[1], fbCol[2], (k - 0.45) / 0.55);
-      im.color.lerpColors(fbCol[0], fbCol[1], k);
-      om.opacity = 0.8 * (1 - k) ** 2; im.opacity = (1 - k) ** 3;
+      const e = 1 - (1 - k) ** 3, R = FB.radius * b.k * (0.25 + 0.75 * e), y = 0.25 + 0.3 * e + b.rise * e;
+      const om = b.outer.material as THREE_NS.MeshBasicMaterial, im = b.inner.material as THREE_NS.MeshBasicMaterial, cm = b.core.material as THREE_NS.MeshBasicMaterial;
+      b.outer.scale.set(R, R * 0.85, R); b.outer.position.set(b.x, y, b.z);
+      b.inner.scale.set(R * 0.64, R * 0.55, R * 0.64); b.inner.position.set(b.x, y + 0.03, b.z);
+      om.color.lerpColors(fbCol.outer[0], fbCol.outer[1], k); om.opacity = 0.75 * (1 - k) ** 1.5;
+      im.color.lerpColors(fbCol.inner[0], fbCol.inner[1], k); im.opacity = 0.75 * (1 - k) ** 2;
+      if (kc < 1) { b.core.scale.set(R * 0.3, R * 0.27, R * 0.3); b.core.position.set(b.x, y + 0.05, b.z); cm.color.lerpColors(fbCol.core[0], fbCol.core[1], kc); cm.opacity = 0.8 * (1 - kc) ** 1.4; }
     }
   }
 
   // ---------- shell pieces: when a shell is destroyed it flies apart (nose, casing, a bit of tube), a few tumbling meshes from a pool ----------
   const FR = FX.frags;
   function tumbler(geo: THREE_NS.BufferGeometry, n: number) {
-    const mesh = keep(new THREE.InstancedMesh(keep(geo), keep(new THREE.MeshStandardMaterial({ roughness: SHELL.roughness, metalness: SHELL.metalness, emissive: SHELL.glow })), n));
+    const tm = keep(new THREE.MeshStandardMaterial({ roughness: SHELL.roughness, metalness: SHELL.metalness, emissive: SHELL.glow })); tm.envMap = scene.environment; tm.envMapIntensity = SHELL.env;
+    const mesh = keep(new THREE.InstancedMesh(keep(geo), tm, n));
     mesh.frustumCulled = false; mesh.castShadow = true;
     const p = Array.from({ length: n }, () => ({ life: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, rx: 0, ry: 0, rz: 0, wx: 0, wy: 0, wz: 0, s: 1, r: 0.05 }));
     for (let i = 0; i < n; i++) { mesh.setMatrixAt(i, hide); mesh.setColorAt(i, C.setRGB(1, 1, 1)); }
@@ -528,6 +585,7 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
         q.rx = R() * 6; q.ry = R() * 6; q.rz = R() * 6; q.wx = spread(FR.spin * 2); q.wy = spread(FR.spin * 2); q.wz = spread(FR.spin * 2);
         mesh.setColorAt(i, col); mesh.instanceColor!.needsUpdate = true;
       },
+      clear() { for (let i = 0; i < n; i++) { p[i].life = 0; mesh.setMatrixAt(i, hide); } mesh.instanceMatrix.needsUpdate = true; live = false; },
       update(dt: number) {
         if (!live) return;
         let any = false;
@@ -557,12 +615,13 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
     fragBody.spawn(x, y, z, ax + spread(sp), 1.2 + R() * 2.4, az + spread(sp), k * 0.65, rocket ? fragCol.rBody : fragCol.body);
   }
 
-  // ---------- the flame behind a fast shell: one stretched additive quad (bright at the shell, fading to the tail) ----------
+  // ---------- the flame behind a fast shell: one stretched additive quad, a clean tapering jet (wide and white-hot at the shell, narrow and red at the tail) ----------
   const flameTex = keep(canvasTex(THREE, 128, 32, (c) => {
     const img = c.createImageData(128, 32);
     for (let y = 0; y < 32; y++) for (let x = 0; x < 128; x++) {
-      const fx = (x + 0.5) / 128, fy = Math.abs(((y + 0.5) / 32) * 2 - 1), a = fx ** 1.5 * Math.max(0, 1 - fy * fy) ** 1.6, m = fx ** 1.2, j = (y * 128 + x) * 4;
-      img.data[j] = 255; img.data[j + 1] = 90 + 160 * m; img.data[j + 2] = 20 + 170 * m * m; img.data[j + 3] = a * 255;
+      const fx = (x + 0.5) / 128, fy = Math.abs(((y + 0.5) / 32) * 2 - 1), half = 0.1 + 0.9 * fx ** 0.8; // half: how wide the jet is here (share of the quad width)
+      const edge = Math.max(0, 1 - (fy / half) ** 2) ** 1.5, a = Math.min(1, fx ** 1.1 * 1.25) * edge, m = Math.min(1, fx ** 1.1 + (fy < half * 0.4 ? 0.35 : 0)), j = (y * 128 + x) * 4;
+      img.data[j] = 255; img.data[j + 1] = 70 + 185 * m; img.data[j + 2] = 10 + 215 * m * m * m; img.data[j + 3] = a * 255;
     }
     c.putImageData(img, 0, 0);
   }));
@@ -615,7 +674,11 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
   function burst(x: number, z: number, big: boolean, isCarton: boolean) {
     if (!big && !isCarton) return pop(x, z);
     const S = FX.explosion, B = big ? FX.blast.big : FX.blast.small;
-    if (big) { fireball(x, z, S); flash(x, 0.5, z, F.blast, S); } else flash(x, 0.4, z, F.small, S);
+    if (big) { fireball(x, z, S); flash(x, 0.5, z, F.blast, S); flash(x, 0.3, z, F.after, S); } else flash(x, 0.4, z, F.small, S);
+    for (let i = 0; i < many(B.fire); i++) { // soft fire puffs around and above the balls
+      const a = R() * 6.28, d = Math.sqrt(R()) * 0.55 * S, sz = between(FX.fireball.puff.size) * S, c = Math.cos(a), sn = Math.sin(a);
+      glow.spawn(x + c * d, 0.3 + R() * 0.5, z + sn * d, c * (0.3 + R() * 0.8), 0.5 + R() * 1.4, sn * (0.3 + R() * 0.8), between(FX.fireball.puff.life), sz * 0.5, sz, FX.fireball.puff.colors[0], FX.fireball.puff.colors[1], 0.3, -0.4, 1.6);
+    }
     for (let i = 0; i < many(B.sparks); i++) { const a = R() * 6.28, s = (2 + R() * 3.5) * S; glow.spawn(x, 0.4, z, Math.cos(a) * s, 2 + R() * 3, Math.sin(a) * s, 0.4 + R() * 0.35, 0.13 + R() * 0.07, 0.04, '#fffbe0', '#ff7a2a', 1, 9, 1.2, 0.6); }
     for (let i = 0; i < many(B.dots); i++) { const a = R() * 6.28, s = (1.4 + R() * 3) * S, c = carton(); smoke.spawn(x, 0.4, z, Math.cos(a) * s, 2.5 + R() * 3.5, Math.sin(a) * s, 0.8 + R() * 0.6, 0.1 + R() * 0.07, 0.08, c, c, 1, 9.5, 0.5); }
     throwChunks(x, z, many(B.chunks), (big ? 3.2 : 2) * S);
@@ -638,6 +701,95 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
     for (let i = 0; i < FX.muzzle.smoke; i++) smoke.spawn(x + ux * 0.1, y - 0.02, z + uz * 0.1, ux * 0.6 + spread(0.4), 0.35, uz * 0.6 + spread(0.4), 0.5 + R() * 0.3, 0.2, 0.6, '#cfc6b8', '#efe8dc', 0.5, -0.15, 2.4);
   }
   const seenBooms = new Map<string, number>();
+
+  // ---------- paint colours of the markers, per paint key (made once) ----------
+  const white = new THREE.Color(1, 1, 1), MK = MARKS, XM = MK.cross;
+  const paintCols = new Map<string, { body: THREE_NS.Color; dark: THREE_NS.Color; rim: THREE_NS.Color; cross: THREE_NS.Color }>();
+  function paintOf(key: string) {
+    let p = paintCols.get(key);
+    if (!p) { const tp = TANK_PAINT[key] ?? TANK_PAINT.patrol; paintCols.set(key, (p = { body: new THREE.Color(tp.body), dark: new THREE.Color(tp.shade).multiplyScalar(0.45), rim: new THREE.Color(tp.body).lerp(white, MK.ring.lighten), cross: new THREE.Color(tp.body).multiplyScalar(XM.darken) })); }
+    return p;
+  }
+
+  // ---------- aim: a small clean ring with ticks on the floor and evenly spaced dots from the barrel to it (each with a dark shadow dot for contrast) ----------
+  const AM = AIM, RG = AM.ring, reticle = new THREE.Group(), reticleMat = keep(new THREE.MeshBasicMaterial({ color: '#2f6bff', transparent: true, opacity: 0.95, depthTest: false }));
+  {
+    const dark = keep(new THREE.MeshBasicMaterial({ color: '#000', transparent: true, opacity: 0.28, depthTest: false }));
+    const part = (geo: THREE_NS.BufferGeometry, mat: THREE_NS.Material, order: number, x = 0, z = 0, rot = 0) => { const m = new THREE.Mesh(keep(geo), mat); m.position.set(x, 0, z); m.rotation.y = rot; m.renderOrder = order; reticle.add(m); };
+    part(new THREE.RingGeometry(RG.inner - 0.018, RG.outer + 0.018, 48).rotateX(-Math.PI / 2), dark, 9);
+    part(new THREE.RingGeometry(RG.inner, RG.outer, 48).rotateX(-Math.PI / 2), reticleMat, 10);
+    part(new THREE.CircleGeometry(0.026, 12).rotateX(-Math.PI / 2), reticleMat, 10);
+    const tick = new THREE.PlaneGeometry(RG.tick, RG.width).rotateX(-Math.PI / 2), rm = RG.outer + RG.gap + RG.tick / 2;
+    for (let k = 0; k < 4; k++) part(tick.clone(), reticleMat, 10, Math.cos((k * Math.PI) / 2) * rm, Math.sin((k * Math.PI) / 2) * rm, -(k * Math.PI) / 2);
+    tick.dispose();
+    reticle.visible = false; scene.add(reticle);
+  }
+  const aimDots = pointSet(AM.max * 2, dotTex, false, 9); // per dot: a dark one underneath (even index) and the coloured one (odd)
+  aimDots.pts.visible = false;
+  let reticleKey = '', nDotsKept = 0;
+  // small rings where the predicted shell bounces (one per bounce, fewer and weaker than the cross hair)
+  const bounceMat = keep(new THREE.MeshBasicMaterial({ color: '#2f6bff', transparent: true, opacity: AM.bounce.ringOpacity, depthTest: false }));
+  const bounceRings = Array.from({ length: AM.bounce.max }, () => { const m = new THREE.Mesh(keep(new THREE.RingGeometry(AM.bounce.ring[0], AM.bounce.ring[1], 32).rotateX(-Math.PI / 2)), bounceMat); m.renderOrder = 10; m.visible = false; scene.add(m); return m; });
+
+  // ---------- markers: contrast ring under human tanks, chevron above them (co-op/versus), crosses where tanks died ----------
+  const ringTex = keep(canvasTex(THREE, 128, 128, (c) => {
+    const g = c.createRadialGradient(64, 64, 0, 64, 64, 64), ins = MK.ring.inside;
+    g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(0.58, 'rgba(0,0,0,0)'); g.addColorStop(0.8, `rgba(0,0,0,${ins})`); g.addColorStop(0.9, `rgba(0,0,0,${ins})`); g.addColorStop(1, 'rgba(0,0,0,0)');
+    c.fillStyle = g; c.fillRect(0, 0, 128, 128);
+    c.strokeStyle = 'rgba(255,255,255,.96)'; c.lineWidth = 4.5; c.beginPath(); c.arc(64, 64, 57, 0, 6.3); c.stroke(); // the bright rim, tinted by the paint
+  }));
+  const rings = keep(new THREE.InstancedMesh(keep(new THREE.PlaneGeometry(MK.ring.size, MK.ring.size).rotateX(-Math.PI / 2)), keep(maskByHoles(THREE, new THREE.MeshBasicMaterial({ map: ringTex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }))), MK.ring.max));
+  rings.frustumCulled = false; rings.count = 0; rings.renderOrder = 2; rings.setColorAt(0, C.setRGB(0, 0, 0)); scene.add(rings);
+  const chevGeo = keep(new THREE.ConeGeometry(1, 1.5, 3).rotateX(Math.PI)); // a triangular pyramid, tip down
+  const chev = keep(new THREE.InstancedMesh(chevGeo, keep(new THREE.MeshBasicMaterial({ depthTest: false, fog: false })), MK.ring.max));
+  const chevOut = keep(new THREE.InstancedMesh(chevGeo, keep(new THREE.MeshBasicMaterial({ color: '#120a05', side: THREE.BackSide, depthTest: false, fog: false })), MK.ring.max));
+  for (const m of [chev, chevOut]) { m.frustumCulled = false; m.count = 0; m.setColorAt(0, C.setRGB(1, 1, 1)); scene.add(m); }
+  chev.renderOrder = 11; chevOut.renderOrder = 10;
+  const chevQ = new THREE.Quaternion().setFromAxisAngle(UP, Math.PI / 6);
+  // the cross of a destroyed tank: two painted bars (a bar texture with a rough edge, white so the paint colour shows), over scorch and soot, under holes' masks
+  const crossTex = keep(canvasTex(THREE, 256, 64, (c) => {
+    const rnd = (a: number, b: number) => a + Math.random() * (b - a);
+    c.fillStyle = 'rgba(255,255,255,.97)'; c.beginPath(); c.roundRect(6, 12, 244, 40, 9); c.fill();
+    c.strokeStyle = 'rgba(0,0,0,.16)'; for (let i = 0; i < 16; i++) { c.lineWidth = rnd(1, 3); c.beginPath(); const y = rnd(14, 50); c.moveTo(rnd(6, 60), y); c.lineTo(rnd(180, 250), y + rnd(-1.5, 1.5)); c.stroke(); } // brush streaks
+    c.globalCompositeOperation = 'destination-out'; // torn, uneven edges and a few dry spots
+    for (let i = 0; i < 46; i++) { c.fillStyle = `rgba(0,0,0,${rnd(0.4, 1)})`; c.beginPath(); c.arc(rnd(4, 252), Math.random() < 0.5 ? rnd(10, 15) : rnd(49, 54), rnd(1, 3.2), 0, 6.3); c.fill(); }
+    for (let i = 0; i < 24; i++) { c.fillStyle = `rgba(0,0,0,${rnd(0.2, 0.6)})`; c.beginPath(); c.arc(rnd(10, 246), rnd(16, 48), rnd(0.8, 2.2), 0, 6.3); c.fill(); }
+  }));
+  const crosses = keep(new THREE.InstancedMesh(keep(new THREE.PlaneGeometry(XM.length, XM.width).rotateX(-Math.PI / 2)), keep(maskByHoles(THREE, new THREE.MeshBasicMaterial({ map: crossTex, transparent: true, opacity: XM.opacity, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }))), XM.max * 2));
+  crosses.frustumCulled = false; crosses.count = 0; crosses.renderOrder = 2; crosses.setColorAt(0, C.setRGB(0, 0, 0)); scene.add(crosses);
+  let crossN = 0;
+  const seenT = new Map<number, { x: number; z: number; paint: string }>(); // where every living tank stood last (a tank that is gone leaves its cross there)
+  function crossAt(x: number, z: number, key: string, id: number) {
+    const slot = crossN++ % XM.max, col = paintOf(key).cross, a0 = ((id * 0.37) % 1) * 0.5 - 0.25;
+    for (let j = 0; j < 2; j++) {
+      crosses.setMatrixAt(slot * 2 + j, M.compose(V.set(x, 0.018 + j * 0.001, z), Q.setFromAxisAngle(UP, a0 + (j ? Math.PI / 4 : -Math.PI / 4)), S1));
+      crosses.setColorAt(slot * 2 + j, col);
+    }
+    crosses.count = Math.min(crossN, XM.max) * 2; crosses.instanceMatrix.needsUpdate = true; crosses.instanceColor!.needsUpdate = true;
+  }
+
+  // ---------- floor decals: worn stickers, stencil arrows and a ruler, painted once per mission (not in the tank pictures) ----------
+  let decalsDirty = true;
+  const decals = opts.post === false ? null : (() => {
+    const px = lite ? DECALS.litePx : DECALS.px, cv = document.createElement('canvas'), ctx = (cv.width = COLS * px, cv.height = ROWS * px, cv.getContext('2d')!);
+    const tex = keep(new THREE.CanvasTexture(cv)); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+    const mesh = new THREE.Mesh(keep(new THREE.PlaneGeometry(COLS, ROWS).rotateX(-Math.PI / 2)), keep(maskByHoles(THREE, new THREE.MeshStandardMaterial({ map: tex, transparent: true, roughness: 0.85, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }))));
+    mesh.position.y = 0.003; mesh.renderOrder = -1; mesh.receiveShadow = true; scene.add(mesh);
+    return { paint(w: World) { paintDecals(ctx, w.grid, w.mission, px); tex.needsUpdate = true; } };
+  })();
+
+  /** A new round: every running effect and mark goes (particles, fire, pieces, flashes, shock waves, flames, tread prints, scorch, crosses, shells, spins). */
+  function wipe() {
+    glow.clear(); smoke.clear(); clearWaves(); clearChunks(); clearBalls(); fragNose.clear(); fragBody.clear();
+    for (const o2 of flashes) o2.t = 1;
+    nFlame = 0; flames.count = 0;
+    resetMarks(); scorch.count = 0; scraps.count = 0; tracks.count = 0; spins.length = 0; spinAt.clear();
+    crossN = 0; crosses.count = 0; seenT.clear();
+    seenBooms.clear(); goneAt.clear(); gridKey = ''; prevBox.fill(0);
+    for (const o2 of shells.values()) scene.remove(o2.m);
+    shells.clear();
+    decalsDirty = true;
+  }
 
   // ---------- camera: frame the arena (or a band of it) for any screen shape ----------
   let W = 1, H = 1, fitKey = '', baseDist = 30;
@@ -707,11 +859,12 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
   }
 
   // ---------- one frame ----------
-  let last = performance.now(), clock = 0, lastWorldT = -1, curWorld: World | null = null;
+  let last = performance.now(), clock = 0, lastWorldT = -1, started = false, lastMission = -1, lastT = 0;
   const alive = new Set<number>(), live = new Set<number>(); // reused every frame
+  const paintKeyOf = (t: World['tanks'][number], p2: number) => t.paint ?? (t.id === p2 ? 'player2' : t.kind);
   function render(w: World, o: RenderOpts = {}) {
     const now = performance.now(), real = Math.min(0.05, (now - last) / 1000), dt = o.freeze ? 0 : real; // dt: the time the effects and animations move by
-    last = now; clock += real;
+    last = now; clock += dt; // frozen: the clock stands still too, so nothing keeps turning, pulsing or blinking
     size();
     fit(o.focus ?? null);
     // camera: still in the lobby (only a barely visible breath), shaking only while the world actually runs
@@ -723,22 +876,27 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
     if (w.shake > 0 && running && !o.freeze) { const k = w.shake * 0.35; camera.position.x += spread(k); camera.position.y += spread(k); camera.position.z += spread(k); }
     camera.lookAt(target);
 
-    if (w !== curWorld) { // a new world: forget marks and shells of the old one
-      curWorld = w; gridKey = ''; prevBox.fill(0); goneAt.clear(); resetMarks();
-      for (const o2 of shells.values()) scene.remove(o2.m);
-      shells.clear();
-    }
+    // a new round: the first world, another mission, or the game time jumping back (a retry). Not by object identity: a guest builds a new World every frame.
+    if (!started || w.mission !== lastMission || w.t < lastT - 0.25) { started = true; wipe(); }
+    lastMission = w.mission; lastT = w.t;
+    if (decalsDirty) { decalsDirty = false; decals?.paint(w); }
     buildGrid(w);
     // tanks
     alive.clear();
+    const p2 = o.p2Id ?? -1;
+    let humans = 0, versus = false;
     for (const t of w.tanks) {
       if (!t.alive) continue;
       alive.add(t.id);
-      const p2 = t.id === o.p2Id;
-      const kind = t.kind + (p2 ? '2' : '');
+      const key = paintKeyOf(t, p2), mk = t.kind + '|' + key; // the model depends on the kind and the paint
       let obj = tanks.get(t.id);
-      if (obj && obj.kind !== kind) { dropTank(t.id); obj = undefined; }
-      if (!obj) { obj = { model: kit.make(t.kind, p2), kind, alpha: 1 }; tanks.set(t.id, obj); scene.add(obj.model.root); }
+      if (obj && obj.kind !== mk) { dropTank(t.id); obj = undefined; }
+      if (!obj) { obj = { model: kit.make(t.kind, key), kind: mk, alpha: 1 }; tanks.set(t.id, obj); scene.add(obj.model.root); }
+      let sn = seenT.get(t.id);
+      if (!sn) seenT.set(t.id, (sn = { x: 0, z: 0, paint: key }));
+      sn.x = SX(t.x); sn.z = SZ(t.y); sn.paint = key;
+      if (t.pid) humans++;
+      if (t.side !== undefined) versus = true;
       obj.model.root.position.set(SX(t.x), 0, SZ(t.y));
       obj.model.pose(t.body, t.turret, t.key / 3.2, dt); // key grows by 0.08 per arena pixel = 3.2 per tile
       // the phantom fades away; only its tread marks give it away
@@ -746,6 +904,27 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
       if (a !== obj.alpha) { obj.model.setOpacity(a); obj.alpha = a; }
     }
     for (const id of tanks.keys()) if (!alive.has(id)) dropTank(id); // (deleting while walking a Map is fine)
+    for (const [id, sn] of seenT) if (!alive.has(id)) { crossAt(sn.x, sn.z, sn.paint, id); seenT.delete(id); } // destroyed (host: alive = false, guest: gone from the snapshot)
+    // human tanks: a contrast ring in their paint (pulsing), in co-op and versus also a chevron above
+    {
+      let nr = 0;
+      const coop = humans > 1 || versus;
+      for (const t of w.tanks) {
+        if (!t.alive || !t.pid || nr >= MK.ring.max) continue;
+        const pc = paintOf(paintKeyOf(t, p2)), x = SX(t.x), z = SZ(t.y), wave = 0.5 + 0.5 * Math.sin(clock * MK.ring.speed + t.id), pulse = 1 + MK.ring.pulse * wave;
+        rings.setMatrixAt(nr, M.compose(V.set(x, 0.005, z), QI, S2.set(pulse, 1, pulse)));
+        rings.setColorAt(nr, C.copy(pc.rim).multiplyScalar(0.8 + 0.2 * wave));
+        if (coop) {
+          const y = MK.chevron.height + MK.chevron.bob * Math.sin(clock * MK.chevron.speed + t.id), sc = MK.chevron.size;
+          chev.setMatrixAt(nr, M.compose(V.set(x, y, z), chevQ, S2.setScalar(sc))); chev.setColorAt(nr, pc.body);
+          chevOut.setMatrixAt(nr, M.compose(V.set(x, y, z), chevQ, S2.setScalar(sc * 1.35))); chevOut.setColorAt(nr, white);
+        }
+        nr++;
+      }
+      rings.count = nr; chev.count = chevOut.count = coop ? nr : 0;
+      rings.instanceMatrix.needsUpdate = true; rings.instanceColor!.needsUpdate = true;
+      if (coop && nr) { chev.instanceMatrix.needsUpdate = chevOut.instanceMatrix.needsUpdate = chev.instanceColor!.needsUpdate = chevOut.instanceColor!.needsUpdate = true; }
+    }
 
     // shells: new ones flash at the muzzle, a turned-around velocity means a bounce; every shell glows a little, fast ones have a flame
     live.clear(); nFlame = 0;
@@ -754,8 +933,8 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
       let o2 = shells.get(s.id);
       const x = SX(s.x), z = SZ(s.y), ang = Math.atan2(s.vy, s.vx), fast = Math.hypot(s.vx, s.vy) > SHELL.fast;
       if (!o2) {
-        const m = new THREE.Mesh(s.rocket ? rocketGeo : shellGeo, shellMat), ol = new THREE.Mesh(s.rocket ? rocketGeo : shellGeo, outlineMat);
-        ol.scale.setScalar(SHELL.outlineScale); m.add(ol);
+        const m = new THREE.Mesh(s.rocket ? rocketGeo : shellGeo, s.rocket ? rocketMat : shellMat), ol = new THREE.Mesh(s.rocket ? rocketGeo : shellGeo, outlineMat);
+        ol.scale.setScalar(s.rocket ? SHELL.rocketOutlineScale : SHELL.outlineScale); m.add(ol);
         o2 = { m, vx: s.vx, vy: s.vy, puff: 0, fast, rocket: s.rocket };
         m.castShadow = true; scene.add(m); shells.set(s.id, o2);
         muzzle(x, z, ang);
@@ -775,7 +954,7 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
       // rockets only drop one tiny smoke dot every now and then
       if (s.rocket && dt > 0 && (o2.puff += dt) >= FX.rocketPuff.gap) {
         o2.puff = 0;
-        smoke.spawn(x - Math.cos(ang) * 0.2, gun.height, z - Math.sin(ang) * 0.2, 0, 0.1, 0, 0.6, FX.rocketPuff.size, FX.rocketPuff.size * 3, '#9a9086', '#e2dacd', 0.5, -0.05, 1.2);
+        smoke.spawn(x - Math.cos(ang) * 0.3, gun.height, z - Math.sin(ang) * 0.3, 0, 0.1, 0, FX.rocketPuff.life, FX.rocketPuff.size, FX.rocketPuff.size * FX.rocketPuff.grow, '#9a9086', '#e2dacd', FX.rocketPuff.alpha, -0.05, 1.2);
       }
     }
     if (nFlame || shownFlames) { flames.count = nFlame; flames.instanceMatrix.needsUpdate = true; flames.instanceColor!.needsUpdate = true; }
@@ -810,7 +989,6 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
     for (const [k, until] of goneAt) if (until < clock) goneAt.delete(k);
 
     // tread prints fade into the wood
-    if (spins.length && spins[spins.length - 1].t > w.t) { spins.length = 0; spinAt.clear(); } // a new world
     for (const t of w.tanks) {
       if (!t.alive) continue;
       const s0 = spinAt.get(t.id);
@@ -855,22 +1033,54 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
       ring.scale.setScalar(1 + Math.sin(clock * 3) * 0.08);
     }
 
-    // aim
-    reticle.visible = aimLine.visible = !!o.aim;
+    // aim: the ring at the cross hair and, from the muzzle, dots at an even distance along the predicted flight of the shell (shellPath: the same bounces as the game),
+    // anchored at the muzzle so they do not crawl: full strength up to the cross hair, weaker and smaller beyond it and after a bounce, a small ring at every bounce
+    reticle.visible = !!o.aim; let nDots = o.aim?.from ? nDotsKept : 0;
     if (o.aim) {
       const ax = SX(o.aim.x), az = SZ(o.aim.y);
       reticle.position.set(ax, 0.03, az);
-      reticle.rotation.y = clock * 0.6;
-      if (o.aim.from) {
-        const f = o.aim.from, bx = SX(f.x) + Math.cos(f.turret) * gun.muzzle, bz = SZ(f.y) + Math.sin(f.turret) * gun.muzzle;
-        const p = aimGeo.getAttribute('position') as THREE_NS.BufferAttribute;
-        p.setXYZ(0, bx, gun.height, bz); p.setXYZ(1, ax, 0.04, az); p.needsUpdate = true;
-        aimGeo.computeBoundingSphere();
-        aimLine.computeLineDistances();
-      } else aimLine.visible = false;
-    }
+      reticle.rotation.y = clock * 0.4;
+      let key = 'player';
+      if (o.aim.from && !(o.freeze && nDotsKept)) { // (frozen: the world stands still, keep what was computed)
+        const f = o.aim.from;
+        let own: World['tanks'][number] | null = null;
+        for (const t of w.tanks) if (t.alive && t.pid && Math.abs(t.x - f.x) < 4 && Math.abs(t.y - f.y) < 4) { own = t; key = paintKeyOf(t, p2); break; } // the human tank at the barrel's origin
+        const pc = paintOf(key), { pos, col, size, alpha } = aimDots;
+        nDots = 0;
+        for (const r of bounceRings) r.visible = false;
+        const path = shellPath(w, f.x + Math.cos(f.turret) * 24, f.y + Math.sin(f.turret) * 24, f.turret, SPEC.player.bounce, 900, own ? own.id : -1);
+        let total = 0, cur = Math.hypot(ax - SX(path[0].x), az - SZ(path[0].y)); // cur: where the cross hair lies along the first stretch
+        for (let k = 1; k < path.length; k++) total += Math.hypot(path[k].x - path[k - 1].x, path[k].y - path[k - 1].y) / T;
+        if (path.length > 2) { const l0 = Math.hypot(path[1].x - path[0].x, path[1].y - path[0].y) / T; if (cur > l0) cur = l0 + 1; } // the cross hair is past the first bounce: the first stretch is all strong
+        for (let k = 1; k < path.length - 1 && k <= bounceRings.length; k++) { const r = bounceRings[k - 1]; r.position.set(SX(path[k].x), 0.03, SZ(path[k].y)); r.visible = true; }
+        let seg = 0, acc = 0, segLen = Math.hypot(path[1].x - path[0].x, path[1].y - path[0].y) / T;
+        for (let d = 0; d < AM.max; d++) {
+          const dist = (d + 0.6) * AM.spacing;
+          if (dist > total) break;
+          while (dist > acc + segLen && seg < path.length - 2) { acc += segLen; seg++; segLen = Math.hypot(path[seg + 1].x - path[seg].x, path[seg + 1].y - path[seg].y) / T; }
+          const strong = seg === 0 && dist <= cur;
+          if (seg === 0 && !strong && dist < cur + RG.outer + RG.gap + AM.spacing * 0.3) continue; // not through the ring
+          if (seg === 0 && strong && cur - dist < RG.outer + RG.gap) continue; // (the ring stands at the cross hair)
+          const u = segLen > 0 ? (dist - acc) / segLen : 0, a0 = path[seg], a1 = path[seg + 1];
+          const k = strong ? 1 : AM.bounce.alpha, sc0 = (0.65 + 0.35 * Math.min(1, (d + 1) / AM.fadeIn)) * (strong ? 1 : AM.bounce.size);
+          const a = AM.alpha * k * Math.min(1, (d + 1) / AM.fadeIn) * Math.max(0.12, Math.min(1, (total - dist) / (AM.spacing * AM.fadeOut)));
+          for (let h = 0; h < 2; h++) {
+            const i = nDots * 2 + h, c = h ? pc.body : pc.dark;
+            pos[i * 3] = SX(a0.x + (a1.x - a0.x) * u); pos[i * 3 + 1] = 0.06; pos[i * 3 + 2] = SZ(a0.y + (a1.y - a0.y) * u);
+            col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
+            size[i] = AM.dot * sc0 * (h ? 1 : 1.55); alpha[i] = h ? a : a * 0.35;
+          }
+          nDots++;
+        }
+        aimDots.flush(nDots * 2); nDotsKept = nDots;
+        if (key !== reticleKey) { reticleKey = key; reticleMat.color.copy(pc.body); bounceMat.color.copy(pc.body); }
+      }
+    } else { nDotsKept = 0; for (const r of bounceRings) r.visible = false; }
+    if (o.aim && !o.aim.from) for (const r of bounceRings) r.visible = false;
+    aimDots.pts.visible = nDots > 0;
 
-    glow.update(dt); smoke.update(dt); updateWaves(dt); updateChunks(dt); updateBalls(dt); fragNose.update(dt); fragBody.update(dt); updateFlashes(dt);
+    if (dt > 0) { glow.update(dt); smoke.update(dt); updateWaves(dt); updateChunks(dt); updateBalls(dt); fragNose.update(dt); fragBody.update(dt); } // (frozen: all of it stands)
+    updateFlashes(dt);
     halos.flush(); flushSpots();
     gainU.value = bloomOn ? POST.glowGain : 1;
     if (composer) composer.render(dt); else renderer.render(scene, camera);
@@ -885,12 +1095,13 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
     passes.forEach((p) => p.dispose());
     composer?.dispose();
     chunkMesh.dispose();
-    walls.dispose(); boxes.dispose(); cutter.dispose(); shaftWall.dispose(); shaftGround.dispose(); holeRims.dispose(); tracks.dispose(); scorch.dispose(); scraps.dispose();
+    for (const m of blastLights) scene.remove(m.l);
+    walls.dispose(); boxes.forEach((m) => m.dispose()); cutter.dispose(); shaftWall.dispose(); shaftGround.dispose(); holeRims.dispose(); tracks.dispose(); scorch.dispose(); scraps.dispose();
     renderer.dispose();
     renderer.forceContextLoss();
     cv.remove();
   }
-  return { render, pick, unitsPerPx, dispose };
+  return { render, pick, unitsPerPx, reset() { started = false; wipe(); }, dispose };
 }
 
 /** Pictures of every tank kind for the enemy list, rendered once with the same models and light. */
