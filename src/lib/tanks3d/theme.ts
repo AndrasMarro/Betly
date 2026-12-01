@@ -147,8 +147,8 @@ export const BLOCK_SHAPES = {
   low: 0.3, // the inside of a filled area (all 8 neighbours solid): share drawn as low plate
 };
 
-/** Props on the table around the tray (props.glb: columns, pencil, eraser, tape roll, ruler, mug, dice, spool, clamp): pure decoration OUTSIDE the tray, so nothing here touches the field or its rim.
- *  They are baked into a few merged meshes (one per material class), so they cost 4 draw calls however many there are. Items stand on the table, list order has no meaning, the placement is fixed (no random).
+/** Props on the table around the tray (props.glb: marble columns, pencil, tape roll, ruler, mug, spool, clamp, spinning top, screwdriver, bolt): pure decoration OUTSIDE the tray, so nothing here touches the field or its rim.
+ *  They are baked into a few merged meshes (one per material class: marble, steel, lacquer, matt), so they cost 4 draw calls however many there are. Items stand on the table, list order has no meaning, the placement is fixed (no random).
  *  `side` = which side of the tray: n (back), s (front, the camera's side: keep it low), w (left, the key light's side), e (right); `at` = tiles along that side from its middle (n/s: x, w/e: z),
  *  `gap` = tiles of table between the tray's edge and the prop's middle (stay below PROPS.maxGap or the shadow camera does not reach it), `yaw` = degrees, `s` = scale (1 = the GLB: column 1.2 / 1.8 / 2.4 high, tiles).
  *  The key light comes from the front left, so shadows fall to the back right: tall columns stand on the e and n sides (their shadow leaves the tray), the w and s sides only get low things.
@@ -159,10 +159,13 @@ export const PROPS = {
   maxGap: 2.7,
   /** Least table between the tray's edge and any part of a prop (tiles); an item that reaches closer (a long pencil turned towards the tray) is moved out. */
   clearance: 0.35,
-  /** Material classes, chosen from the GLB's own materials: metalness above `metal` = steel, roughness below `gloss` = lacquer / ceramic, the rest = matt. `rough` / `metalness` replace the GLB's values per class. */
+  /** Material classes, chosen from the GLB's own materials: metalness above `metal` = steel, roughness below `gloss` = lacquer / ceramic, the rest = matt. `rough` / `metalness` replace the GLB's values per class.
+   *  `byName` overrides that per GLB material: `wood_column` = marble (see `marble`), the brass nut shares the steel mesh (its colour is the GLB's vertex colour, as is the top's paint), plastic handle and painted / varnished wood of the top = lacquer. */
   classes: { metal: 0.5, gloss: 0.4, steel: { rough: 0.32, metalness: 0.9 }, lacquer: { rough: 0.28, metalness: 0 }, matt: { rough: 0.62, metalness: 0 } },
-  /** The column's wood (`wood_column` has no texture in the file): a texture of assets.wood, its tint, relief strength, and the texture's edge length in tiles (grain runs along the shaft). */
-  column: { wood: 'maple' as 'maple' | 'oak', tint: '#d4b184', normal: 0.7, tile: 1.8 },
+  byName: { wood_column: 'marble', nut_brass: 'steel', screwdriver_handle: 'lacquer', top_wood: 'lacquer', top_paint: 'lacquer' } as Record<string, 'marble' | 'steel' | 'lacquer' | 'matt'>,
+  /** The columns' marble (assets.marble, Poly Haven marble_rock_02): diffuse x the GLB's vertex colour (its lightness, flutes darker) x `tint` x `gain` (brightness, above 1 = lighter than the picture), `rough` scales the roughness map,
+   *  `normal` = relief strength (0 or `QualityLevel.stoneNormal` off = no normal map), `around` = copies of the texture around a shaft (a whole number, or the seam shows; the columns' UVs are 1 per tile, `circ` = their circumference in UV, from the GLB). */
+  marble: { tint: '#e8edf3', gain: 1.6, rough: 0.55, normal: 0.2, around: 2, circ: 2.26 },
   /** Lightness spread per item (+/-): so equal props are not twins. */
   shade: 0.06,
   items: [
@@ -172,7 +175,7 @@ export const PROPS = {
     { name: 'prop_column_s', side: 'e', at: 5.4, gap: 1.8, yaw: 70, s: 1 },
     { name: 'prop_tape_roll', side: 'e', at: -2.3, gap: 1.5, yaw: 15, s: 1.3 },
     { name: 'prop_pencil', side: 'e', at: 3.1, gap: 1.5, yaw: 80, s: 1.2 },
-    { name: 'prop_dice', side: 'e', at: 7.4, gap: 1.2, yaw: 25, s: 1.2 },
+    { name: 'prop_top', side: 'e', at: 7.4, gap: 1.4, yaw: 25, s: 1.3 },
     // north (back): columns peek over the frame
     { name: 'prop_column_m', side: 'n', at: -8.5, gap: 1.8, yaw: 10, s: 1 },
     { name: 'prop_column_l', side: 'n', at: -3, gap: 2.4, yaw: 55, s: 1 },
@@ -184,13 +187,14 @@ export const PROPS = {
     { name: 'prop_clamp', side: 'n', at: -0.2, gap: 1.2, yaw: 160, s: 1.1 },
     // west (left): low things, the light comes from here
     { name: 'prop_column_s', side: 'w', at: -4.5, gap: 2.5, yaw: 130, s: 1 },
-    { name: 'prop_eraser', side: 'w', at: 0.4, gap: 1.4, yaw: 100, s: 1.3 },
+    { name: 'prop_screwdriver', side: 'w', at: 0.4, gap: 1.4, yaw: 100, s: 1.2 },
     { name: 'prop_mug', side: 'w', at: 5, gap: 1.8, yaw: 120, s: 1.2 },
-    { name: 'prop_dice', side: 'w', at: -7.2, gap: 1.2, yaw: 62, s: 1.2 },
+    { name: 'prop_bolt', side: 'w', at: -7.2, gap: 1.3, yaw: 62, s: 1.3 },
     { name: 'prop_pencil', side: 'w', at: 7.3, gap: 1.3, yaw: 95, s: 1.2 },
     // south (front): only low and flat
     { name: 'prop_ruler', side: 's', at: -5, gap: 1.6, yaw: 172, s: 1.1 },
-    { name: 'prop_eraser', side: 's', at: 2.6, gap: 1.8, yaw: 20, s: 1.3 },
+    { name: 'prop_top', side: 's', at: 2.6, gap: 1.7, yaw: 20, s: 1.4 },
+    { name: 'prop_bolt', side: 's', at: 5.8, gap: 1.6, yaw: 140, s: 1.3 },
     { name: 'prop_tape_roll', side: 's', at: 9, gap: 1.6, yaw: 0, s: 1.3 },
     { name: 'prop_spool', side: 's', at: -10.5, gap: 1.5, yaw: 75, s: 1.2 },
   ] as PropItem[],
@@ -469,15 +473,15 @@ export const POST = {
  *  Level fields: `pixelRatio` = highest canvas pixel ratio (fill rate is the main cost: 1.5 → 1 is 2.2× fewer pixels), `shadowMap` = shadow map size, `shadowSoft` = PCFSoft (else plain PCF),
  *  `shadowRadius` = blur of the shadow edge in texels, `shadowEvery` = the shadow map is redrawn every n-th frame (2 = tanks' shadows trail a frame behind), `post` = post processing (only
  *  matters when POST.ao / POST.bloom is on), `particles` = share of the particles of every effect, `tracks` = share of the tread prints, `lumps` = fireballs per big blast (at most
- *  FX.fireball.lumps), `blastLights` = the two warm point lights of explosions (every lit material pays for them), `propShadows` = the table props cast shadows (off: they are still drawn, and the shadow map covers only the tray, denser). Pictures and light previews (lite) always run at their fixed settings. */
+ *  FX.fireball.lumps), `blastLights` = the two warm point lights of explosions (every lit material pays for them), `propShadows` = the table props cast shadows (off: they are still drawn, and the shadow map covers only the tray, denser), `stoneNormal` = the marble columns keep their normal map (off: smooth, one texture fewer per pixel). Pictures and light previews (lite) always run at their fixed settings. */
 // (shadowRadius with shadowSoft off: the plain filter takes 3×3 taps `radius` texels apart, so 1 = a smooth edge, more = a dither pattern, and the low maps show it)
-export type QualityLevel = { name: string; pixelRatio: number; shadowMap: number; shadowSoft: boolean; shadowRadius: number; shadowEvery: number; post: boolean; particles: number; tracks: number; lumps: number; blastLights: boolean; propShadows: boolean };
+export type QualityLevel = { name: string; pixelRatio: number; shadowMap: number; shadowSoft: boolean; shadowRadius: number; shadowEvery: number; post: boolean; particles: number; tracks: number; lumps: number; blastLights: boolean; propShadows: boolean; stoneNormal: boolean };
 export const QUALITY = {
   levels: [
-    { name: 'high', pixelRatio: 1.5, shadowMap: 2048, shadowSoft: true, shadowRadius: 2.2, shadowEvery: 1, post: true, particles: 1, tracks: 1, lumps: 4, blastLights: true, propShadows: true },
-    { name: 'mid', pixelRatio: 1.25, shadowMap: 1024, shadowSoft: true, shadowRadius: 2, shadowEvery: 1, post: true, particles: 0.75, tracks: 0.75, lumps: 3, blastLights: true, propShadows: true },
-    { name: 'low', pixelRatio: 1, shadowMap: 1024, shadowSoft: false, shadowRadius: 1, shadowEvery: 1, post: false, particles: 0.5, tracks: 0.5, lumps: 2, blastLights: true, propShadows: true },
-    { name: 'min', pixelRatio: 0.75, shadowMap: 512, shadowSoft: false, shadowRadius: 1, shadowEvery: 2, post: false, particles: 0.3, tracks: 0.3, lumps: 1, blastLights: false, propShadows: false },
+    { name: 'high', pixelRatio: 1.5, shadowMap: 2048, shadowSoft: true, shadowRadius: 2.2, shadowEvery: 1, post: true, particles: 1, tracks: 1, lumps: 4, blastLights: true, propShadows: true, stoneNormal: true },
+    { name: 'mid', pixelRatio: 1.25, shadowMap: 1024, shadowSoft: true, shadowRadius: 2, shadowEvery: 1, post: true, particles: 0.75, tracks: 0.75, lumps: 3, blastLights: true, propShadows: true, stoneNormal: true },
+    { name: 'low', pixelRatio: 1, shadowMap: 1024, shadowSoft: false, shadowRadius: 1, shadowEvery: 1, post: false, particles: 0.5, tracks: 0.5, lumps: 2, blastLights: true, propShadows: true, stoneNormal: true },
+    { name: 'min', pixelRatio: 0.75, shadowMap: 512, shadowSoft: false, shadowRadius: 1, shadowEvery: 2, post: false, particles: 0.3, tracks: 0.3, lumps: 1, blastLights: false, propShadows: false, stoneNormal: false },
   ] as QualityLevel[],
   /** Frame rate watch: the average over the last `window` frames (frames longer than `ignore` s, a hidden tab or a pause, are skipped; it counts once it covers `span` s) is judged every `check` s.
    *  Below `down` fps for `downFor` s: one level down. At or above `up` fps for `upFor` s: one level up, but not within `lock` s of the last step; a step up that has to be taken back

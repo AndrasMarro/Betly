@@ -1,7 +1,7 @@
 // Drawing for Pappkameraden: everything is cardboard. The floor is the dark inside of a big box, walls are folded
 // kraft cardboard, breakable boxes are thin and perforated, holes are cut into the floor. Tanks are painted
 // cardboard with marker outlines. All on an 800 × 560 sheet; the caller sets the scale, so it stays sharp at any size.
-import { T, COLS, ROWS, AW, AH, MINE_R, TANK_R, SPEC, radiusOf, type World, type Tank, type Kind } from '../games/tanks';
+import { T, arenaW, arenaH, MINE_R, TANK_R, SPEC, radiusOf, type World, type Tank, type Kind } from '../games/tanks';
 
 type Paint = { body: string; dark: string; trim: string; deco: 'star' | 'rust' | 'stripes' | 'dots' | 'hazard' | 'flames' | 'camo' | 'crown' | 'pearl' | 'eyes' | 'ring' };
 export const PAINT: Record<string, Paint> = {
@@ -31,6 +31,7 @@ const hash = (n: number) => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453
 
 /** The floor and everything that does not move. Call with a context already scaled to the sheet. */
 export function drawStatic(ctx: CanvasRenderingContext2D, w: World) {
+  const AW = arenaW(w), AH = arenaH(w), COLS = w.cols, ROWS = w.rows;
   ctx.clearRect(0, 0, AW, AH);
   // the inside of a dark cardboard box: corrugation lines, a few printed marks, a soft vignette
   ctx.fillStyle = '#2a2018'; ctx.fillRect(0, 0, AW, AH);
@@ -177,7 +178,7 @@ const scrapColors = (k: string) => SCRAP[k] ?? [PAINT[k as Kind]?.body ?? '#999'
 export function drawWorld(ctx: CanvasRenderingContext2D, w: World, stat: HTMLCanvasElement, p2Id = -1, freeze = false) {
   ctx.save();
   if (w.shake > 0 && !freeze) { const k = w.shake * 9; ctx.translate((Math.random() - 0.5) * k, (Math.random() - 0.5) * k); }
-  ctx.drawImage(stat, 0, 0, AW, AH);
+  ctx.drawImage(stat, 0, 0, arenaW(w), arenaH(w));
   for (const s of w.scorch) { const g = ctx.createRadialGradient(s.x, s.y, 2, s.x, s.y, s.r); g.addColorStop(0, 'rgba(0,0,0,.55)'); g.addColorStop(1, 'rgba(0,0,0,0)'); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, 7); ctx.fill(); }
   // scraps of everything that was destroyed stay on the floor
   for (let i = 0; i < w.debris.length; i++) {
@@ -214,7 +215,7 @@ export function drawWorld(ctx: CanvasRenderingContext2D, w: World, stat: HTMLCan
     ctx.fillStyle = blink ? '#ff3b3b' : '#7a1a1a'; ctx.beginPath(); ctx.arc(m.x, m.y, 3, 0, 7); ctx.fill();
     if (blink) { ctx.fillStyle = 'rgba(255,60,60,.3)'; ctx.beginPath(); ctx.arc(m.x, m.y, 10, 0, 7); ctx.fill(); }
   }
-  for (const t of w.tanks) if (t.alive) drawTank(ctx, t, t.id === p2Id, t.team === 'e' && SPEC[t.kind].stealth ? Math.max(0.04, t.seen * 0.9) : 1);
+  for (const t of w.tanks) if (t.alive) drawTank(ctx, t.as ? { ...t, kind: t.as } : t, t.id === p2Id, t.team === 'e' && SPEC[t.kind].stealth ? Math.max(0.04, t.seen * 0.9) : 1);
   // shells glow so they stand out on the dark floor
   for (const s of w.shells) {
     const sp = Math.hypot(s.vx, s.vy) || 1, ux = s.vx / sp, uy = s.vy / sp, tail = s.rocket ? 30 : 20;

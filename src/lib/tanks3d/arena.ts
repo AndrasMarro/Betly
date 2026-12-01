@@ -1,8 +1,8 @@
 // The stage of the tank diorama: walnut studio table, wooden tray, frame of building blocks, play field, light and shadows.
-// Built once per view. Everything visible here comes from theme.ts; the play field is exactly COLS × ROWS tiles at y = 0,
+// Built once per view and again whenever the world's size changes (cols × rows tiles). Everything visible here comes from theme.ts; the play field is exactly cols × rows tiles at y = 0,
 // so the game world (and aiming, which picks on that plane) lines up with it. Obstacles, tanks and effects live elsewhere.
 import type * as THREE_NS from 'three';
-import { COLS, ROWS } from '../../games/tanks';
+import { COLS as NORMAL_COLS, ROWS as NORMAL_ROWS } from '../../games/tanks';
 import { ARENA, FRAME, WOOD, PROPS } from './theme';
 import { maskByHoles, woodMaps } from './materials';
 import type { Assets, WoodSet } from './assets';
@@ -22,6 +22,8 @@ export type Arena = {
   /** Shadow quality (see QUALITY.levels): map size, soft filter, blur in texels, and whether the table props cast shadows (the shadow camera then reaches out to them, see ARENA.shadow.propMargin).
    *  Bias and normal bias follow the map size. Switching the filter recompiles the materials once. */
   setShadow(size: number, soft: boolean, radius: number, propShadows?: boolean): void;
+  /** Whether the marble columns use their normal map (QualityLevel.stoneNormal). */
+  setStone(normal: boolean): void;
   dispose(): void;
 };
 
@@ -30,13 +32,14 @@ const GLB_FRAME = { depth: 0.72, height: 1.05 };
 
 type Merge = typeof import('three/examples/jsm/utils/BufferGeometryUtils.js').mergeGeometries;
 
-export function buildArena(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGeometries: Merge, assets: Assets, scene: THREE_NS.Scene, renderer: THREE_NS.WebGLRenderer, lite = false): Arena {
-  const owned: { dispose(): void }[] = [];
+export function buildArena(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGeometries: Merge, assets: Assets, scene: THREE_NS.Scene, renderer: THREE_NS.WebGLRenderer, cols: number, rows: number, lite = false): Arena {
+  const owned: { dispose(): void }[] = [], placed: THREE_NS.Object3D[] = [];
+  const put = (...o: THREE_NS.Object3D[]) => { scene.add(...o); placed.push(...o); }; // everything we put in the scene goes again with dispose()
   const keep = <X extends { dispose(): void }>(x: X) => (owned.push(x), x);
   const sz = ARENA.size, L = ARENA.light, F = FRAME;
   const std = (color: string, roughness: number, metalness = 0) => keep(new THREE.MeshStandardMaterial({ color, roughness, metalness }));
   const add = (geo: THREE_NS.BufferGeometry, mat: THREE_NS.Material, cast = true, receive = true) => {
-    const m = new THREE.Mesh(keep(geo), mat); m.castShadow = cast; m.receiveShadow = receive; scene.add(m); return m;
+    const m = new THREE.Mesh(keep(geo), mat); m.castShadow = cast; m.receiveShadow = receive; put(m); return m;
   };
   // the textures in `assets` are shared by all views: only the material is ours
   const woodMat = (maps: WoodSet, normal: number, color: THREE_NS.ColorRepresentation = 0xffffff) =>
@@ -59,7 +62,7 @@ export function buildArena(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGe
 
   // ---------- sizes ----------
   const W = F.width, S = F.stepWidth;
-  const frameW = COLS + 2 * (W + S), frameD = ROWS + 2 * (W + S);
+  const frameW = cols + 2 * (W + S), frameD = rows + 2 * (W + S);
   const trayW = frameW + 2 * sz.trayOverhang, trayD = frameD + 2 * sz.trayOverhang;
   const trayTop = -0.04, trayBottom = trayTop - sz.trayHeight;
 
@@ -103,7 +106,7 @@ export function buildArena(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGe
     tex.colorSpace = THREE.SRGBColorSpace;
     const vig = new THREE.Mesh(keep(new THREE.PlaneGeometry(tw, td)), keep(new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, fog: false, toneMapped: false })));
     vig.rotation.x = -Math.PI / 2; vig.position.y = table.position.y + 0.004; vig.renderOrder = 2;
-    scene.add(vig);
+    put(vig);
   }
   { // soft dark contact shadow (ambient occlusion) on the table all around the tray
     const sp = ARENA.contact.spread, pw = trayW + 2 * sp, pd = trayD + 2 * sp, N = 256, cs = document.createElement('canvas');
@@ -115,17 +118,21 @@ export function buildArena(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGe
     aoTex.colorSpace = THREE.SRGBColorSpace;
     const ao = new THREE.Mesh(keep(new THREE.PlaneGeometry(pw, pd)), keep(new THREE.MeshBasicMaterial({ map: aoTex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 })));
     ao.rotation.x = -Math.PI / 2; ao.position.y = trayBottom + 0.004; ao.renderOrder = 1;
-    scene.add(ao);
+    put(ao);
   }
 
   // ---------- play field: laminate planks, about one tile wide ----------
-  const fl = assets.wood.floor;
-  for (const t of [fl.map, fl.normal, fl.rough]) t.repeat.set(COLS / WOOD.floorPlanks, ROWS / WOOD.floorPlanks);
+  const fl = Object.fromEntries(Object.entries(assets.wood.floor).map(([k, t]) => { // clones: the repeat depends on the size, and views of other sizes share the loaded images
+    const c = keep(t.clone());
+    c.repeat.set(cols / WOOD.floorPlanks, rows / WOOD.floorPlanks);
+    c.needsUpdate = true;
+    return [k, c];
+  })) as WoodSet;
   const mat = maskByHoles(THREE, woodMat(fl, WOOD.floorNormal));
-  const floor = add(new THREE.PlaneGeometry(COLS, ROWS), mat, false, true);
+  const floor = add(new THREE.PlaneGeometry(cols, rows), mat, false, true);
   floor.rotation.x = -Math.PI / 2;
   { // the frame's inner shadow: the field's rim is darkened, so the field looks sunk into the box
-    const k = 16, w = COLS * k, h = ROWS * k, rs = ARENA.rimShadow, cv = document.createElement('canvas');
+    const k = 16, w = cols * k, h = rows * k, rs = ARENA.rimShadow, cv = document.createElement('canvas');
     cv.width = w; cv.height = h;
     const c = cv.getContext('2d')!, img = c.createImageData(w, h);
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
@@ -135,12 +142,12 @@ export function buildArena(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGe
     c.putImageData(img, 0, 0);
     const tex = keep(new THREE.CanvasTexture(cv));
     tex.colorSpace = THREE.SRGBColorSpace;
-    const rim = new THREE.Mesh(keep(new THREE.PlaneGeometry(COLS, ROWS)), keep(maskByHoles(THREE, new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }))));
+    const rim = new THREE.Mesh(keep(new THREE.PlaneGeometry(cols, rows)), keep(maskByHoles(THREE, new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }))));
     rim.rotation.x = -Math.PI / 2; rim.position.y = 0.003; rim.renderOrder = 1;
-    scene.add(rim);
+    put(rim);
   }
   // a thin slab under the field so its edge never shows a gap against the frame
-  const under = add(new THREE.BoxGeometry(COLS + 0.2, 0.06, ROWS + 0.2), maskByHoles(THREE, std(WOOD.floorDark, 0.9)), false, true);
+  const under = add(new THREE.BoxGeometry(cols + 0.2, 0.06, rows + 0.2), maskByHoles(THREE, std(WOOD.floorDark, 0.9)), false, true);
   under.position.y = -0.042; // its top 0.012 below the field: closer and the two fight over the depth at the far side of the field (seen at the min level)
 
   // ---------- frame: chunky natural-wood blocks, 1-2 tiles long, in two rows (tall inner, low outer step) ----------
@@ -162,7 +169,7 @@ export function buildArena(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGe
         const t = tones[Math.floor(rnd() * tones.length)]; // a tone per block, nudged a little so no two are alike
         im.setColorAt(i, C.copy(t).multiplyScalar(0.94 + rnd() * 0.12));
       });
-      scene.add(im);
+      put(im);
     };
     /** A side of the frame: pieces 1 or 2 tiles long (whole numbers summing up, stretched to fit `total`). Along x for north/south, z for east/west. */
     const side = (total: number, centre: number, alongX: boolean, sign: number, row: { len1: Piece[]; len2: Piece[] }) => {
@@ -187,31 +194,32 @@ export function buildArena(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGe
     const corner = (x: number, z: number): Piece => ({ x, z, ry: x > 0 ? (z > 0 ? 0 : Math.PI / 2) : z > 0 ? -Math.PI / 2 : Math.PI, sx: 1, sy: 1 - rnd() * F.heightVar });
     const cr = (cx: number, cz: number) => [corner(cx, cz), corner(-cx, cz), corner(cx, -cz), corner(-cx, -cz)];
     // inner row hugs the field, the step surrounds it
-    makeRow(W, F.height, COLS, ROWS, COLS / 2 + W / 2, ROWS / 2 + W / 2, cr(COLS / 2 + W / 2, ROWS / 2 + W / 2));
-    makeRow(S, F.stepHeight, COLS + 2 * W, ROWS + 2 * W, COLS / 2 + W + S / 2, ROWS / 2 + W + S / 2, cr(COLS / 2 + W + S / 2, ROWS / 2 + W + S / 2));
+    makeRow(W, F.height, cols, rows, cols / 2 + W / 2, rows / 2 + W / 2, cr(cols / 2 + W / 2, rows / 2 + W / 2));
+    makeRow(S, F.stepHeight, cols + 2 * W, rows + 2 * W, cols / 2 + W + S / 2, rows / 2 + W + S / 2, cr(cols / 2 + W + S / 2, rows / 2 + W + S / 2));
   }
 
-  // ---------- table props (theme.ts: PROPS): columns, pencils, a mug ... on the table around the tray, baked into one merged mesh per material class (4 draw calls); none in the light previews ----------
+  // ---------- table props (theme.ts: PROPS): marble columns, pencils, a mug, a top ... on the table around the tray, baked into one merged mesh per material class (4 draw calls); none in the light previews ----------
   const propMeshes: THREE_NS.Mesh[] = [];
+  let marbleMat: THREE_NS.MeshStandardMaterial | null = null;
   if (PROPS.enabled && !lite) {
-    const P = PROPS, tableY = table.position.y, classes: Record<string, THREE_NS.BufferGeometry[]> = { wood: [], steel: [], lacquer: [], matt: [] };
+    const P = PROPS, tableY = table.position.y, classes: Record<string, THREE_NS.BufferGeometry[]> = { marble: [], steel: [], lacquer: [], matt: [] };
+    const kx = frameW / (NORMAL_COLS + 2 * (W + S)), kz = frameD / (NORMAL_ROWS + 2 * (W + S)); // the items are placed for the normal arena: along a side they spread with the tray's length
     const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), V = new THREE.Vector3(), Sc = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0), box = new THREE.Box3();
     const hash = (i: number, k: number) => (Math.imul(i + 1, 2654435761) ^ Math.imul(k + 1, 40503)) >>> 0, rnd = (i: number, k: number) => (hash(i, k) % 10000) / 10000; // fixed: item number and a salt
     P.items.forEach((it, i) => {
       const parts = assets.props[it.name];
       if (!parts) return;
       const edge = it.side === 'n' || it.side === 's' ? trayD / 2 : trayW / 2, sign = it.side === 'n' || it.side === 'w' ? -1 : 1, alongX = it.side === 'n' || it.side === 's';
-      const yaw = (it.yaw * Math.PI) / 180, shade = 1 + (rnd(i, 1) - 0.5) * 2 * P.shade, off = rnd(i, 2) * 8;
-      const place = (d: number) => M.compose(alongX ? V.set(it.at, tableY, sign * (edge + d)) : V.set(sign * (edge + d), tableY, it.at), Q.setFromAxisAngle(UP, yaw), Sc.setScalar(it.s));
+      const at = it.at * (alongX ? kx : kz), yaw = (it.yaw * Math.PI) / 180, shade = 1 + (rnd(i, 1) - 0.5) * 2 * P.shade, off = rnd(i, 2) * 8;
+      const place = (d: number) => M.compose(alongX ? V.set(at, tableY, sign * (edge + d)) : V.set(sign * (edge + d), tableY, at), Q.setFromAxisAngle(UP, yaw), Sc.setScalar(it.s));
       const baked = parts.map((pt) => {
-        const g = pt.geo.clone(), cls = pt.mat.name === 'wood_column' ? 'wood' : pt.mat.metalness > P.classes.metal ? 'steel' : pt.mat.roughness < P.classes.gloss ? 'lacquer' : 'matt';
-        const pos = g.getAttribute('position'), col = g.getAttribute('color');
-        if (cls === 'wood') { // no UVs in the file: a flat projection along Z, grain running up the shaft (the sides get long streaks, which is what grain looks like); every column starts elsewhere in the texture
-          const uv = new Float32Array(pos.count * 2);
-          for (let v = 0; v < pos.count; v++) { uv[v * 2] = (pos.getY(v) + off) / P.column.tile; uv[v * 2 + 1] = (pos.getX(v) + off * 0.37) / P.column.tile; }
-          g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+        const g = pt.geo.clone(), cls = P.byName[pt.mat.name] ?? (pt.mat.metalness > P.classes.metal ? 'steel' : pt.mat.roughness < P.classes.gloss ? 'lacquer' : 'matt');
+        const col = g.getAttribute('color');
+        if (cls === 'marble') { // UVs from the GLB (1 per tile, seamless around the shaft): scaled by the texture's repeat below, every column starts elsewhere in the picture
+          const uv = g.getAttribute('uv');
+          for (let v = 0; v < uv.count; v++) uv.setXY(v, uv.getX(v) + off, uv.getY(v) + off * 0.37);
         }
-        for (let v = 0; v < col.count; v++) col.setXYZ(v, col.getX(v) * shade, col.getY(v) * shade, col.getZ(v) * shade);
+        for (let v = 0; v < col.count; v++) col.setXYZ(v, col.getX(v) * shade, col.getY(v) * shade, col.getZ(v) * shade); // (the paint is in the GLB's colours)
         return { g, cls };
       });
       // keep clear of the tray: if the baked parts reach closer than `clearance` to its edge (a long pencil turned towards it), the item moves out
@@ -221,8 +229,12 @@ export function buildArena(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGe
       place(Math.max(it.gap, it.gap + edge + P.clearance - near));
       for (const b of baked) classes[b.cls].push(b.g.applyMatrix4(M));
     });
+    const mm = P.marble, ms = assets.marble, rep = mm.around / mm.circ; // texels square: the same repeat along the shaft
+    for (const t of [ms.map, ms.normal, ms.rough]) t.repeat.set(rep, rep);
+    marbleMat = keep(new THREE.MeshStandardMaterial({ color: new THREE.Color(mm.tint).multiplyScalar(mm.gain), map: ms.map, roughnessMap: ms.rough, roughness: mm.rough, shadowSide: THREE.FrontSide }));
+    marbleMat.normalMap = ms.normal; marbleMat.normalScale.set(mm.normal, mm.normal);
     const mats: Record<string, THREE_NS.MeshStandardMaterial> = {
-      wood: keep(Object.assign(woodMat(assets.wood[P.column.wood], P.column.normal, P.column.tint), { vertexColors: true, shadowSide: THREE.FrontSide })),
+      marble: marbleMat,
       steel: std('#ffffff', P.classes.steel.rough, P.classes.steel.metalness), lacquer: std('#ffffff', P.classes.lacquer.rough, P.classes.lacquer.metalness), matt: std('#ffffff', P.classes.matt.rough, P.classes.matt.metalness),
     };
     for (const k in classes) {
@@ -232,12 +244,12 @@ export function buildArena(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGe
       if (!merged) continue;
       mats[k].vertexColors = true;
       const m = new THREE.Mesh(keep(merged), mats[k]);
-      m.castShadow = m.receiveShadow = true; propMeshes.push(m); scene.add(m);
+      m.castShadow = m.receiveShadow = true; propMeshes.push(m); put(m);
     }
   }
 
   // ---------- light ----------
-  scene.add(new THREE.HemisphereLight(L.sky, L.ground, L.hemisphere));
+  put(new THREE.HemisphereLight(L.sky, L.ground, L.hemisphere));
   const key = new THREE.DirectionalLight(L.key, L.keyIntensity);
   key.position.set(...L.keyPosition);
   key.castShadow = true;
@@ -262,12 +274,12 @@ export function buildArena(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGe
   let propCast = propMeshes.length > 0; // (the quality level decides, see setShadow)
   fitShadow(propCast ? Sh.propMargin : Sh.margin);
   setBias(ms);
-  scene.add(key, key.target);
+  put(key, key.target);
   const fill = new THREE.DirectionalLight(L.fill, L.fillIntensity);
   fill.position.set(...L.fillPosition);
   const back = new THREE.DirectionalLight(L.back, L.backIntensity);
   back.position.set(...L.backPosition);
-  scene.add(fill, back);
+  put(fill, back);
 
   const floorMid = new THREE.Color(WOOD.floorMid);
   return {
@@ -284,6 +296,10 @@ export function buildArena(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGe
         scene.traverse((o) => { const m = (o as THREE_NS.Mesh).material as THREE_NS.Material | THREE_NS.Material[] | undefined; if (m) for (const x of Array.isArray(m) ? m : [m]) x.needsUpdate = true; });
       }
     },
-    dispose() { owned.forEach((o) => o.dispose()); key.shadow.map?.dispose(); },
+    setStone(normal) {
+      if (!marbleMat || !!marbleMat.normalMap === normal) return;
+      marbleMat.normalMap = normal ? assets.marble.normal : null; marbleMat.needsUpdate = true; // (the shader gains or loses the normal map code)
+    },
+    dispose() { for (const o of placed) scene.remove(o); owned.forEach((o) => o.dispose()); key.shadow.map?.dispose(); },
   };
 }

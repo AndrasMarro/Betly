@@ -5,7 +5,7 @@
 <script lang="ts">
   // A little looping film for the guide, played by the real game engine: each scene scripts the player's input.
   import { onDestroy, onMount } from 'svelte';
-  import { newWorld, step, trace, T, AW, AH, type World, type Input } from '../games/tanks';
+  import { newWorld, step, trace, T, AW, AH, arenaW, arenaH, type World, type Input } from '../games/tanks';
   import { drawStatic, drawWorld } from '../lib/tankDraw';
   import { createView, type View3D } from '../lib/tanks3d';
   let { n }: { n: number } = $props();
@@ -71,7 +71,7 @@
       if (view) view.render(w, focus());
       else if (ctx) {
         if (w.dirty) { const c = stat.getContext('2d')!; c.setTransform(k * dpr, 0, 0, k * dpr, 0, 0); drawStatic(c, w); w.dirty = false; }
-        const left = Math.max(0, Math.min(AW - W / k, sc.cx * T - W / k / 2)), top = Math.max(0, Math.min(AH - H / k, camY - H / k / 2));
+        const left = Math.max(0, Math.min(arenaW(w) - W / k, sc.cx * T - W / k / 2)), top = Math.max(0, Math.min(arenaH(w) - H / k, camY - H / k / 2));
         ctx.setTransform(k * dpr, 0, 0, k * dpr, -left * k * dpr, -top * k * dpr);
         drawWorld(ctx, w, stat);
       }

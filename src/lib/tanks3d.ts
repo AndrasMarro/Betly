@@ -1,10 +1,10 @@
 // The 3D view of the tank game: a wooden toy-box diorama on a dark studio table, drawn with three.js (PBR, optional post processing).
 // It only READS the game world (games/tanks.ts) every frame; physics, AI and missions never depend on it.
-// Arena pixels (800 × 560) map to scene units of one tile (40 px): x → X, y → Z, height is Y.
+// Arena pixels (cols × rows tiles of 40 px, 800 × 560 by default; small and large worlds are bigger or smaller) map to scene units of one tile: x → X, y → Z, height is Y.
 // Effects (muzzle flash, sparks, explosions, smoke) come from what changes between two frames.
 import type * as THREE_NS from 'three';
-import { T, COLS, ROWS, AW, AH, TANK_R, BOSS_R, SCOUT_R, SPEC, KIND_OF, FLARE_R, newWorld, shellPath, radiusOf, type World, type Kind } from '../games/tanks';
-import { buildArena } from './tanks3d/arena';
+import { T, COLS, ROWS, SIZES, TANK_R, BOSS_R, SCOUT_R, SPEC, KIND_OF, FLARE_R, newWorld, shellPath, radiusOf, skinOf, type World, type Kind } from '../games/tanks';
+import { buildArena, type Arena } from './tanks3d/arena';
 import { ARENA, HOLES, TANK, TANK_PAINT, IDLE_BREATH, WOOD, BLOCK, BLOCK_SHAPES, CARTON, CARTON_MARKS, SHELL, TRACKS, FX, GLOW, POST, AIM, MARKS, DECALS, SCUFF, BOSS, PICTURE, CARTON_DAMAGE, LOBBY, SCOUT, FLARE, RAM, WOUND, QUALITY, DOZER } from './tanks3d/theme';
 import { treadPrint, maskByHoles, paintDecals } from './tanks3d/materials';
 import { loadAssets, BLOCK_PIECES } from './tanks3d/assets';
@@ -39,8 +39,6 @@ export type View3D = {
   dispose(): void;
 };
 
-const SX = (x: number) => x / T - COLS / 2;
-const SZ = (y: number) => y / T - ROWS / 2;
 const BS = BOSS_R / TANK_R; // the boss is this much bigger than an ordinary tank (model, tread prints, cross)
 const SR = SCOUT_R / TANK_R; // and the scout this much smaller
 const beltOf = (bk: number) => (bk > 1 ? bk * TRACKS.bossWide : bk < 1 ? bk * SCOUT.belt : 1); // width of the tread prints: the boss's are wide, the scout's narrow
@@ -78,6 +76,10 @@ function canvasTex(THREE: THREE, w: number, h: number, paint: (c: CanvasRenderin
 export async function createView(host: HTMLElement, opts: { post?: boolean; lite?: boolean; picture?: boolean } = {}): Promise<View3D> {
   const [{ THREE, RoundedBoxGeometry, mergeGeometries }, assets] = await Promise.all([load(), import('three').then(loadAssets)]);
   const lite = !!opts.lite;
+  // the size of the world on show (tiles); render() notices a world of another size and rebuilds what depends on it (see syncSize). Instanced meshes and cell arrays are made for the biggest size.
+  let cols = COLS, rows = ROWS;
+  const MAXN = Math.max(COLS * ROWS, ...Object.values(SIZES).map(([c, r]) => c * r));
+  const SX = (x: number) => x / T - cols / 2, SZ = (y: number) => y / T - rows / 2;
   const post = POST.enabled && opts.post !== false && !lite;
   // the composer is only built when a pass is really on; otherwise the scene goes straight to the (anti-aliased) canvas
   const useAo = post && POST.ao && !(POST.aoOffOnTouch && matchMedia('(pointer: coarse)').matches), useBloom = post && POST.bloom;
@@ -95,11 +97,18 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
   const keep = <X extends { dispose(): void }>(x: X) => (disposables.push(x), x);
 
   // ---------- the stage: table, base, rim, play mat, light and shadows (tanks3d/arena.ts) ----------
-  const before = new Set(scene.children);
-  const arena = buildArena(THREE, RoundedBoxGeometry, mergeGeometries, assets, scene, renderer, lite);
-  if (opts.picture) { // only the light stays; the table, tray and frame make way for a plain backdrop that catches the shadow
-    for (const c of scene.children) if (!before.has(c) && ((c as THREE_NS.Mesh).isMesh || c.type === 'Group')) c.visible = false;
-    scene.fog = null; scene.background = new THREE.Color(PICTURE.background);
+  // (built for the normal size first; render() builds it again when the world is another size, see syncSize)
+  let arena: Arena;
+  const buildStage = () => {
+    const before = new Set(scene.children);
+    arena = buildArena(THREE, RoundedBoxGeometry, mergeGeometries, assets, scene, renderer, cols, rows, lite);
+    if (opts.picture) { // only the light stays; the table, tray and frame make way for a plain backdrop that catches the shadow
+      for (const c of scene.children) if (!before.has(c) && ((c as THREE_NS.Mesh).isMesh || c.type === 'Group')) c.visible = false;
+      scene.fog = null; scene.background = new THREE.Color(PICTURE.background);
+    }
+  };
+  buildStage();
+  if (opts.picture) {
     const back = new THREE.Mesh(keep(new THREE.PlaneGeometry(80, 80).rotateX(-Math.PI / 2)), keep(new THREE.MeshStandardMaterial({ color: PICTURE.background, roughness: 1 })));
     back.position.y = -0.003; back.receiveShadow = true; scene.add(back);
   }
@@ -138,12 +147,12 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
   });
   const cartonMats = assets.carton.materials.map((m) => { const c = keep(m.clone()); c.normalScale.set(CARTON.normal, CARTON.normal); return c; });
   const mSide = cartonMats[0];
-  const blockMesh = (g: THREE_NS.BufferGeometry, i: number) => { const m = new THREE.InstancedMesh(g, wallMats[i], COLS * ROWS); m.castShadow = m.receiveShadow = true; return m; };
+  const blockMesh = (g: THREE_NS.BufferGeometry, i: number) => { const m = new THREE.InstancedMesh(g, wallMats[i], MAXN); m.castShadow = m.receiveShadow = true; return m; };
   const blocks = assets.blocks.block.map(blockMesh); // one instanced mesh per shape, in the order of BLOCK_PIECES (a b c round arch tri low step cross)
   const [B_A, , , B_ROUND, B_ARCH, B_TRI, B_LOW, B_STEP, B_CROSS] = blocks.map((_, i) => i); // (a b c are picked as B_A + 0..2)
   // the cardboard boxes: one instanced mesh per variant the GLB has (1×1 a, b, stained, stack, dented, torn and the optional small, tall, flat; 2×1 long, pair; 2×2 big), all with the same two materials (groups: carton, tape)
   const boxMesh = (g: THREE_NS.BufferGeometry, n: number) => { const m = new THREE.InstancedMesh(g, cartonMats, n); m.castShadow = m.receiveShadow = true; return m; };
-  const boxNames = Object.keys(assets.carton.variants), boxes = boxNames.map((n) => boxMesh(assets.carton.variants[n], COLS * ROWS));
+  const boxNames = Object.keys(assets.carton.variants), boxes = boxNames.map((n) => boxMesh(assets.carton.variants[n], MAXN));
   const boxAt: Record<string, number> = Object.fromEntries(boxNames.map((n, i) => [n, i]));
   /** A name from a weight table (CARTON.singles / pairs), by r in 0..1; names the GLB does not have are skipped. */
   const draw = (table: Record<string, number>, r: number) => {
@@ -157,7 +166,7 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
   // holes: a real shaft. An invisible "cutter" disc writes stencil 1 over the opening; the mat, its slab and the base
   // skip those pixels (maskByHoles), so the eye looks down a wooden shaft: wall (dark towards the bottom), floor, and a
   // bevelled wooden edge around it.
-  const HR = HOLES.radius, HD = HOLES.depth, HN = COLS * ROWS;
+  const HR = HOLES.radius, HD = HOLES.depth, HN = MAXN;
   const cutterGeo = keep(new THREE.CircleGeometry(HR, 40).rotateX(-Math.PI / 2));
   const cutter = new THREE.InstancedMesh(cutterGeo, keep(new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, stencilWrite: true, stencilRef: 1, stencilFunc: THREE.AlwaysStencilFunc, stencilZPass: THREE.ReplaceStencilOp })), HN);
   cutter.renderOrder = -10;
@@ -194,34 +203,34 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
   scene.add(cutter, ...blocks, ...boxes, shaftWall, shaftGround, holeRims, holeRing);
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), V = new THREE.Vector3(), S1 = new THREE.Vector3(1, 1, 1), S2 = new THREE.Vector3(), C = new THREE.Color(), UP = new THREE.Vector3(0, 1, 0);
   const flat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
-  const gridSeen = new Uint8Array(COLS * ROWS); let gridMission = -1, gridDirty = true; // the cells of the grid last built (compared every frame without allocating), and a request to build it again
-  const taken = new Uint8Array(COLS * ROWS), prevBox = new Uint8Array(COLS * ROWS), goneAt = new Map<number, number>(); // boxes of the last grid; cells whose box just burst (and until when)
+  const gridSeen = new Uint8Array(MAXN); let gridMission = -1, gridDirty = true; // the cells of the grid last built (compared every frame without allocating), and a request to build it again
+  const taken = new Uint8Array(MAXN), prevBox = new Uint8Array(MAXN), goneAt = new Map<number, number>(); // boxes of the last grid; cells whose box just burst (and until when)
   // damage is only drawn (the game still sees every crate alike): per cell 0 whole, 1 dented, 2 torn; `split`: this crate may no longer be part of a long / big box; `dmgAt`: when it was last hurt
-  const dmg = new Uint8Array(COLS * ROWS), split = new Uint8Array(COLS * ROWS), dmgAt = new Float32Array(COLS * ROWS).fill(-9);
+  const dmg = new Uint8Array(MAXN), split = new Uint8Array(MAXN), dmgAt = new Float32Array(MAXN).fill(-9);
   function buildGrid(w: World) {
     let same = !gridDirty && gridMission === w.mission;
-    for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) { const c = w.grid[y][x].charCodeAt(0); if (gridSeen[y * COLS + x] !== c) { same = false; gridSeen[y * COLS + x] = c; } }
+    for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) { const c = w.grid[y][x].charCodeAt(0); if (gridSeen[y * cols + x] !== c) { same = false; gridSeen[y * cols + x] = c; } }
     if (same) return;
     gridDirty = false; gridMission = w.mission;
     // a box that was there and is gone has burst: leave its marks on the floor (the first look at a world only remembers the boxes)
-    for (let i = 0; i < COLS * ROWS; i++) {
-      const isBox = w.grid[Math.floor(i / COLS)][i % COLS] === 'c' ? 1 : 0;
-      if (prevBox[i] && !isBox) { leaveMarks(i % COLS, Math.floor(i / COLS)); goneAt.set(i, clock + 1.5); }
+    for (let i = 0; i < cols * rows; i++) {
+      const isBox = w.grid[Math.floor(i / cols)][i % cols] === 'c' ? 1 : 0;
+      if (prevBox[i] && !isBox) { leaveMarks(i % cols, Math.floor(i / cols)); goneAt.set(i, clock + 1.5); }
       prevBox[i] = isBox;
     }
     // cartons (CARTON): a free 2×2 area gets one of the layouts (a big box, long boxes, long + singles, four singles), a free pair of cells may become one long piece, the rest are singles;
     // everything is picked by a hash of the mission and the cell, so it looks the same every time. The cells themselves never change: only the look.
     const hash = (x: number, y: number, k: number) => (Math.imul(x + 1, 73856093) ^ Math.imul(y + 1, 19349663) ^ Math.imul(w.mission + 1, 83492791) ^ Math.imul(k + 1, 2654435761)) >>> 0, pick = (x: number, y: number, k: number) => (hash(x, y, k) % 1000) / 1000;
-    const isBox = (x: number, y: number) => x < COLS && y < ROWS && w.grid[y][x] === 'c' && !taken[y * COLS + x];
-    const isC = (x: number, y: number) => isBox(x, y) && !dmg[y * COLS + x] && !split[y * COLS + x]; // may be part of a group
+    const isBox = (x: number, y: number) => x < cols && y < rows && w.grid[y][x] === 'c' && !taken[y * cols + x];
+    const isC = (x: number, y: number) => isBox(x, y) && !dmg[y * cols + x] && !split[y * cols + x]; // may be part of a group
     taken.fill(0);
     const cnt = new Array(boxes.length).fill(0); // per box mesh, in the order of `boxes`
     /** One piece covering the given cells (absolute [x, y]): in the middle of them, turned along them, a hair off. */
     const place = (name: string, cells: number[][]) => {
       const [x, y] = cells[0], k = boxAt[name], n = cnt[k]++, cn = cells.length;
       let cx = 0, cz = 0;
-      for (const c of cells) { taken[c[1] * COLS + c[0]] = 1; cx += c[0]; cz += c[1]; }
-      cx = cx / cn - COLS / 2 + 0.5; cz = cz / cn - ROWS / 2 + 0.5;
+      for (const c of cells) { taken[c[1] * cols + c[0]] = 1; cx += c[0]; cz += c[1]; }
+      cx = cx / cn - cols / 2 + 0.5; cz = cz / cn - rows / 2 + 0.5;
       const r = pick(x, y, 5) - 0.5, half = Math.floor(pick(x, y, 1) * 2) * Math.PI, shift = cn > 1 ? CARTON.groupShift : CARTON.shift;
       const yaw = cn === 1 ? Math.floor(pick(x, y, 1) * 4) * (Math.PI / 2) + r * 2 * CARTON.yaw : half + (cn === 2 && cells[0][0] === cells[1][0] ? Math.PI / 2 : 0) + r * 2 * CARTON.yaw * CARTON.groupYaw;
       const bx = cx + (pick(x, y, 6) - 0.5) * 2 * shift, bz = cz + (pick(x, y, 7) - 0.5) * 2 * shift, sy = 1 + (pick(x, y, 18) - 0.5) * 2 * CARTON.heightVar;
@@ -241,9 +250,9 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
       }
     };
     const blockW = CARTON.blocks.reduce((a, b) => a + b.w, 0);
-    for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) {
+    for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
       if (!isBox(x, y)) continue;
-      const i = y * COLS + x;
+      const i = y * cols + x;
       if (dmg[i]) place(dmg[i] > 1 ? 'torn' : 'dented', [[x, y]]); // hurt: always a single box, dented or torn
       else if (split[i]) place(draw(CARTON.singles, pick(x, y, 9)), [[x, y]]);
       else if (isC(x + 1, y) && isC(x, y + 1) && isC(x + 1, y + 1) && pick(x, y, 2) < CARTON.block) {
@@ -261,10 +270,10 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
       else place(draw(CARTON.singles, pick(x, y, 9)), [[x, y]]);
     }
     const nb = new Array(blocks.length).fill(0); let nh = 0; // nb: solid blocks per shape
-    const solid = (x: number, y: number) => x >= 0 && y >= 0 && x < COLS && y < ROWS && w.grid[y][x] === '#';
+    const solid = (x: number, y: number) => x >= 0 && y >= 0 && x < cols && y < rows && w.grid[y][x] === '#';
     const BS = BLOCK_SHAPES, DX = [1, 0, -1, 0], DY = [0, -1, 0, 1]; // directions E N W S: index i = quarter turns that bring local +X onto it
-    for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) {
-      const c = w.grid[y][x], px = x - COLS / 2 + 0.5, pz = y - ROWS / 2 + 0.5, h = (x * 7 + y * 13) % 5; // h: a cheap per-cell variation, the same every time
+    for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
+      const c = w.grid[y][x], px = x - cols / 2 + 0.5, pz = y - rows / 2 + 0.5, h = (x * 7 + y * 13) % 5; // h: a cheap per-cell variation, the same every time
       if (c === '#') {
         // the shape from the neighbours (a hash of the cell and the mission), turned to fit the row; local axes: ridge / arch along Z, step high at +X
         const nbr = [0, 1, 2, 3].filter((d) => solid(x + DX[d], y + DY[d])), r = pick(x, y, 12), flip = (hash(x, y, 11) & 1) * Math.PI;
@@ -307,12 +316,12 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
    *  (gx, gy) = where it went off in tiles (cell coordinates), `radius` in tiles. */
   function hurtBoxes(w: World, gx: number, gy: number, radius: number) {
     let any = false;
-    for (let y = Math.max(0, Math.floor(gy - radius)); y <= Math.min(ROWS - 1, Math.floor(gy + radius)); y++) for (let x = Math.max(0, Math.floor(gx - radius)); x <= Math.min(COLS - 1, Math.floor(gx + radius)); x++) {
-      const i = y * COLS + x;
+    for (let y = Math.max(0, Math.floor(gy - radius)); y <= Math.min(rows - 1, Math.floor(gy + radius)); y++) for (let x = Math.max(0, Math.floor(gx - radius)); x <= Math.min(cols - 1, Math.floor(gx + radius)); x++) {
+      const i = y * cols + x;
       if (w.grid[y][x] !== 'c' || dmg[i] >= 2 || clock - dmgAt[i] < CARTON_DAMAGE.gap || Math.hypot(x + 0.5 - gx, y + 0.5 - gy) > radius) continue;
       dmg[i]++; dmgAt[i] = clock; any = true;
-      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (x + dx >= 0 && y + dy >= 0 && x + dx < COLS && y + dy < ROWS) split[(y + dy) * COLS + x + dx] = 1;
-      const px = x - COLS / 2 + 0.5, pz = y - ROWS / 2 + 0.5; // a puff of dust shakes out of it
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (x + dx >= 0 && y + dy >= 0 && x + dx < cols && y + dy < rows) split[(y + dy) * cols + x + dx] = 1;
+      const px = x - cols / 2 + 0.5, pz = y - rows / 2 + 0.5; // a puff of dust shakes out of it
       for (let k = 0; k < CARTON_DAMAGE.dust; k++) smoke.spawn(px + spread(0.6), 0.5 + R() * 0.6, pz + spread(0.6), spread(0.5), 0.3 + R() * 0.4, spread(0.5), 0.5 + R() * 0.3, 0.2, 0.5, '#8a7860', '#d8cdbd', 0.4, -0.2, 2);
     }
     if (any) gridDirty = true;
@@ -525,7 +534,7 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
   // shock waves: flat glowing rings that race out over the floor (a few, reused)
   const waveGeo = keep(new THREE.RingGeometry(0.95, 1, 64).rotateX(-Math.PI / 2));
   renderer.localClippingEnabled = true;
-  const fieldClip = [new THREE.Plane(new THREE.Vector3(1, 0, 0), COLS / 2), new THREE.Plane(new THREE.Vector3(-1, 0, 0), COLS / 2), new THREE.Plane(new THREE.Vector3(0, 0, 1), ROWS / 2), new THREE.Plane(new THREE.Vector3(0, 0, -1), ROWS / 2)]; // waves stay on the field
+  const fieldClip = [new THREE.Plane(new THREE.Vector3(1, 0, 0), cols / 2), new THREE.Plane(new THREE.Vector3(-1, 0, 0), cols / 2), new THREE.Plane(new THREE.Vector3(0, 0, 1), rows / 2), new THREE.Plane(new THREE.Vector3(0, 0, -1), rows / 2)]; // waves stay on the field
   const waves = Array.from({ length: 6 }, () => {
     const m = new THREE.Mesh(waveGeo, keep(new THREE.MeshBasicMaterial({ color: '#ffd08a', transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, clippingPlanes: fieldClip })));
     m.renderOrder = 4; m.visible = false; scene.add(m);
@@ -969,7 +978,7 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
   let markN = 0;
   const between = (r: readonly [number, number]) => r[0] + R() * (r[1] - r[0]);
   function leaveMarks(gx: number, gy: number) {
-    const cx = gx - COLS / 2 + 0.5, cz = gy - ROWS / 2 + 0.5, slot = markN++ % CM.cells;
+    const cx = gx - cols / 2 + 0.5, cz = gy - rows / 2 + 0.5, slot = markN++ % CM.cells;
     for (let j = 0; j < 2; j++) { // the big stain in the middle and a smaller, offset one
       const sz = CM.soot.size * (j ? 0.6 : 1);
       soot.setMatrixAt(slot * 2 + j, M.compose(V.set(cx + j * spread(0.5), 0.012 + j * 0.0005, cz + j * spread(0.5)), Q.setFromAxisAngle(UP, R() * 6.28), S2.set(sz, 1, sz * (0.8 + R() * 0.3))));
@@ -1098,7 +1107,7 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
   /** The game lets a shell that hits a dozer's shield vanish in a small boom (event 'clang'); that boom, right at the front of a dozer, becomes sparks and a ringing flash instead of the plain pop. True when it was one. (bx, by) in arena px. */
   function dozerClang(w: World, bx: number, by: number) {
     for (const t of w.tanks) {
-      if (!t.alive || t.kind !== 'dozer') continue;
+      if (!t.alive || skinOf(t) !== 'dozer') continue;
       const dx = bx - t.x, dy = by - t.y, d = Math.hypot(dx, dy);
       if (d > radiusOf(t) + 14 || Math.abs(wrapA(Math.atan2(dy, dx) - t.body)) > DZ.clang.cone) continue;
       const x = SX(bx), z = SZ(by), nx = dx / (d || 1), nz = dy / (d || 1), y = DZ.clang.y * kindSize('dozer');
@@ -1126,7 +1135,7 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
       if (there) continue;
       for (const b of w.booms) if (b.big && Math.abs(b.x - px) < 16 && Math.abs(b.y - py) < 16) { boom = true; break; }
       if (boom) continue;
-      for (const t of w.tanks) if (t.alive && t.kind === 'dozer' && Math.hypot(t.x - px, t.y - py) < DZ.defuse.reach) { dozerDefuse(SX(px), SZ(py)); break; }
+      for (const t of w.tanks) if (t.alive && skinOf(t) === 'dozer' && Math.hypot(t.x - px, t.y - py) < DZ.defuse.reach) { dozerDefuse(SX(px), SZ(py)); break; }
     }
     nPrevMine = Math.min(w.mines.length, prevMine.length / 2);
     for (let i = 0; i < nPrevMine; i++) { prevMine[i * 2] = w.mines[i].x; prevMine[i * 2 + 1] = w.mines[i].y; }
@@ -1209,13 +1218,15 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
 
   // ---------- floor decals: worn stickers, stencil arrows and a ruler, painted once per mission (not in the tank pictures) ----------
   let decalsDirty = true;
-  const decals = opts.post === false ? null : (() => {
-    const px = lite ? DECALS.litePx : DECALS.px, cv = document.createElement('canvas'), ctx = (cv.width = COLS * px, cv.height = ROWS * px, cv.getContext('2d')!);
-    const tex = keep(new THREE.CanvasTexture(cv)); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
-    const mesh = new THREE.Mesh(keep(new THREE.PlaneGeometry(COLS, ROWS).rotateX(-Math.PI / 2)), keep(maskByHoles(THREE, new THREE.MeshStandardMaterial({ map: tex, transparent: true, roughness: 0.85, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }))));
+  const makeDecals = () => {
+    const px = lite ? DECALS.litePx : DECALS.px, cv = document.createElement('canvas'), ctx = (cv.width = cols * px, cv.height = rows * px, cv.getContext('2d')!);
+    const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+    const geo = new THREE.PlaneGeometry(cols, rows).rotateX(-Math.PI / 2), mat = maskByHoles(THREE, new THREE.MeshStandardMaterial({ map: tex, transparent: true, roughness: 0.85, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }));
+    const mesh = new THREE.Mesh(geo, mat);
     mesh.position.y = 0.003; mesh.renderOrder = -1; mesh.receiveShadow = true; scene.add(mesh);
-    return { paint(w: World) { paintDecals(ctx, w.grid, w.mission, px); tex.needsUpdate = true; } };
-  })();
+    return { paint(w: World) { paintDecals(ctx, w.grid, w.mission, px); tex.needsUpdate = true; }, drop() { scene.remove(mesh); geo.dispose(); mat.dispose(); tex.dispose(); } };
+  };
+  let decals = opts.post === false ? null : makeDecals(); // (made again for another size)
 
   /** A new round: every running effect and mark goes (particles, fire, pieces, flashes, shock waves, flames, tread prints, scorch, crosses, shells, spins). */
   function wipe() {
@@ -1285,13 +1296,13 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
   const asked = new RegExp(`[?&]${QUALITY.param}=(\\w+)`).exec(`${location.search}&${location.hash}`)?.[1];
   const forced = QL.findIndex((l) => l.name === asked);
   const fixed = lite || forced >= 0; // light previews and pictures keep their own settings; ?q= fixes the level
-  let level = 0, qPost = true, shadowEvery = 1, shadowTick = 0;
+  let curL: (typeof QL)[number] | null = null, level = 0, qPost = true, shadowEvery = 1, shadowTick = 0;
   const qi = { level: -1, name: 'lite', fps: 0, fixed, pixelRatio: 1 };
   function applyLevel(n: number) {
     const L = QL[n], pr = Math.min(L.pixelRatio, devicePixelRatio || 1);
     level = n; qPost = L.post; partShare = L.particles; shadowEvery = L.shadowEvery; shadowTick = 0;
     renderer.setPixelRatio(pr); composer?.setPixelRatio(pr);
-    arena.setShadow(L.shadowMap, L.shadowSoft, L.shadowRadius, L.propShadows);
+    curL = L; arena.setShadow(L.shadowMap, L.shadowSoft, L.shadowRadius, L.propShadows); arena.setStone(L.stoneNormal);
     renderer.shadowMap.autoUpdate = shadowEvery < 2; renderer.shadowMap.needsUpdate = true; // (with a longer interval the map is redrawn by hand, see render)
     glow.budget(L.particles); smoke.budget(L.particles);
     trackCap = Math.max(50, Math.round(TRACK_MAX * L.tracks)); lumpsN = Math.min(L.lumps, FB.lumps.length);
@@ -1330,13 +1341,13 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
 
   // ---------- picking: screen → floor → arena pixels, clamped ----------
   const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.05), hit = new THREE.Vector3();
-  const clampX = (x: number) => Math.max(4, Math.min(AW - 4, x)), clampY = (y: number) => Math.max(4, Math.min(AH - 4, y));
+  const clampX = (x: number) => Math.max(4, Math.min(cols * T - 4, x)), clampY = (y: number) => Math.max(4, Math.min(rows * T - 4, y));
   function pick(clientX: number, clientY: number) {
     const r = cv.getBoundingClientRect();
     ndc.set(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
     ray.setFromCamera(ndc, camera);
-    if (!ray.ray.intersectPlane(plane, hit)) return { x: AW / 2, y: AH / 2 };
-    return { x: clampX((hit.x + COLS / 2) * T), y: clampY((hit.z + ROWS / 2) * T) };
+    if (!ray.ray.intersectPlane(plane, hit)) return { x: (cols * T) / 2, y: (rows * T) / 2 };
+    return { x: clampX((hit.x + cols / 2) * T), y: clampY((hit.z + rows / 2) * T) };
   }
   function unitsPerPx() {
     // arena pixels covered by one screen pixel at the middle of the arena
@@ -1354,7 +1365,7 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
     if (k === undefined) {
       if (w.t - m.t > 0.2) return 0;
       k = 1;
-      for (const t of w.tanks) if ((t.kind === 'boss' || t.kind === 'scout') && t.alive && Math.hypot(t.x - m.x, t.y - m.y) < (t.kind === 'boss' ? BOSS_R : SCOUT_R)) { k = sizeOf(t.kind); break; }
+      for (const t of w.tanks) { const sk = skinOf(t); if ((sk === 'boss' || sk === 'scout') && t.alive && Math.hypot(t.x - m.x, t.y - m.y) < (sk === 'boss' ? BOSS_R : SCOUT_R)) { k = sizeOf(sk); break; } }
       bigMark.set(m, k);
     }
     return k;
@@ -1364,10 +1375,24 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
   let last = performance.now(), clock = 0, lastWorldT = -1, started = false, lastMission = -1, lastT = 0;
   const alive = new Set<number>(), live = new Set<number>(); // reused every frame
   const paintKeyOf = (t: World['tanks'][number], p2: number) => t.paint ?? (t.id === p2 ? 'player2' : t.kind);
+  /** A world of another size than the one shown: the stage (tray, frame, field, table, props, shadow camera), the floor decals and the clip planes are built again for it, the camera fits anew,
+   *  and the round starts over (marks and cell memory belong to the old size). Does nothing while the size is the same. */
+  function syncSize(w: World) {
+    if (w.cols === cols && w.rows === rows) return;
+    cols = w.cols; rows = w.rows;
+    arena.dispose(); buildStage();
+    if (curL) { arena.setShadow(curL.shadowMap, curL.shadowSoft, curL.shadowRadius, curL.propShadows); arena.setStone(curL.stoneNormal); }
+    renderer.shadowMap.needsUpdate = true;
+    fieldClip[0].constant = fieldClip[1].constant = cols / 2; fieldClip[2].constant = fieldClip[3].constant = rows / 2;
+    if (decals) { decals.drop(); decals = makeDecals(); }
+    gridSeen.fill(0); gridMission = -1; gridDirty = true;
+    started = false; fitKey = '';
+  }
   function render(w: World, o: RenderOpts = {}) {
     const now = performance.now(), raw = (now - last) / 1000, real = Math.min(0.05, raw), dt = o.freeze ? 0 : real; // dt: the time the effects and animations move by
     watch(raw, now / 1000);
     last = now; clock += dt; // frozen: the clock stands still too, so nothing keeps turning, pulsing or blinking
+    syncSize(w);
     size();
     fit(o.focus ?? null);
     // camera: still in the lobby (only a barely visible breath), shaking only while the world actually runs
@@ -1392,10 +1417,10 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
     for (const t of w.tanks) {
       if (!t.alive) continue;
       alive.add(t.id);
-      const key = paintKeyOf(t, p2); // the model depends on the kind and the paint
+      const key = paintKeyOf(t, p2), sk = skinOf(t); // the model depends on the kind (a secret skin shows the model of its kind, see skinOf) and the paint
       let obj = tanks.get(t.id);
-      if (obj && (obj.kind !== t.kind || obj.paint !== key)) { dropTank(t.id); obj = undefined; }
-      if (!obj) { obj = { model: kit.make(t.kind, key), kind: t.kind, paint: key, puff: 0, alpha: 1, big: t.kind === 'boss', k: sizeOf(t.kind), born: w.lobby ? 0 : 1, sx: 1, sy: 1, max: 0, pend: false, hx: 0, hz: 0, hd: 9, smoke: 0, shot: -9, flare: 0, flareUntil: -9, wound: false }; tanks.set(t.id, obj); scene.add(obj.model.root); obj.sx = obj.model.root.scale.x; obj.sy = obj.model.root.scale.y; if (!obj.born) lobbyPop(SX(t.x), SZ(t.y), obj.k); }
+      if (obj && (obj.kind !== sk || obj.paint !== key)) { dropTank(t.id); obj = undefined; }
+      if (!obj) { obj = { model: kit.make(sk, key, !!t.as), kind: sk, paint: key, puff: 0, alpha: 1, big: sk === 'boss', k: sizeOf(sk), born: w.lobby ? 0 : 1, sx: 1, sy: 1, max: 0, pend: false, hx: 0, hz: 0, hd: 9, smoke: 0, shot: -9, flare: 0, flareUntil: -9, wound: false }; tanks.set(t.id, obj); scene.add(obj.model.root); obj.sx = obj.model.root.scale.x; obj.sy = obj.model.root.scale.y; if (!obj.born) lobbyPop(SX(t.x), SZ(t.y), obj.k); }
       if (obj.born < 1) { // lobby target that is back: it pops up out of a puff of dust (grows from LOBBY.from with a small overshoot)
         obj.born = dt > 0 ? Math.min(1, obj.born + dt / LOBBY.pop) : obj.born;
         const e = obj.born - 1, f = obj.born >= 1 ? 1 : LOBBY.from + (1 - LOBBY.from) * (1 + 2.2 * e * e * e + 1.2 * e * e);
@@ -1408,7 +1433,7 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
       if (t.hp !== undefined) { // hit points: a drop is a hit (not while frozen: nothing may start then)
         if (obj.hp !== undefined && t.hp < obj.hp && !o.freeze) {
           obj.model.hit();
-          if (t.kind !== 'boss') tankDent(sn.x, sn.z, 0.5 * obj.model.root.scale.y);
+          if (sk !== 'boss') tankDent(sn.x, sn.z, 0.5 * obj.model.root.scale.y);
           else {
             // a boss that lost hp but no armour with another tank right at it was ramming (the game's 'ram'): knock, dust, sparks and a jolt instead of the plate of a shot
             const armorDrop = !!t.armorMax && obj.armor !== undefined && (t.armor ?? t.armorMax) < obj.armor;
@@ -1420,7 +1445,7 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
           }
         }
         obj.hp = t.hp;
-        const hurt = t.kind !== 'boss' && t.hpMax !== undefined && t.hp < t.hpMax; // lost hit points: scorch and torn plating on the model, a thin plume of smoke
+        const hurt = sk !== 'boss' && t.hpMax !== undefined && t.hp < t.hpMax; // lost hit points: scorch and torn plating on the model, a thin plume of smoke
         if (hurt !== obj.wound) { obj.wound = hurt; obj.model.wound(hurt); }
         if (hurt && !lite && dt > 0 && (obj.smoke -= dt) <= 0) {
           const WS = WOUND.smoke, sc = obj.model.root.scale.x, bc = Math.cos(t.body), bs = Math.sin(t.body), lx = -0.3 * sc;
@@ -1429,7 +1454,7 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
           if (R() < WOUND.embers) glow.spawn(sn.x + lx * bc, (TANK.hullTop + 0.05) * obj.model.root.scale.y, sn.z + lx * bs, spread(0.5), 0.5 + R() * 0.7, spread(0.5), 0.3 + R() * 0.2, 0.06, 0.02, '#ffd27a', '#ff4a10', 1, 3, 1);
         }
       }
-      if (t.kind === 'dozer' && t.sprint && dt > 0 && !lite && (obj.puff -= dt) <= 0) dozerSprint(obj, t.body, sn.x, sn.z); // its run-up: dark smoke from the stacks, dust from the belts
+      if (sk === 'dozer' && t.sprint && dt > 0 && !lite && (obj.puff -= dt) <= 0) dozerSprint(obj, t.body, sn.x, sn.z); // its run-up: dark smoke from the stacks, dust from the belts
       if (t.armorMax) { // boss plates: a drop is a hit (resolved after the shells, which tell the side), a gain a plate growing back; the guest sees the same in its snapshots
         const a = t.armor ?? t.armorMax;
         obj.max = t.armorMax;
@@ -1443,7 +1468,7 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
           smoke.spawn(sn.x - bc * S.back + spread(0.08), S.height, sn.z - bs * S.back + spread(0.08), spread(0.1), 0.55 + R() * 0.4, spread(0.1), S.life * (0.8 + R() * 0.4), S.size[0], between(S.size), S.from, S.to, S.alpha, -0.1, 1.2);
         }
       }
-      if (t.kind === 'boss' && t.flareCd !== undefined) { // the flare: a new pulse the moment it starts; the lamp on the turret shows when the next one is ready (glows up shortly before, blinks slowly while ready)
+      if (sk === 'boss' && t.flareCd !== undefined) { // the flare: a new pulse the moment it starts; the lamp on the turret shows when the next one is ready (glows up shortly before, blinks slowly while ready)
         const fl = t.flare ?? 0, FLM = FLARE.lamp, cd = t.flareCd, sc = obj.model.root.scale.x;
         if (fl > 0 && obj.flare <= 0 && !o.freeze) { flareBurst(sn.x, sn.z); obj.model.pulse(); }
         if (fl > 0) { anyFlare = true; obj.flareUntil = clock + 0.15; }
@@ -1460,7 +1485,7 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
       obj.model.root.position.set(SX(t.x), 0, SZ(t.y));
       obj.model.pose(t.body, t.turret, t.key / 3.2, dt); // key grows by 0.08 per arena pixel = 3.2 per tile
       // the phantom fades away; only its tread marks give it away (not in the tank pictures: there it stands solid)
-      const a = !opts.picture && t.team === 'e' && SPEC[t.kind]?.stealth ? Math.max(0.03, t.seen * 0.92) : 1;
+      const a = !opts.picture && t.team === 'e' && SPEC[sk]?.stealth ? Math.max(0.03, t.seen * 0.92) : 1;
       if (a !== obj.alpha) { obj.model.setOpacity(a); obj.alpha = a; }
     }
     for (const id of tanks.keys()) if (!alive.has(id)) dropTank(id); // (deleting while walking a Map is fine)
@@ -1580,7 +1605,7 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
       const k = `${Math.round(b.x)}:${Math.round(b.y)}:${b.big ? 1 : 0}`;
       if (seenBooms.has(k)) continue;
       seenBooms.set(k, clock + 1);
-      const cartonBurst = !b.big && goneAt.has(Math.floor(b.y / T) * COLS + Math.floor(b.x / T));
+      const cartonBurst = !b.big && goneAt.has(Math.floor(b.y / T) * cols + Math.floor(b.x / T));
       if (!b.big && !cartonBurst && !o.freeze && dozerClang(w, b.x, b.y)) continue; // a shell swallowed by a dozer's shield: sparks, not a pop
       burst(SX(b.x), SZ(b.y), b.big, cartonBurst);
       if (b.big) hurtBoxes(w, b.x / T, b.y / T, CARTON_DAMAGE.blast); else if (cartonBurst) hurtBoxes(w, b.x / T, b.y / T, CARTON_DAMAGE.neighbour);
@@ -1721,6 +1746,7 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
     for (const id of [...tanks.keys()]) dropTank(id);
     kit.dispose();
     disposables.forEach((d) => d.dispose());
+    decals?.drop();
     arena.dispose();
     passes.forEach((p) => p.dispose());
     composer?.dispose();

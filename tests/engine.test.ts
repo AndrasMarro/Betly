@@ -895,7 +895,12 @@ import * as TK from '../src/games/tanks.ts';
 
 // Pappkameraden Boss: every fifth mission, the 20 hand-built missions all stay, bigger radius, hit points
 {
-  for (let k = 0; k < 20; k++) assert.deepEqual(TK.missionMap(TK.missionOfNormal(k)), TK.MISSIONS[k], `hand-built mission ${k + 1} is still there`);
+  // 2.46: six hand-built missions play in another arena size (VARIANT_SIZE): the other fourteen are untouched, the six keep their foes
+  const letters = (m: string[]) => [...m.join('')].filter((c) => TK.KIND_OF[c] || c === 'P' || c === 'Q').sort().join('');
+  for (let k = 0; k < 20; k++) {
+    if (!TK.VARIANT_SIZE[k]) assert.deepEqual(TK.missionMap(TK.missionOfNormal(k)), TK.MISSIONS[k], `hand-built mission ${k + 1} is still there`);
+    else assert.equal(letters(TK.missionMap(TK.missionOfNormal(k))), letters(TK.MISSIONS[k]), `hand-built mission ${k + 1}: same foes and spawns in the ${TK.VARIANT_SIZE[k]} version`);
+  }
   for (const n of [4, 9, 14, 19, 24, 29, 44]) assert(TK.isBossMission(n) && TK.missionMap(n).join('').includes('B'), `mission ${n + 1} is a boss mission`);
   for (let n = 0; n < 40; n++) assert(TK.isBossMission(n) === ((n + 1) % 5 === 0) && (TK.isBossMission(n) || TK.missionOfNormal(TK.normalOf(n)) === n), 'index conversion round-trips ' + n);
   assert.equal(TK.missionOfNormal(4) + 1, 6, 'the 5th normal mission is mission 6');
@@ -906,7 +911,9 @@ import * as TK from '../src/games/tanks.ts';
     assert.equal(m.join('').split('B').length, 2, 'one boss');
     assert.equal(TK.enemyCount(m), 1 + Math.min(6, 2 + b), 'the escort grows');
     const w = TK.newWorld(n, ['me']), boss = w.tanks.find((t) => t.kind === 'boss')!;
-    assert.equal(boss.hp, TK.bossHp(b)); assert(boss.hp! >= 5 && boss.hp! <= 8 && boss.armor === TK.BOSS_ARMOR && boss.armorMax === TK.BOSS_ARMOR);
+    // 2.46: the boss of mission 30 (b = 5) is the final boss with its own hp and plates (FINAL_BOSS_*); all others as before
+    if (TK.isFinalBoss(n)) assert(boss.hp === TK.FINAL_BOSS_HP && boss.armor === TK.FINAL_BOSS_ARMOR && boss.armorMax === TK.FINAL_BOSS_ARMOR);
+    else { assert.equal(boss.hp, TK.bossHp(b)); assert(boss.hp! >= 5 && boss.hp! <= 8 && boss.armor === TK.BOSS_ARMOR && boss.armorMax === TK.BOSS_ARMOR); }
     // a path of 2-tile aisles from the player to the boss: every cell the boss may stand on has free 8 neighbours
     const fat = (x: number, y: number) => { for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const c = w.grid[y + dy]?.[x + dx]; if (c === undefined || !open(c)) return false; } return true; };
     const sx = Math.floor(boss.x / TK.T), sy = Math.floor(boss.y / TK.T), me = w.tanks.find((t) => t.pid === 'me')!, seen = new Set<number>(), q = [sy * TK.COLS + sx];
@@ -1428,4 +1435,373 @@ import * as TK from '../src/games/tanks.ts';
     }
   }
   console.log('versus checks passed');
+}
+
+// Pappkameraden 2.46: balance (hunter, scout, shadow, commander, 2-hit dart and marksman, sapper mines, boss fire modes), campaign to 30, arena sizes, test arena, secret skins
+{
+  const grid = (size: TK.SizeKey, m: Record<number, string> = {}) => { const [c, r] = TK.SIZES[size]; return Array.from({ length: r }, (_, y) => (m[y] ?? '').padEnd(c, '.').slice(0, c)); };
+  const quiet = (t: TK.Tank) => { t.cool = 1e9; t.mineCool = 1e9; };
+  const mid = () => 0.5;
+  const find = (w: TK.World, k: TK.Kind) => w.tanks.find((t) => t.kind === k)!, me = (w: TK.World) => w.tanks.find((t) => t.pid === 'me')!;
+  const shot = (w: TK.World, x: number, y: number, vx: number, vy: number): TK.Shell => { const s: TK.Shell = { id: w.seq++, x, y, vx, vy, b: 0, owner: -99, team: 'p', rocket: false, age: 1 }; w.shells.push(s); return s; };
+
+  { // hunter: slower than before and than the commander, never more than 2 shells out; the commander has the hunter's style plus mines
+    const H = TK.SPEC.hunter, C = TK.SPEC.commander;
+    assert(H.cd[0] >= 0.8 && H.max <= 2 && (H.lead ?? 1) < 1 && TK.HUNTER.cd[0] === H.cd[0], 'hunter spec is the weakened one');
+    assert(C.cd[0] < H.cd[0] && C.max > H.max && (C.lead ?? 1) > (H.lead ?? 1), 'the commander is the tougher one');
+    assert(C.aim === H.aim && C.move === H.move && C.bounce === H.bounce && C.dodge === H.dodge && C.mines! >= 2, 'commander: hunter style + mines');
+    const run = (ch: string, seed: number) => {
+      const w = TK.newWorld(0, ['me'], [], mid, grid('normal', { 6: '..P..........' + ch })), h = w.tanks.find((t) => t.kind !== 'player')!; h.mineCool = 1e9;
+      const r = rng(seed); let last = -9, minGap = 9, maxOut = 0, n = 0;
+      for (let i = 0; i < 1200; i++) {
+        me(w).alive = true; me(w).x = 100; me(w).y = 260; TK.step(w, 1 / 30, {}, r);
+        if (w.events.includes('fire')) { n++; if (last >= 0) minGap = Math.min(minGap, w.t - last); last = w.t; }
+        maxOut = Math.max(maxOut, w.shells.filter((s) => s.owner === h.id).length); w.events = [];
+      }
+      return { n, minGap, maxOut };
+    };
+    const hu = run('r', 1), co = run('p', 1);
+    assert(hu.n > 5 && hu.minGap >= H.cd[0] - 0.05 && hu.maxOut <= 2, `hunter fires slowly (${hu.n} shots, shortest gap ${hu.minGap.toFixed(2)}, ${hu.maxOut} out)`);
+    assert(co.n > hu.n && co.minGap < H.cd[0] - 0.05, `control: the commander fires faster and more (${co.n} shots, gap ${co.minGap.toFixed(2)})`);
+    { // lead: a hunter aims at 70 % of the way a moving foe needs (control: with lead 1 the whole way)
+      const ratio = (lead: number) => {
+        const w = TK.newWorld(0, ['me'], [], mid, grid('normal', { 6: '..P..........r' })), h = find(w, 'hunter'), m = me(w), old = TK.SPEC.hunter.lead;
+        TK.SPEC.hunter.lead = lead; h.cool = 1e9; h.mineCool = 1e9; m.x = 100; m.y = 260; h.x = 270; h.y = 260; h.turret = Math.PI;
+        const go = { me: { mx: 0, my: 0.158, aim: 0, fire: false, mine: false } };
+        TK.step(w, 1 / 60, go, mid); h.think = 0; const fx = m.x, fy = m.y, hx = h.x, hy = h.y, vy = m.vy;
+        TK.step(w, 1 / 60, go, mid); TK.SPEC.hunter.lead = old;
+        const direct = Math.atan2(fy - hy, fx - hx), ideal = Math.atan2(fy + vy * (Math.hypot(fx - hx, fy - hy) / TK.SPEC.hunter.shell) - hy, fx - hx);
+        return (h.want - direct) / (ideal - direct);
+      };
+      const part = ratio(TK.SPEC.hunter.lead!), full = ratio(1);
+      assert(part > 0.5 && part < 0.85, 'hunter leads about 70 % (' + part.toFixed(2) + ')');
+      assert(full > 0.92 && full < 1.08, 'control: lead 1 aims at the full lead (' + full.toFixed(2) + ')');
+    }
+  }
+  { // scout: no instant kill when it darts into view: steady sight for SCOUT_REACT s first, and not from closer than SCOUT_MIN_FIRE
+    const trial = (dx: number) => {
+      const w = TK.newWorld(0, ['me'], [], mid, grid('normal', { 6: '..P.........f' })), f = find(w, 'scout'), m = me(w);
+      f.cool = 0; f.mineCool = 1e9; m.x = 300; m.y = 260;
+      let first = -1;
+      for (let i = 0; i < 180 && first < 0; i++) { m.alive = true; m.x = 300; m.y = 260; f.x = 300 + dx; f.y = 260; f.vx = f.vy = 0; TK.step(w, 1 / 60, {}, mid); if (w.shells.some((s) => s.owner === f.id)) first = w.t; }
+      return first;
+    };
+    const far = trial(200);
+    assert(TK.SCOUT_REACT >= 0.5 && far >= 0.5 && far >= TK.SCOUT_REACT - 0.05 && far < 1.5, 'scout shoots only after ' + TK.SCOUT_REACT + ' s of steady sight (first shot at ' + far + ' s)');
+    assert.equal(trial(TK.SCOUT_MIN_FIRE - 25), -1, 'scout does not shoot from point-blank range');
+    assert(trial(TK.SCOUT_MIN_FIRE + 40) > 0, 'control: just outside the minimum range it does shoot');
+    { // the wait starts again every time the line of fire breaks: 3 s behind a wall do not count
+      const w = TK.newWorld(0, ['me'], [], mid, grid('normal', { 5: '..........#', 6: '..P.......#.f', 7: '..........#' })), f = find(w, 'scout'), m = me(w);
+      f.mineCool = 1e9; let t0 = -1, first = -1;
+      for (let i = 0; i < 60 * 8 && first < 0; i++) {
+        if (w.t > 3 && t0 < 0) { t0 = w.t; for (const y of [5, 6, 7]) w.grid[y][10] = '.'; }
+        m.alive = true; m.x = 300; m.y = 260; f.x = 500; f.y = 260; f.vx = f.vy = 0; TK.step(w, 1 / 60, {}, mid);
+        if (w.shells.some((s) => s.owner === f.id)) first = w.t;
+      }
+      assert(t0 > 0 && first - t0 >= 0.5, 'scout: the wait starts again when the wall falls (first shot ' + (first - t0).toFixed(2) + ' s later)');
+    }
+  }
+  { // shadow: without a shot for SHADOW_PRESS s it leaves its waiting spot behind cover and flanks, until it gets a shot
+    const wall = { 3: '......#', 4: '......#', 5: '......#', 6: '......#', 7: '......#' };
+    const run = (press: number | undefined) => {
+      const w = TK.newWorld(0, ['me'], [], mid, grid('normal', { ...wall, 5: '......#.....k' })), s = find(w, 'shadow'), m = me(w), old = TK.SPEC.shadow.press;
+      TK.SPEC.shadow.press = press; s.mineCool = 1e9; m.x = 200; m.y = 5 * TK.T + 20; s.x = 330; s.y = 5 * TK.T + 20; s.cool = 0;
+      let shotAt = -1, moved = 0; const x0 = s.x, y0 = s.y;
+      for (let i = 0; i < 60 * 12 && shotAt < 0; i++) { m.alive = true; m.x = 200; m.y = 5 * TK.T + 20; TK.step(w, 1 / 60, {}, mid); moved = Math.max(moved, Math.hypot(s.x - x0, s.y - y0)); if (w.events.includes('rocket')) shotAt = w.t; }
+      TK.SPEC.shadow.press = old; return { shotAt, moved };
+    };
+    const act = run(TK.SPEC.shadow.press), idle = run(undefined);
+    assert(TK.SPEC.shadow.press === TK.SHADOW_PRESS && act.moved > 60 && act.shotAt > 0, 'shadow goes after its target when it cannot shoot (moved ' + act.moved.toFixed(0) + ' px, shot at ' + act.shotAt.toFixed(1) + ' s)');
+    assert(idle.moved < 30 && idle.shotAt < 0, 'control: without the push it waits behind the wall (moved ' + idle.moved.toFixed(0) + ' px)');
+  }
+  { // dart and marksman take 2 hits (dent at the first), a rust bucket still dies at once
+    assert.deepEqual([TK.KIND_HP.arrow, TK.KIND_HP.sniper, TK.KIND_HP.sapper, TK.KIND_HP.dozer, TK.KIND_HP.rust], [2, 2, 2, 3, undefined], 'hits per kind (the encyclopedia reads them from here)');
+    for (const [ch, kind] of [['t', 'arrow'], ['s', 'sniper'], ['b', 'rust']] as const) {
+      const w = TK.newWorld(0, ['me'], [], mid, grid('normal', { 2: '..........' + ch, 12: '..P' })), t = find(w, kind); quiet(t);
+      assert.equal(t.hp, TK.KIND_HP[kind]); assert.equal(t.hpMax, TK.KIND_HP[kind]);
+      const shoot = () => { shot(w, t.x - 40, t.y, 190, 0); for (let i = 0; i < 12; i++) TK.step(w, 1 / 60, {}, mid); };
+      shoot();
+      if (kind === 'rust') { assert(!t.alive && !w.events.includes('dent'), 'control: the rust bucket dies at the first hit'); continue; }
+      assert(t.alive && t.hp === 1 && w.events.includes('dent'), kind + ': first hit leaves a dent');
+      for (let i = 0; i < 20; i++) TK.step(w, 1 / 60, {}, mid);
+      shoot(); assert(!t.alive && w.events.includes('kill'), kind + ': second hit destroys it');
+    }
+    const mw = TK.newWorld(0, ['me'], [], mid, grid('normal', { 2: '..........t', 12: '..P' })), mt = find(mw, 'arrow'); quiet(mt);
+    mw.mines.push({ id: mw.seq++, x: mt.x - 20, y: mt.y, owner: -9, team: 'p', t: 20 }); TK.step(mw, 1 / 60, {}, mid);
+    assert(!mt.alive, 'a mine is worth two hits');
+  }
+  { // sapper mines: a pause, a distance to its own other mines, and it does not die of its own mine
+    const S = TK.SPEC.sapper;
+    assert(S.mineCd! >= 6 && S.mines! <= 3 && S.mineGap! >= 150 && S.mineCd === TK.SAPPER_MINE.cd, 'sapper spec: fewer, more spaced mines');
+    const seal = (m: string[]) => m.map((r, y) => { const a = r.split(''); if (y >= m.length - 2) { a[a.length - 1] = '#'; a[a.length - 2] = '#'; } if (y === m.length - 3) a[a.length - 2] = '#'; return a.join(''); }); // the player sits in a walled corner and takes no part
+    const single = (m: string[]) => { let first = true; return m.map((r) => r.replace(/y/g, () => (first ? ((first = false), 'y') : '.'))); };
+    const maps: Record<string, string[]> = {
+      open: grid('normal', { 6: '.........y' }),
+      room: grid('normal', { 1: '.#########', 2: '.#........#', 3: '.#...y....#', 4: '.#........#', 5: '.##########' }),
+      mission5: single(TK.MISSIONS[4]).map((r) => r.replace(/[^y#co.]/g, '.')),
+      small: grid('small', { 4: '.....y' }),
+      closet: grid('normal', { 3: '..####', 4: '..#y.#', 5: '..#..#', 6: '..####' }), // a pocket of 2x2 tiles: no way out of a blast
+    };
+    const alone = (name: string, seed: number, secs: number) => {
+      const m = seal(maps[name]), w = TK.newWorld(0, ['me'], [], mid, m), s = find(w, 'sapper'), p = me(w), r = rng(seed);
+      w.lobby = true; s.cool = 1e9; // nobody else is hurt, the sapper does not shoot: only its mines can kill it
+      const px = (TK.arenaW(w) - 20), py = (TK.arenaH(w) - 20); let minGap = 1e9, laid = 0; const seen = new Set<number>();
+      for (let i = 0; i < secs * 30 && s.alive; i++) {
+        p.x = px; p.y = py; p.alive = true; TK.step(w, 1 / 30, {}, r);
+        for (const mn of w.mines) if (!seen.has(mn.id)) { seen.add(mn.id); laid++; for (const o of w.mines) if (o !== mn) minGap = Math.min(minGap, Math.hypot(o.x - mn.x, o.y - mn.y)); }
+      }
+      return { alive: s.alive, laid, minGap };
+    };
+    for (const name of Object.keys(maps)) for (let seed = 0; seed < 4; seed++) {
+      const r = alone(name, seed, 70);
+      assert(r.alive, `sapper alone on "${name}" (seed ${seed}) survives 70 s with its own mines`);
+      if (name === 'closet') { assert.equal(r.laid, 0, 'closet: it lays no mine where it cannot walk away from it'); continue; }
+      assert(r.laid >= 3 && r.laid <= 70 / S.mineCd! + 1, `${name}: it lays mines (${r.laid}), but not constantly`);
+      assert(r.minGap >= S.mineGap!, `${name}: own mines at least ${S.mineGap} px apart (${r.minGap.toFixed(0)})`);
+    }
+  }
+  { // AI boss: shoots more often and swaps between salvos and quick single shots (mode: near = rapid, far = salvo, in between by time)
+    assert(TK.BOSS_SALVO_PAUSE[1] < 2.6 + 1.4 && TK.BOSS_SALVO_PAUSE[0] < 2.6 && TK.BOSS_RAPID_DIST < TK.BOSS_SALVO_DIST, 'boss pauses are shorter than before (2.6-4 s)');
+    const watch = (dist: number, secs: number, seed = 1) => {
+      const w = TK.newWorld(0, ['me'], [], mid, grid('normal', { 6: '..P..........B' })), b = find(w, 'boss'), m = me(w), r = rng(seed);
+      b.mineCool = 1e9; b.lungeCd = 1e9; b.flareCd = 1e9; m.x = 150; m.y = 260; b.x = 150 + dist; b.y = 260;
+      const modes: Record<string, number> = {}, times: number[] = [], seen = new Set<number>(); let salvos = 0; const log: string[] = [];
+      for (let i = 0; i < secs * 60; i++) {
+        m.alive = true; m.x = 150; m.y = 260; b.x = 150 + dist; b.y = 260; b.vx = b.vy = 0; b.hp = 99; TK.step(w, 1 / 60, {}, r);
+        modes[b.mode!] = (modes[b.mode!] ?? 0) + 1; salvos += w.events.filter((e) => e === 'salvo').length; w.events = [];
+        for (const s of w.shells) if (s.owner === b.id && !seen.has(s.id)) { seen.add(s.id); times.push(w.t); }
+        if (log[log.length - 1] !== b.mode) log.push(b.mode!);
+      }
+      return { modes, times, salvos, log, rate: times.length / (secs - 1.5) };
+    };
+    const near = watch(120, 12), far = watch(340, 12), between = watch(210, 30);
+    assert(near.modes.salvo === undefined || near.modes.salvo < 10, 'near: rapid mode');
+    assert.equal(near.salvos, 0, 'near: no salvo');
+    const gaps = near.times.slice(1).map((t, i) => t - near.times[i]);
+    assert(near.times.length >= 8 && Math.min(...gaps) >= TK.BOSS_RAPID_CD[0] - 0.05, 'near: single shots, never faster than BOSS_RAPID_CD (' + near.times.length + ' shots)');
+    assert(far.modes.rapid === undefined && far.salvos >= 2, 'far: salvo mode, volleys of 2-3');
+    assert(between.log.includes('salvo') && between.log.includes('rapid') && between.log.length >= 4, 'in between it swaps modes over time (' + between.log.join('>') + ')');
+    assert(between.rate > 1 && far.rate > 0.75 && near.rate > 1.2, `shoots more often than before (0.6-0.7 shots/s at every distance): ${between.rate.toFixed(2)}, ${far.rate.toFixed(2)}, ${near.rate.toFixed(2)} shots/s`);
+    { // the distance decides at once: close in = rapid, back off = salvo
+      const w = TK.newWorld(0, ['me'], [], mid, grid('normal', { 6: '..P..........B' })), b = find(w, 'boss'), m = me(w);
+      b.mineCool = 1e9; b.cool = 1e9; assert.equal(b.mode, 'salvo');
+      const at = (d: number) => { m.x = 150; m.y = 260; b.x = 150 + d; b.y = 260; b.vx = b.vy = 0; TK.step(w, 1 / 60, {}, mid); return b.mode; };
+      assert.equal(at(120), 'rapid'); assert.equal(at(340), 'salvo'); assert.equal(at(100), 'rapid');
+    }
+  }
+  console.log('balance checks passed');
+}
+
+// Pappkameraden 2.46: campaign to 30, three arena sizes, test arena, secret skins
+{
+  const grid = (size: TK.SizeKey, m: Record<number, string> = {}) => { const [c, r] = TK.SIZES[size]; return Array.from({ length: r }, (_, y) => (m[y] ?? '').padEnd(c, '.').slice(0, c)); };
+  const mid = () => 0.5;
+  const find = (w: TK.World, k: TK.Kind) => w.tanks.find((t) => t.kind === k)!, me = (w: TK.World) => w.tanks.find((t) => t.pid === 'me')!;
+  const shot = (w: TK.World, x: number, y: number, vx: number, vy: number, b = 0): TK.Shell => { const s: TK.Shell = { id: w.seq++, x, y, vx, vy, b, owner: -99, team: 'p', rocket: false, age: 1 }; w.shells.push(s); return s; };
+  const free = (c: string) => !'#co'.includes(c);
+  const reach = (g: string[], x0: number, y0: number) => { // tiles a tank can walk to (no block, crate or hole)
+    const seen = new Set<number>([y0 * g[0].length + x0]), q = [y0 * g[0].length + x0], W = g[0].length;
+    while (q.length) { const c = q.pop()!, x = c % W, y = Math.floor(c / W); for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const nx = x + dx, ny = y + dy; if (nx >= 0 && ny >= 0 && nx < W && ny < g.length && !seen.has(ny * W + nx) && free(g[ny][nx])) { seen.add(ny * W + nx); q.push(ny * W + nx); } } }
+    return seen;
+  };
+
+  { // the campaign: 30 missions, every one can be started directly, generated ones are the same every time
+    assert.equal(TK.CAMPAIGN_LEN, 30);
+    assert.deepEqual(TK.SIZES, { small: [16, 11], normal: [20, 14], large: [26, 17] });
+    assert(TK.isBossMission(TK.CAMPAIGN_LEN - 1) && TK.isFinalBoss(29) && !TK.isFinalBoss(24) && !TK.isFinalBoss(30), 'mission 30 is the final boss');
+    const sizes = new Set<string>(); let prevBosses = 0;
+    for (let n = 0; n < TK.CAMPAIGN_LEN; n++) {
+      const m = TK.missionMap(n), [c, r] = TK.SIZES[TK.missionSize(n)];
+      assert(m.length === r && m.every((row) => row.length === c), `mission ${n + 1} is ${c}x${r}`);
+      sizes.add(TK.missionSize(n));
+      assert.equal(TK.isBossMission(n), (n + 1) % 5 === 0);
+      const w = TK.newWorld(n, ['me']), w2 = TK.newWorld(n, ['me'], [], rng(n + 77));
+      assert(w.cols === c && w.rows === r && w.grid.length === r && w.grid.every((row) => row.length === c), 'the world has the size of its map');
+      assert.equal(w.tanks.filter((t) => t.team === 'e').length, TK.enemyCount(m), 'every enemy of the map is there');
+      assert.deepEqual(w.grid, w2.grid, 'same level, same map (replay)');
+      assert.deepEqual(w.tanks.map((t) => [t.kind, t.x, t.y]), w2.tanks.map((t) => [t.kind, t.x, t.y]), 'same level, same tanks');
+      assert(me(w).x > 0 && me(w).x < TK.arenaW(w) && me(w).y > 0 && me(w).y < TK.arenaH(w) && free(w.grid[Math.floor(me(w).y / TK.T)][Math.floor(me(w).x / TK.T)]), 'player starts inside, not in a block');
+      if (TK.isBossMission(n)) prevBosses++;
+    }
+    assert.equal(prevBosses, 6, 'a boss every 5 missions: 5, 10, ... 30');
+    assert.equal(TK.newWorld(29, ['me']).tanks.filter((t) => t.kind === 'boss').length, 1);
+    for (let n = 0; n < 7; n++) assert.equal(TK.missionSize(n), 'normal', `mission ${n + 1}: the early ones are normal`);
+    const bySize = (z: string) => [...Array(30).keys()].filter((n) => n >= 7 && TK.missionSize(n) === z).map((n) => n + 1);
+    assert(bySize('small').length >= 3 && bySize('large').length >= 3, 'from mission 8 on: at least 3 small and 3 large (small ' + bySize('small') + ', large ' + bySize('large') + ')');
+    for (const n of [4, 9, 14, 19, 24, 29]) assert.equal(TK.missionSize(n), 'normal', 'boss arenas stay normal');
+    for (let n = 0; n < 30; n++) { // every campaign map: rectangular, the size of missionSize, every foe reachable on foot (crates count as open: a mine clears them)
+      const m = TK.missionMap(n), [c, r] = TK.SIZES[TK.missionSize(n)], seen = reach(m.map((row) => row.replace(/c/g, '.')), m.join('').indexOf('P') % c, Math.floor(m.join('').indexOf('P') / c));
+      assert(m.length === r && m.every((row) => row.length === c), `mission ${n + 1} is a ${c}x${r} rectangle`);
+      m.forEach((row, y) => [...row].forEach((ch, x) => { if (TK.KIND_OF[ch]) assert(seen.has(y * c + x), `mission ${n + 1}: the ${TK.KIND_OF[ch]} at ${x},${y} can be reached`); }));
+    }
+    assert.notDeepEqual(TK.missionMap(TK.missionOfNormal(6)), TK.MISSIONS[6], 'control: the small version differs from the normal map');
+    assert(sizes.has('small') && sizes.has('large') && sizes.has('normal'), 'the late missions change the arena size');
+    assert.notDeepEqual(TK.genMission(21, rng(1)), TK.genMission(21, rng(2)), 'control: the seed does decide the map');
+    assert.notDeepEqual(TK.missionMap(25), TK.missionMap(27), 'different levels, different maps');
+    // generated missions: bigger and harder, foes you can actually reach, shadows only late
+    for (const size of ['small', 'normal', 'large'] as const) for (let k = 20; k < 24; k++) for (let seed = 0; seed < 12; seed++) {
+      const [c, r] = TK.SIZES[size], g = TK.genMission(k, rng(seed), size), seen = reach(g, 2, (r >> 1) - 1);
+      assert(g.length === r && g.every((row) => row.length === c), `generated ${size} ${k}`);
+      assert(g.join('').split('P').length === 2 && g.join('').split('Q').length === 2, 'one P, one Q');
+      assert(TK.enemyCount(g) >= 5 && TK.enemyCount(g) <= (size === 'small' ? 7 : 9), `${size} ${k}: enemies ${TK.enemyCount(g)}`);
+      g.forEach((row, y) => [...row].forEach((ch, x) => { if (TK.KIND_OF[ch]) assert(seen.has(y * c + x), `${size} ${k} seed ${seed}: the ${TK.KIND_OF[ch]} at ${x},${y} can be reached on foot`); }));
+      if (k < 22) assert(!g.join('').includes('k'), 'no shadows before the 23rd normal mission');
+    }
+    assert([...Array(30).keys()].some((s) => TK.genMission(23, rng(s)).join('').includes('k')), 'shadows come late');
+    for (const n of [25, 26, 28]) assert(TK.enemyCount(TK.missionMap(n)) >= 6, `mission ${n + 1} (generated) has at least 6 enemies`);
+    assert.equal(TK.enemyCount(TK.missionMap(29)), 7, 'the final boss comes with a full escort of 6');
+  }
+
+  { // sizes: nobody leaves the arena, shells bounce at its real edge, mines clear crates in the far corner, routes reach the far side
+    for (const size of ['small', 'normal', 'large'] as const) {
+      const [c, r] = TK.SIZES[size], W = c * TK.T, H = r * TK.T;
+      const w = TK.newWorld(0, ['me'], [], mid, grid(size, { 3: '..P', 8: '....g.......f' }));
+      w.tanks.forEach((t) => { t.cool = 1e9; t.mineCool = 1e9; });
+      const m = me(w), inside = () => w.tanks.every((t) => t.x >= TK.radiusOf(t) - 1 - 1e-6 && t.x <= W - TK.radiusOf(t) + 1 + 1e-6 && t.y >= TK.radiusOf(t) - 1 - 1e-6 && t.y <= H - TK.radiusOf(t) + 1 + 1e-6);
+      for (const [dx, dy] of [[1, 0], [0, 1], [-1, 0], [0, -1], [1, 1], [-1, -1]]) for (let i = 0; i < 60 * 12; i++) { TK.step(w, 1 / 60, { me: { mx: dx, my: dy, aim: 0, fire: false, mine: false } }, mid); assert(inside(), `${size}: nobody leaves the arena (${dx},${dy}, tick ${i})`); }
+      assert(m.x > W - 40 || m.x < 40 || m.y > H - 40 || m.y < 40, 'control: the player really did go to the wall');
+      const s = shot(w, W - 6, 100, 200, 0, 1); s.team = 'e'; w.tanks = []; for (let i = 0; i < 10; i++) TK.step(w, 1 / 60, {}, mid);
+      assert(w.shells[0]?.vx < 0, `${size}: the shell turns round at the right wall (x ${W})`);
+      const s2 = shot(w, 100, H - 6, 0, 200, 1); s2.team = 'e'; for (let i = 0; i < 10; i++) TK.step(w, 1 / 60, {}, mid);
+      assert(w.shells.find((x) => x.id === s2.id)!.vy < 0, `${size}: and at the bottom wall (y ${H})`);
+      const cw = TK.newWorld(0, ['me'], [], mid, grid(size, { [r - 1]: '.'.repeat(c - 1) + 'c' })); // crate in the far corner
+      cw.mines.push({ id: 5000, x: W - 60, y: H - 20, owner: -9, team: 'p', t: 20 }); TK.step(cw, 1 / 60, {}, mid);
+      assert.equal(cw.grid[r - 1][c - 1], '.', `${size}: the mine blows up the crate in the far corner`);
+    }
+    const lw = TK.newWorld(0, ['me'], [], mid, grid('large', { 8: '.....................g' })), lt = find(lw, 'patrol');
+    lt.x = 21 * TK.T + 20; lt.y = 15 * TK.T + 20;
+    const path = TK.pathTo(lw, lt, 25 * TK.T + 20, 16 * TK.T + 20);
+    assert(path.length === 5 && path[4].x === 25 * TK.T + 20 && path[4].y === 16 * TK.T + 20, 'route to the far corner of the large arena: ' + JSON.stringify(path.at(-1)));
+    for (const size of ['small', 'normal', 'large'] as const) { // a hunter finds its way round a wall to the far side (control: not through a closed one)
+      const [c, r] = TK.SIZES[size], wx = (c >> 1) - 1;
+      const walk = (gap: boolean) => {
+        const rows = grid(size, {}).map((row, y) => (y < (gap ? r - 3 : r) ? row.slice(0, wx) + '#' + row.slice(wx + 1) : row));
+        const w = TK.newWorld(0, ['me'], [], mid, rows.map((row, y) => (y === 4 ? row.slice(0, 1) + 'P' + row.slice(2, c - 2) + 'r' + row.slice(c - 1) : row)));
+        const h = find(w, 'hunter'), m = me(w); h.cool = 1e9; h.mineCool = 1e9; let best = 1e9;
+        for (let i = 0; i < 60 * 70; i++) { m.alive = true; m.x = 60; m.y = 4 * TK.T + 20; TK.step(w, 1 / 60, {}, mid); best = Math.min(best, Math.hypot(h.x - m.x, h.y - m.y)); }
+        return best;
+      };
+      assert(walk(true) < 230, `${size}: the hunter comes round the wall (closest ${walk(true).toFixed(0)} px)`);
+      assert(walk(false) > 400, `${size}: control: a closed wall keeps it away`);
+    }
+  }
+
+  { // test arena: you against exactly one enemy of a kind; no end of round, the enemy comes back
+    for (const kind of ['boss', 'dozer', 'hunter', 'bot', 'arrow', 'scout', 'commander', 'sapper'] as const) {
+      const w = TK.newTestWorld(kind, ['me']);
+      assert(w.test && w.tanks.length === 2 && w.tanks.filter((t) => t.team === 'e').length === 1 && w.tanks.find((t) => t.team === 'e')!.kind === kind, kind + ': one player, one enemy');
+      assert(w.cols === 16 && w.rows === 11 && !w.grid.flat().some((ch) => ch !== '.'), 'small and open by default');
+      const e = w.tanks.find((t) => t.team === 'e')!, p = me(w);
+      assert(e.x > p.x + 300 && Math.abs(e.y - p.y) < 90, 'they face each other');
+      e.cool = e.mineCool = p.cool = 1e9; if (e.hp !== undefined) e.hp = 1; if (e.armorMax) e.armor = 0; e.inv = 0;
+      w.mines.push({ id: w.seq++, x: e.x + 45, y: e.y, owner: -9, team: 'p', t: 20 }); TK.step(w, 1 / 60, {}, mid); // its fuse is out: the blast reaches it (a dozer would defuse a mine under it)
+      assert(!e.alive && w.events.includes('kill'), kind + ': killed');
+      assert(!TK.cleared(w) && !TK.wiped(w), 'killing it does not end the round');
+      for (let i = 0; i < 60 * (TK.TEST_RESPAWN - 0.3); i++) TK.step(w, 1 / 60, {}, mid);
+      assert(!e.alive, 'not back yet');
+      for (let i = 0; i < 60; i++) TK.step(w, 1 / 60, {}, mid);
+      assert(e.alive && e.hp === e.hpMax && e.armor === e.armorMax, kind + ': back at full health');
+      p.alive = false; assert(TK.wiped(w) && !TK.cleared(w), 'but if you die, wiped() tells');
+    }
+    assert.equal(TK.newTestWorld('boss', ['a', 'b'], { size: 'large' }).cols, 26);
+    assert.equal(TK.newTestWorld('boss', ['a', 'b']).tanks.filter((t) => t.team === 'p').length, 2);
+    const cw = TK.newWorld(0, ['me'], [], mid, grid('small', { 4: '..P......d' })), cd = find(cw, 'dummy'); // control: a campaign mission does end
+    cd.alive = false; assert(TK.cleared(cw), 'control: in a campaign world the round ends');
+  }
+
+  { // secret skins: a human drives another kind: speed, fire rate, shell, hits, mines, shield, flare - and nothing of the AI
+    const only = (as?: TK.Kind) => { const w = TK.newWorld(0, ['me'], [], mid, grid('normal', { 6: '..P' }), undefined, as ? { skins: { me: as } } : {}); return { w, m: me(w) }; };
+    const go = (w: TK.World, input: Partial<TK.Input>, secs: number) => { for (let i = 0; i < secs * 60; i++) TK.step(w, 1 / 60, { me: { mx: 0, my: 0, aim: 0, fire: false, mine: false, ...input } }, mid); };
+    const base = only(); assert(base.m.as === undefined && TK.skinOf(base.m) === 'player');
+    for (const [as, sp] of [['scout', TK.SPEC.scout.speed], ['sapper', 70], ['hunter', 72], ['sniper', TK.SKIN_MIN_SPEED], ['arrow', TK.SKIN_MIN_SPEED], ['boss', TK.BOSS_PLAYER.speed], [undefined, 95]] as const) {
+      const { w, m } = only(as), x0 = m.x; go(w, { mx: 1 }, 1);
+      assert(Math.abs(m.x - x0 - sp) < 3, `${as ?? 'default'} drives ${sp} px/s (${(m.x - x0).toFixed(1)})`);
+      assert.equal(m.kind, 'player'); assert.equal(m.team, 'p'); assert.equal(m.as, as);
+    }
+    assert(only('dummy').m.as === undefined && only('player').m.as === undefined, 'no skin of a target or of itself');
+    { // radius and hits: scout is smaller than a normal tank
+      const hitAt = (as: TK.Kind | undefined, d: number) => { const { w, m } = only(as); shot(w, m.x - d, m.y, 0.001, 0); TK.step(w, 1 / 600, {}); return !m.alive; };
+      assert.equal(TK.radiusOf(only('scout').m), TK.SCOUT_R); assert.equal(TK.radiusOf(only('boss').m), TK.BOSS_R); assert.equal(TK.radiusOf(only().m), TK.TANK_R);
+      assert(hitAt(undefined, TK.TANK_R + TK.SHELL_R - 0.5) && !hitAt('scout', TK.TANK_R + TK.SHELL_R - 0.5) && hitAt('scout', TK.SCOUT_R + TK.SHELL_R - 0.5), 'the scout skin has the scout radius');
+    }
+    { // shells: rocket, speed, bounce, heavy, rate
+      const first = (as?: TK.Kind) => { const { w, m } = only(as); go(w, { fire: true }, 0.05); return { s: w.shells.find((x) => x.owner === m.id)!, ev: w.events, w }; };
+      const sc = first('scout'), ar = first('arrow'), bo = first('boss'), df = first();
+      assert(Math.abs(sc.s.vx - TK.SPEC.scout.shell) < 1 && sc.s.b === 0 && !sc.s.rocket, 'scout skin: its shell');
+      assert(Math.abs(ar.s.vx - 330) < 1 && ar.s.rocket && ar.ev.includes('rocket'), 'arrow skin: rocket');
+      assert(bo.s.heavy && bo.s.hp === TK.HEAVY_HP && bo.s.b === 1, 'boss skin: heavy shell');
+      assert(!df.s.heavy && df.s.b === 1 && Math.abs(df.s.vx - 190) < 1, 'control: a normal player');
+      const count = (as?: TK.Kind) => { const { w, m } = only(as); m.x = 600; let n = 0; for (let i = 0; i < 120; i++) { TK.step(w, 1 / 60, { me: { mx: 0, my: 0, aim: Math.PI / 2, fire: true, mine: false } }, mid); n += w.events.filter((e) => e === 'fire' || e === 'rocket').length; w.events = []; w.shells = []; } return n; };
+      assert(count('sniper') <= 2 && count('arrow') <= 2, 'sniper and arrow skins fire slowly like the original');
+      assert(count() >= 8, 'control: the normal player fires fast (' + count() + ')');
+    }
+    { // hits: sapper and arrow skins take 2, the boss skin has plates, the dozer skin a shield; default dies at once
+      const hits = (as?: TK.Kind) => { const { w, m } = only(as); let n = 0; for (let k = 0; k < 8 && m.alive; k++) { shot(w, m.x - 40, m.y, 190, 0); go(w, {}, 0.2); if (m.alive) n++; go(w, {}, 0.4); } return { n, ev: w.events, m }; };
+      const sa = hits('sapper'), ar = hits('arrow'), df = hits();
+      assert(sa.n === 1 && sa.ev.includes('dent') && !sa.m.alive, 'sapper skin: first hit a dent, second kills');
+      assert(ar.n === 1 && ar.ev.includes('dent'), 'arrow skin: two hits');
+      assert(df.n === 0 && !df.ev.includes('dent'), 'control: the normal player dies at once');
+      const bo = hits('boss'); assert(bo.n >= 4 && bo.ev.includes('armor') && bo.ev.includes('armorbreak'), 'boss skin: plates first, then hp (' + bo.n + ' hits)');
+      const { w, m } = only('dozer'); m.body = 0; shot(w, m.x + 30, m.y, -200, 0); go(w, {}, 0.2);
+      assert(m.alive && w.events.includes('clang'), 'dozer skin: the front shield clangs shells off');
+    }
+    { // mines: the skin's number (0 for a scout), a flare for the boss skin, a ram for the dozer skin
+      const mines = (as?: TK.Kind) => { const { w } = only(as); go(w, { mx: 1, mine: true }, 4); return w.mines.length; };
+      assert.deepEqual([mines('scout'), mines('dozer'), mines('sapper'), mines('boss'), mines('commander'), mines()], [0, 0, 3, 3, 2, 2], 'mines per skin');
+      const fl = only('boss'); go(fl.w, { alt: true }, 0.1); assert(fl.w.events.includes('flare') && fl.m.flare! > 0, 'boss skin: flare');
+      const nf = only(); go(nf.w, { alt: true }, 0.1); assert(!nf.w.events.includes('flare'), 'control: no flare for a normal player');
+      const w = TK.newWorld(0, ['me'], [], mid, grid('normal', { 6: '..P.....r' }), undefined, { skins: { me: 'dozer' } }), h = find(w, 'hunter'), m = me(w);
+      h.cool = h.mineCool = 1e9; h.x = m.x + 30; h.y = m.y; h.hp = 5; TK.step(w, 1 / 60, {}, mid);
+      assert(w.events.includes('ram') && m.alive, 'dozer skin rams');
+    }
+    { // no AI: a skinned human does nothing on its own (control: the enemy hunter in the same world does)
+      const w = TK.newWorld(0, ['me'], [], mid, grid('normal', { 6: '..P.......', 8: '.............r' }), undefined, { skins: { me: 'hunter' } }), m = me(w), h = find(w, 'hunter');
+      let hActed = false, mActed = false; const x0 = m.x, y0 = m.y;
+      for (let i = 0; i < 60 * 4; i++) { TK.step(w, 1 / 60, {}, mid); hActed ||= !!(h.vx || h.vy) || w.shells.some((s) => s.owner === h.id); mActed ||= !!(m.vx || m.vy) || w.shells.some((s) => s.owner === m.id) || w.mines.some((mn) => mn.owner === m.id); }
+      assert(hActed && !mActed && m.x === x0 && m.y === y0 && m.kind === 'player', 'the skinned human stands still without input, the real hunter acts');
+    }
+  }
+  { // skins also work in versus, 2v1, boss rush and the training; only for humans
+    const sk = { a: 'scout' as const, c: 'hunter' as const };
+    const v = TK.newVersusWorld('1v1', 0, ['a'], {}, mid, undefined, sk), r = TK.newRushWorld(1, ['a'], mid, undefined, sk), l = TK.lessonWorld(0, 'a', undefined, sk);
+    assert(v.tanks[0].as === 'scout' && v.tanks[1].as === undefined && v.tanks[1].kind === 'bot', 'versus: the human has the skin, the bot not');
+    assert(r.tanks.find((t) => t.pid === 'a')!.as === 'scout' && r.tanks.filter((t) => t.as).length === 1, 'rush: skin for the human only');
+    assert(l.tanks[0].as === 'scout', 'training: skin');
+    const h = TK.newVersusWorld('2v1', 0, ['a', '', 'c'], {}, mid, undefined, sk), boss = h.tanks[2];
+    assert(h.tanks[0].as === 'scout' && boss.pid === 'c' && boss.kind === 'boss' && boss.as === undefined && boss.hp === TK.BOSS_PLAYER.hp, '2v1: a human boss ignores the skin');
+    assert(TK.newVersusWorld('1v1', 0, ['a']).tanks[0].as === undefined && TK.newRushWorld(1, ['a']).tanks.every((t) => !t.as) && TK.lessonWorld(0, 'a').tanks[0].as === undefined, 'control: without skins nobody has one');
+    assert(TK.newVersusWorld('1v1', 0, ['a'], {}, mid, undefined, { a: 'dummy' }).tanks[0].as === undefined, 'dummy skin ignored');
+  }
+  { // final boss (mission 30): tougher than mission 25 in hits, plates and escort; rush and custom maps are not affected
+    const f = TK.newWorld(29, ['me']), b25 = TK.newWorld(24, ['me']), fb = find(f, 'boss'), b5 = find(b25, 'boss');
+    const kinds = (w: TK.World) => new Set(w.tanks.filter((t) => t.team === 'e' && t.kind !== 'boss').map((t) => t.kind));
+    assert(TK.isFinalBoss(29) && fb.hp! > b5.hp! && fb.armor! > b5.armor! && fb.hpMax === fb.hp, 'final boss: more hp and plates than mission 25 (' + fb.hp + '/' + fb.armor + ' vs ' + b5.hp + '/' + b5.armor + ')');
+    assert(kinds(f).has('dozer') && kinds(f).has('shadow') && !kinds(b25).has('dozer'), 'final boss: dozers and shadows in the escort, mission 25 has none');
+    assert.equal(TK.enemyCount(TK.missionMap(29)), 7);
+    assert.equal(find(TK.newRushWorld(30, ['me']), 'boss').armor, TK.BOSS_ARMOR, 'control: boss rush wave 30 is no final boss');
+  }
+  { // only the sapper walks away from its mines: the commander lays where it stands (as in 2.45.0), and only the sapper steers clear of a team mate's mine
+    const pocket = grid('normal', { 3: '..####', 4: '..#X.#', 5: '..#..#', 6: '..####' });
+    const lay = (ch: string) => {
+      const w = TK.newWorld(0, ['me'], [], () => 0.01, pocket.map((r) => r.replace('X', ch)).map((r, y, a) => (y === a.length - 1 ? r.slice(0, 18) + 'P.' : r))), t = w.tanks.find((x) => x.kind === (ch === 'p' ? 'commander' : 'sapper'))!, m = me(w);
+      t.mineCool = 0; t.cool = 1e9; for (let i = 0; i < 90; i++) { m.x = 700; m.y = 500; m.alive = true; TK.step(w, 1 / 30, {}, () => 0.01); }
+      return w.mines.filter((x) => x.owner === t.id).length;
+    };
+    assert(lay('p') >= 1, 'commander in a pocket still lays a mine (unchanged)'); assert.equal(lay('y'), 0, 'control: the sapper does not');
+    const away = (ch: string, team: 'e' | 'p', d: number) => {
+      const w = TK.newWorld(0, ['me'], [], mid, grid('normal', { 6: '..P.' + ch })), t = w.tanks.find((x) => x.team === 'e')!;
+      t.cool = t.mineCool = 1e9; t.x = 400; t.y = 260; me(w).x = 100; me(w).y = 500;
+      w.mines.push({ id: w.seq++, x: 400 - d, y: 260, owner: -9, team, t: 0 }); let sx = 0;
+      for (let i = 0; i < 30; i++) { me(w).x = 100; me(w).y = 500; TK.step(w, 1 / 30, {}, mid); sx = Math.max(sx, t.x - 400); }
+      return sx;
+    };
+    assert(away('y', 'e', 100) > 8, 'sapper steers clear of a team mate\'s mine 100 px away (OWN_MINE_AVOID)');
+    assert(away('y', 'e', 130) < 2 && away('y', 'p', 100) < 2, 'control: not from one 130 px away, nor from a player mine at 100 px');
+    assert(away('p', 'e', 100) < 2, 'control: a commander does not (as before)');
+  }
+  { // lobby skins
+    const w = TK.newLobbyWorld(['a', 'b'], undefined, { a: 'scout', b: 'dummy' });
+    assert(w.tanks.find((t) => t.pid === 'a')!.as === 'scout' && w.tanks.find((t) => t.pid === 'b')!.as === undefined && TK.newLobbyWorld(['a']).tanks.every((t) => !t.as), 'lobby: skins for humans');
+  }
+  console.log('campaign, sizes, test arena and skin checks passed');
 }

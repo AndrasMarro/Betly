@@ -275,17 +275,19 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGeome
   const newShadow = () => maskByHoles(THREE, new THREE.MeshBasicMaterial({ color: '#000', alphaMap: shadowTex, transparent: true, opacity: K.shadow.strength, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }));
   const sharedShadow = newShadow();
 
-  /** `paintKey`: a key of TANK_PAINT (hull colour); without it the colour of the kind is used. */
-  function make(kind: string, paintKey?: string): TankModel {
+  /** `paintKey`: a key of TANK_PAINT (hull colour); without it the colour of the kind is used. `skin`: a human playing as `kind` (Tank.as): the paint stays the lacquer (body, shade, trim),
+   *  the attachments (bumpers, plough blade, crown, scope ...) are those of the kind's own paint. */
+  function make(kind: string, paintKey?: string, skin = false): TankModel {
     const spec = (SPEC as Record<string, (typeof SPEC)[Kind] | undefined>)[kind], key = paintKey && TANK_PAINT[paintKey] ? paintKey : kind;
-    const paint: TankPaint = TANK_PAINT[key] ?? TANK_PAINT.patrol;
+    const paint: TankPaint = { ...(TANK_PAINT[key] ?? TANK_PAINT.patrol), ...(skin && TANK_PAINT[kind] ? { deco: TANK_PAINT[kind].deco } : {}) };
+    const palKey = skin ? `${key}/${paint.deco}` : key; // (the palette depends on the decoration: lens glow, warning stripes, gold)
     // the phantom fades and the boss flashes, so they need materials of their own; everybody else shares the set of their paint
     const boss = kind === 'boss', scout = kind === 'scout', dozer = kind === 'dozer', own = !!spec?.stealth || boss;
     const DZ = DOZER, dz = dozer ? (dozerGeo ??= makeDozerGeo()) : null;
     const gz = dozer ? DZ.gap / 2 : K.trackGap / 2, top = dozer ? DZ.hull.top : K.hullTop; // (this tank's track centre and deck height: the dozer is broader and taller)
     const hx = (dozer ? DZ.hull.length : K.hullLength) / 2, hw = dozer ? DZ.hull.width : K.hullWidth; // half length and width of its hull
-    let pal = own ? undefined : palettes.get(key);
-    if (!pal) { pal = palette(paint); if (!own) palettes.set(key, pal); }
+    let pal = own ? undefined : palettes.get(palKey);
+    if (!pal) { pal = palette(paint); if (!own) palettes.set(palKey, pal); }
     const mats: THREE_NS.Material[] = own ? [...pal.mats] : []; // what this tank owns (and fades)
     let lampMat: THREE_NS.MeshStandardMaterial | null = null; // the boss's flare lamp (own material, driven by lamp())
     const { body, bodyFacets, shade, shadeFacets, trim, hazard, rubber, steel, gun, dark, lamp, lens } = pal, barrelMat = pal.barrel, skirtMat = pal.skirt;

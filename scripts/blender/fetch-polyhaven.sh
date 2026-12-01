@@ -10,7 +10,7 @@ TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 url() { curl -fsS "https://api.polyhaven.com/files/$1" | python3 -I -c "import json,sys; print(json.load(sys.stdin)['$2']['$3']['$4']['url'])"; }
 
 # Textur-Sets: <poly-haven-id> <kurzname>
-for pair in "laminate_floor_02 floor" "white_maple_veneer maple" "red_oak_veneer oak"; do
+for pair in "laminate_floor_02 floor" "white_maple_veneer maple" "red_oak_veneer oak" "marble_rock_02 marble"; do
   set -- $pair
   curl -fsS -o "$TMP/d.jpg" "$(url "$1" Diffuse 1k jpg)"
   curl -fsS -o "$TMP/n.jpg" "$(url "$1" nor_gl 1k jpg)"

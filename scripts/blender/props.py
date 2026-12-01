@@ -1,8 +1,10 @@
 # Diorama-Requisiten für den Tisch rund um die Arena -> src/assets/tanks/props.glb
 # Säulen aus Holz (prop_column_s / _m / _l, Höhe 1.2 / 1.8 / 2.4, Fussabdruck 0.9): Sockel, Fussringe, Schaft mit 8 Kanneluren, Halsring, Kapitell, Deckplatte.
-# Schreibtisch-Gegenstände (eigene Designs, ohne Marken): prop_pencil (1.8 lang), prop_eraser (0.64), prop_tape_roll (0.8 Ø), prop_ruler (1.7),
-# prop_mug (0.74 inkl. Henkel), prop_dice (0.42), prop_spool (0.52 Ø), prop_clamp (0.7 x 0.22, Höhe 1.04).
+# Säulen tragen UVs (Marmor): 1 UV = 1.0 Kachel, zylindrisch (Schaft, Ringe) bzw. Box-Projektion (Sockel, Platte), v = z, gleicher Massstab in S/M/L.
+# Schreibtisch-/Werkstatt-Gegenstände (eigene Designs, ohne Marken): prop_pencil (1.8 lang), prop_tape_roll (0.8 Ø), prop_ruler (1.7),
+# prop_mug (0.74 inkl. Henkel), prop_spool (0.52 Ø), prop_clamp (0.7 x 0.22, Höhe 1.04), prop_top (Holz-Kreisel), prop_screwdriver, prop_bolt (Schraube + Mutter).
 # Masse in Kacheln (Blender Z-up, Ursprung = Mitte der Grundfläche auf z = 0, +X = lange Seite; glTF dreht auf +Y up).
+# Hinweis: Attribut heisst bewusst COLOR_0 (Blender-glTF-Exporter-Bug: ab dem 2. Material wird sonst 1.0 geschrieben, weil vc_key statt gltf_name gemappt wird).
 # Vertex-Farbe "Col" (COLOR_0, linear): Holzmaterial wood_column = nur Helligkeit (Fläche ~0.84, Kannelur dunkler, Fuss AO), Textur setzt der Code
 # (wie wood_block in blocks.glb). Alle anderen Materialien tragen ihre Farbe in "Col" (Base Color = Col), Rauheit/Metall im Material.
 # Lauf: blender -b -P scripts/blender/props.py  (Ausgabe per PROPS_OUT, sonst src/assets/tanks/props.glb). Eigene Szene "Props".
@@ -23,7 +25,7 @@ if old:
     bpy.data.scenes.remove(old)
 for coll in (bpy.data.meshes, bpy.data.materials):
     for d in list(coll):
-        if d.name.startswith(('prop_', 'wood_column', 'pencil_', 'eraser_', 'tape_', 'ruler_', 'mug_', 'dice_', 'spool_', 'clamp_', 'tmp')):
+        if d.name.startswith(('prop_', 'wood_column', 'pencil_', 'eraser_', 'tape_', 'ruler_', 'mug_', 'spool_', 'clamp_', 'top_', 'screwdriver_', 'bolt_', 'nut_', 'tmp')):
             coll.remove(d)
 scene = bpy.data.scenes.new('Props')
 bpy.context.window.scene = scene
@@ -36,17 +38,17 @@ def lin(h):  # sRGB-Hex -> linear
 
 # Material: (Rauheit, Metall). Farbe steckt in Col.
 MATS = {'wood_column': (0.55, 0), 'pencil_paint': (0.35, 0), 'pencil_wood': (0.7, 0), 'pencil_graphite': (0.4, 0.3), 'pencil_ferrule': (0.3, 0.9),
-        'eraser_pink': (0.85, 0), 'eraser_sleeve': (0.5, 0), 'tape_core': (0.6, 0), 'tape_adhesive': (0.25, 0), 'ruler_wood': (0.5, 0),
-        'ruler_steel': (0.3, 0.9), 'ruler_ink': (0.6, 0), 'mug_ceramic': (0.25, 0), 'mug_coffee': (0.15, 0), 'dice_ivory': (0.35, 0),
-        'dice_pips': (0.5, 0), 'spool_wood': (0.55, 0), 'spool_thread': (0.8, 0), 'clamp_paint': (0.4, 0.1), 'clamp_steel': (0.35, 0.9)}
+        'eraser_pink': (0.85, 0), 'tape_core': (0.6, 0), 'tape_adhesive': (0.25, 0), 'ruler_wood': (0.5, 0),
+        'ruler_steel': (0.3, 0.9), 'ruler_ink': (0.6, 0), 'mug_ceramic': (0.25, 0), 'mug_coffee': (0.15, 0), 'spool_wood': (0.55, 0), 'spool_thread': (0.8, 0), 'clamp_paint': (0.4, 0.1), 'clamp_steel': (0.35, 0.9),
+        'top_wood': (0.55, 0), 'top_paint': (0.4, 0), 'screwdriver_handle': (0.4, 0), 'screwdriver_steel': (0.3, 0.9), 'bolt_steel': (0.35, 0.85), 'nut_brass': (0.35, 0.85)}
 mats = {}
 for name, (rough, metal) in MATS.items():
     mt = bpy.data.materials.new(name)
     mt.use_nodes = True
     b = mt.node_tree.nodes['Principled BSDF']
     b.inputs['Roughness'].default_value, b.inputs['Metallic'].default_value = rough, metal
-    at = mt.node_tree.nodes.new('ShaderNodeAttribute')
-    at.attribute_name = 'Col'
+    at = mt.node_tree.nodes.new('ShaderNodeVertexColor')
+    at.layer_name = 'COLOR_0'
     mt.node_tree.links.new(at.outputs['Color'], b.inputs['Base Color'])
     mats[name] = mt
 
@@ -56,10 +58,38 @@ def ao(z, k=0.18, lo=0.7):  # Boden dunkler
     return lo + (1 - lo) * t * t * (3 - 2 * t)
 
 
-def part(bm, mat, col, smooth=True):
+TILE = 1.0  # Marmor: 1 UV = 1 Kachel
+CIRC = 2 * m.pi * 0.36  # feste Umfangslänge für u, damit der Massstab bei allen Radien ähnlich bleibt
+
+
+def assign_uv(bm, mode):
+    """mode 'cyl': u = Winkel * CIRC, v = z; 'box': Projektion nach Hauptachse der Normalen. Horizontale Flächen immer planar (x, y)."""
+    lay = bm.loops.layers.uv.verify()
+    for f in bm.faces:
+        n = f.normal
+        us = []
+        for lp in f.loops:
+            c = lp.vert.co
+            if abs(n.z) > 0.7:
+                uv = (c.x, c.y)
+            elif mode == 'box':
+                uv = (c.y, c.z) if abs(n.x) > abs(n.y) else (c.x, c.z)
+            else:
+                uv = (m.atan2(c.y, c.x) / (2 * m.pi) * CIRC, c.z)
+            us.append(uv)
+        if mode == 'cyl' and abs(n.z) <= 0.7:  # Naht bei +-pi schliessen
+            mx = max(u for u, _ in us)
+            us = [(u + CIRC if u < mx - CIRC / 2 else u, v) for u, v in us]
+        for lp, (u, v) in zip(f.loops, us):
+            lp[lay].uv = (u / TILE, v / TILE)
+
+
+def part(bm, mat, col, smooth=True, uv=None):
     """Fertiges Teil: Material, Farbe pro Loop (col(co, normal) -> rgb, linear), weiche/harte Kanten."""
     bm.normal_update()
-    lay = bm.loops.layers.float_color.get('Col') or bm.loops.layers.float_color.new('Col')
+    if uv:
+        assign_uv(bm, uv)
+    lay = bm.loops.layers.float_color.get('COLOR_0') or bm.loops.layers.float_color.new('COLOR_0')
     idx = list(MATS).index(mat)
     for f in bm.faces:
         f.material_index = idx
@@ -154,7 +184,7 @@ def build(name, parts):
         me.materials.append(mt)
     ob = bpy.data.objects.new(name, me)
     scene.collection.objects.link(ob)
-    me.color_attributes.active_color = me.color_attributes['Col']
+    me.color_attributes.active_color = me.color_attributes['COLOR_0']
     objs.append(ob)
     return ob
 
@@ -177,13 +207,13 @@ def column(name, H):
     shaft = lambda co, n: (W * ao(co.z) * (0.58 if m.hypot(co.x, co.y) < R - D + 0.012 else 1.0),) * 3
     z = H
     return build(name, [
-        part(box(0.9, 0.9, 0.12, bevel=0.025, nobottom=True), 'wood_column', wood()),
-        part(lathe([(0, 0.12), (0.43, 0.12), (0.43, 0.17), (0.39, 0.22), (0.39, 0.25), (0, 0.25)], 14), 'wood_column', wood()),
-        part(lathe([(0, 0.25), (0.37, 0.25), (0.36, 0.30), (0, 0.30)], 14), 'wood_column', wood(0.8)),
-        part(prism(flutes(R, D), FLY, FLY + SH, (False, False)), 'wood_column', shaft, smooth=False),
-        part(lathe([(0, z - 0.42), (0.35, z - 0.42), (0.35, z - 0.37), (0.33, z - 0.35), (0, z - 0.35)], 14), 'wood_column', wood(0.8)),
-        part(lathe([(0, z - 0.35), (0.33, z - 0.35), (0.34, z - 0.30), (0.40, z - 0.19), (0.44, z - 0.10), (0, z - 0.10)], 14), 'wood_column', wood()),
-        part(box(0.92, 0.92, 0.10, bevel=0.02, z0=z - 0.10, nobottom=True), 'wood_column', wood(0.88)),
+        part(box(0.9, 0.9, 0.12, bevel=0.025, nobottom=True), 'wood_column', wood(), uv='box'),
+        part(lathe([(0, 0.12), (0.43, 0.12), (0.43, 0.17), (0.39, 0.22), (0.39, 0.25), (0, 0.25)], 14), 'wood_column', wood(), uv='cyl'),
+        part(lathe([(0, 0.25), (0.37, 0.25), (0.36, 0.30), (0, 0.30)], 14), 'wood_column', wood(0.8), uv='cyl'),
+        part(prism(flutes(R, D), FLY, FLY + SH, (False, False)), 'wood_column', shaft, smooth=False, uv='cyl'),
+        part(lathe([(0, z - 0.42), (0.35, z - 0.42), (0.35, z - 0.37), (0.33, z - 0.35), (0, z - 0.35)], 14), 'wood_column', wood(0.8), uv='cyl'),
+        part(lathe([(0, z - 0.35), (0.33, z - 0.35), (0.34, z - 0.30), (0.40, z - 0.19), (0.44, z - 0.10), (0, z - 0.10)], 14), 'wood_column', wood(), uv='cyl'),
+        part(box(0.92, 0.92, 0.10, bevel=0.02, z0=z - 0.10, nobottom=True), 'wood_column', wood(0.88), uv='box'),
     ])
 
 
@@ -203,15 +233,6 @@ def pencil():
         xform(b, Matrix.Translation((0, 0, 0.086)))  # Ferrule (r 0.086) liegt auf
     # Col-Farbe nach dem Drehen: AO über z (Boden dunkler)
     return build('prop_pencil', parts)
-
-
-def eraser():
-    pink = lambda co, n: tuple(c * ao(co.z, 0.1, 0.78) for c in lin(0xf08aa6))
-    stripe = lambda co, n: (lin(0xf2f2ee) if abs(co.y) < 0.05 and n.z > 0.5 else lin(0x2f5fb8)) if n.z > 0.5 else lin(0x2f5fb8)
-    return build('prop_eraser', [
-        part(box(0.64, 0.30, 0.2, bevel=0.03, seg=2), 'eraser_pink', pink),
-        part(box(0.34, 0.315, 0.215, bevel=0.012, seg=1, dx=0.0), 'eraser_sleeve', stripe),
-    ])
 
 
 def tape_roll():
@@ -261,30 +282,6 @@ def mug():
                               part(hb, 'mug_ceramic', lambda co, n: lin(0x2d7f8c))])
 
 
-def dice():
-    s = 0.42
-    ivory = lambda co, n: tuple(c * ao(co.z, 0.08, 0.78) for c in lin(0xf1ead6))
-    faces = {(0, 0, 1): 5, (0, 0, -1): 2, (1, 0, 0): 3, (-1, 0, 0): 4, (0, 1, 0): 1, (0, -1, 0): 6}
-    lay = {1: [(0, 0)], 2: [(-1, -1), (1, 1)], 3: [(-1, -1), (0, 0), (1, 1)], 4: [(-1, -1), (-1, 1), (1, -1), (1, 1)],
-           5: [(-1, -1), (-1, 1), (1, -1), (1, 1), (0, 0)], 6: [(-1, -1), (-1, 0), (-1, 1), (1, -1), (1, 0), (1, 1)]}
-    parts = [part(box(s, s, s, bevel=0.05, seg=3), 'dice_ivory', ivory)]
-    pb = []
-    for nrm, k in faces.items():
-        nv = Vector(nrm)
-        u = Vector((0, 0, 1)).cross(nv) if abs(nv.z) < 0.5 else Vector((1, 0, 0))
-        v = nv.cross(u)
-        for a, b in lay[k]:
-            c = Vector((0, 0, s / 2)) + nv * (s / 2 - 0.004) + u * a * 0.11 + v * b * 0.11
-            p = lathe([(0, 0.0), (0.04, 0.0), (0.04, 0.012), (0, 0.012)], 6)
-            q = Matrix.Translation(c) @ nv.to_track_quat('Z', 'Y').to_matrix().to_4x4()
-            pb.append(xform(p, q))
-    parts.append(part(merge(pb), 'dice_pips', lambda co, n: lin(0x1a1a1c), smooth=False))
-    for b in parts:
-        xform(b, Matrix.Translation((0, 0, 0.008)) @ Matrix.Rotation(m.radians(20), 4, 'Z'))  # Pips unten stehen 0.008 über
-    # Würfel steht auf z=0: Translation, Pips wurden um s/2 angehoben
-    return build('prop_dice', parts)
-
-
 def spool():
     wood = lambda co, n: tuple(c * ao(co.z, 0.08, 0.8) for c in lin(0xc9985a))
     thread = lambda co, n: tuple(c * (0.85 + 0.15 * m.sin(co.z * 120)) for c in lin(0xc2332f))
@@ -315,9 +312,73 @@ def clamp():
     ])
 
 
+def settle(parts):
+    """Teile so heben, dass der tiefste Punkt auf z = 0 liegt."""
+    z0 = min(v.co.z for b in parts for v in b.verts)
+    for b in parts:
+        xform(b, Matrix.Translation((0, 0, -z0)))
+    return parts
+
+
+def top():
+    """Holz-Kreisel: Spitze, bunt gebänderter Kegel, Rand, Stiel mit Knauf. Ø 0.54, Höhe 0.58."""
+    wood = lambda co, n: tuple(c * ao(co.z, 0.06, 0.8) for c in lin(0xd9a566))
+    flat = lambda h: (lambda co, n: lin(h))
+    cone = lambda z: 0.07 + (z - 0.04) * 1.125  # Kegelradius bei Höhe z (0.04..0.20)
+    band = lambda z0, z1: [(cone(z0), z0), (cone(z1), z1)]
+    return build('prop_top', [
+        part(lathe([(0, 0), (0.03, 0.005), (0.07, 0.04), (cone(0.09), 0.09)], 16), 'top_wood', wood),
+        part(lathe(band(0.09, 0.14), 16), 'top_paint', flat(0xd23a2f)),
+        part(lathe(band(0.14, 0.20), 16), 'top_paint', flat(0xf0e6c8)),
+        part(lathe([(cone(0.20), 0.20), (0.27, 0.23), (0.265, 0.27), (0.24, 0.29), (0, 0.29)], 16), 'top_paint', flat(0x2f5fb8)),
+        part(lathe([(0, 0.29), (0.05, 0.29), (0.05, 0.50), (0.075, 0.52), (0.075, 0.55), (0.05, 0.58), (0, 0.58)], 12), 'top_wood', wood),
+    ])
+
+
+def screwdriver():
+    """Schraubendreher, liegt entlang +X (Länge 1.55, Griff Ø 0.23), Spitze leicht abgesenkt."""
+    grip = lambda co, n: tuple(c * ao(co.z, 0.05, 0.8) for c in lin(0xe0702a))
+    ridge = [(0, 0), (0.07, 0), (0.1, 0.03), (0.115, 0.08)]
+    for i in range(6):  # Griffrillen
+        z = 0.14 + i * 0.07
+        ridge += [(0.12, z), (0.105, z + 0.035)]
+    ridge += [(0.115, 0.58), (0.09, 0.62)]
+    steel = lambda co, n: lin(0xb0b4ba)
+    parts = [
+        part(lathe(ridge + [(0, 0.62)], 14), 'screwdriver_handle', grip),
+        part(lathe([(0, 0.62), (0.07, 0.62), (0.07, 0.70), (0.03, 0.70), (0.03, 1.44), (0.035, 1.50), (0.018, 1.55), (0, 1.55)], 10), 'screwdriver_steel', steel),
+    ]
+    for b in parts:
+        xform(b, Matrix.Rotation(m.radians(90 - 3.8), 4, 'Y') @ Matrix.Translation((0, 0, -0.775)))
+    settle(parts)
+    return build('prop_screwdriver', parts)
+
+
+def bolt():
+    """Sechskantschraube mit halb aufgedrehter Messingmutter, steht auf dem Kopf: Fussabdruck 0.40, Höhe 0.72."""
+    steel = lambda co, n: tuple(c * ao(co.z, 0.06, 0.8) for c in lin(0x9aa0a8))
+    brass = lambda co, n: tuple(c * (0.85 + 0.15 * min(1.0, max(0.0, (co.z - 0.30) / 0.12))) for c in lin(0xc9a13a))
+    hexr = lambda af: af / m.sqrt(3)
+    h = prism(circle(hexr(0.34), 6), 0, 0.14)
+    bmesh.ops.bevel(h, geom=h.edges[:], offset=0.014, segments=1, affect='EDGES')
+    nut = prism(circle(hexr(0.30), 6), 0.30, 0.43)
+    bmesh.ops.bevel(nut, geom=nut.edges[:], offset=0.014, segments=1, affect='EDGES')
+    prof = [(0, 0.14), (0.058, 0.14)]
+    z = 0.14
+    for _ in range(6):  # Gewinde: 6 Zähne
+        prof += [(0.058, z), (0.072, z + 0.02), (0.072, z + 0.034), (0.058, z + 0.054)]
+        z += 0.08
+    prof += [(0.058, 0.64), (0.04, 0.70), (0, 0.72)]
+    return build('prop_bolt', [
+        part(h, 'bolt_steel', steel, smooth=False),
+        part(lathe(prof, 10), 'bolt_steel', steel),
+        part(nut, 'nut_brass', brass, smooth=False),
+    ])
+
+
 for nm, H in (('prop_column_s', 1.2), ('prop_column_m', 1.8), ('prop_column_l', 2.4)):
     column(nm, H)
-for fn in (pencil, eraser, tape_roll, ruler, mug, dice, spool, clamp):
+for fn in (pencil, tape_roll, ruler, mug, spool, clamp, top, screwdriver, bolt):
     fn()
 
 # ---------- Export ----------
@@ -336,8 +397,7 @@ for o in objs:
 print('props', OUT, os.path.getsize(OUT), 'bytes')
 
 # nur Vorschau: Objekte nebeneinander (der Export ist schon geschrieben)
-POS = {'prop_column_s': (0, 0), 'prop_column_m': (1.5, 0), 'prop_column_l': (3.0, 0), 'prop_pencil': (1.5, -2.2), 'prop_eraser': (5.0, 0),
-       'prop_tape_roll': (6.5, 0), 'prop_ruler': (1.5, -3.4), 'prop_mug': (5.0, -1.5), 'prop_dice': (6.5, -1.5), 'prop_spool': (7.5, -1.5),
-       'prop_clamp': (8.6, 0)}
+POS = {'prop_column_s': (0, 0), 'prop_column_m': (1.5, 0), 'prop_column_l': (3.0, 0), 'prop_pencil': (1.5, -2.2), 'prop_tape_roll': (6.5, 0), 'prop_ruler': (1.5, -3.4), 'prop_mug': (5.0, -1.5), 'prop_spool': (7.5, -1.5),
+       'prop_clamp': (8.6, 0), 'prop_top': (6.5, -1.5), 'prop_screwdriver': (5.0, -3.0), 'prop_bolt': (8.6, -1.5)}
 for o in objs:
     o.location.x, o.location.y = POS[o.name]

@@ -14,6 +14,9 @@ import mapleRough from '../../assets/tanks/tex/maple_rough.jpg?url';
 import oakDiff from '../../assets/tanks/tex/oak_diff.jpg?url';
 import oakNor from '../../assets/tanks/tex/oak_nor.jpg?url';
 import oakRough from '../../assets/tanks/tex/oak_rough.jpg?url';
+import marbleDiff from '../../assets/tanks/tex/marble_diff.jpg?url';
+import marbleNor from '../../assets/tanks/tex/marble_nor.jpg?url';
+import marbleRough from '../../assets/tanks/tex/marble_rough.jpg?url';
 
 type THREE = typeof THREE_NS;
 /** Nodes `carton_<name>` every carton.glb must have, and extra ones that are used when the file has them (their weight in the mix is in theme.ts: CARTON.singles / CARTON.pairs). */
@@ -36,6 +39,8 @@ export type Assets = {
   /** Studio environment, equirectangular (give it to PMREMGenerator.fromEquirectangular). */
   hdr: THREE_NS.DataTexture;
   wood: { floor: WoodSet; maple: WoodSet; oak: WoodSet };
+  /** The marble of the table columns (Poly Haven marble_rock_02; same set layout as the wood: colour sRGB, normal GL, roughness grey), repeating. */
+  marble: WoodSet;
 };
 
 let cache: Promise<Assets> | null = null;
@@ -53,10 +58,10 @@ async function load(THREE: THREE): Promise<Assets> {
     for (const t of [map, normal, r]) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; }
     return { map, normal, rough: r };
   };
-  const [gltf, blocksGltf, propsGltf, hdr, floor, maple, oak] = await Promise.all([
+  const [gltf, blocksGltf, propsGltf, hdr, floor, maple, oak, marble] = await Promise.all([
     new GLTFLoader().loadAsync(cartonUrl), new GLTFLoader().loadAsync(blocksUrl), new GLTFLoader().loadAsync(propsUrl).catch((e) => { console.warn(e); return null; }),
     new RGBELoader().loadAsync(hdrUrl),
-    wood(floorDiff, floorNor, floorRough), wood(mapleDiff, mapleNor, mapleRough), wood(oakDiff, oakNor, oakRough),
+    wood(floorDiff, floorNor, floorRough), wood(mapleDiff, mapleNor, mapleRough), wood(oakDiff, oakNor, oakRough), wood(marbleDiff, marbleNor, marbleRough),
   ]);
   hdr.mapping = THREE.EquirectangularReflectionMapping;
 
@@ -106,5 +111,5 @@ async function load(THREE: THREE): Promise<Assets> {
     while (root.parent && root.parent !== propsGltf!.scene) root = root.parent;
     (props[root.name] ??= []).push({ geo: m.geometry.clone().applyMatrix4(m.matrixWorld), mat: m.material as THREE_NS.MeshStandardMaterial });
   });
-  return { carton: { variants, materials }, blocks, props, hdr, wood: { floor, maple, oak } };
+  return { carton: { variants, materials }, blocks, props, hdr, wood: { floor, maple, oak }, marble };
 }
