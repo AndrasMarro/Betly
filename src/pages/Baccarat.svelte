@@ -2,12 +2,13 @@
   import DeckSelect from '../components/DeckSelect.svelte';
   import { FULL } from '../lib/decks';
   import { cubicOut } from 'svelte/easing';
+  import { onDestroy } from 'svelte';
   import CardView from '../components/Card.svelte';
   import HowTo from '../components/HowTo.svelte';
   import ChipTray from '../components/ChipTray.svelte';
   import { coup, payout, points, type BetKey, type Coup } from '../games/baccarat';
   import { newShoe, type Card } from '../lib/cards';
-  import { wallet, settle, fmt } from '../lib/state.svelte';
+  import { wallet, settle, stake, fmt } from '../lib/state.svelte';
   import { chipOf, short } from '../lib/chips';
   import { sfx } from '../lib/sfx';
   import { drop, pop } from '../lib/motion';
@@ -25,6 +26,8 @@
   let won = $state(0);
   let history = $state<('player' | 'banker' | 'tie')[]>([]);
   const total = $derived(Object.values(bets).reduce((a, b) => a + b, 0));
+  let alive = true; // a deal left mid-way must not pay out on another page (the stake is forfeited)
+  onDestroy(() => (alive = false));
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, matchMedia('(prefers-reduced-motion: reduce)').matches ? 50 : ms));
 
   function add(k: BetKey) {
@@ -49,7 +52,9 @@
   async function deal() {
     if (!total || phase === 'deal' || total > wallet.balance) return;
     if (shoe.length < 30) { shoe = newShoe(8); sfx('shuffle'); await sleep(900); }
+    if ((phase as string) === 'deal' || total > wallet.balance) return; // a second click during the shuffle
     phase = 'deal';
+    stake(total);
     pCards = []; bCards = []; result = null; won = 0;
     const c = coup(() => shoe.pop()!);
     // deal P, B, P, B face down, then reveal; third cards come afterwards
@@ -64,10 +69,11 @@
     for (let i = 0; i < 2; i++) { pCards[i] = c.player[i]; sfx('card'); await sleep(320); bCards[i] = c.banker[i]; sfx('card'); await sleep(320); }
     if (c.player[2]) { await sleep(350); pCards.push(c.player[2]); sfx('card'); await sleep(520); }
     if (c.banker[2]) { await sleep(350); bCards.push(c.banker[2]); sfx('card'); await sleep(520); }
+    if (!alive) return;
     result = c;
     const back = (Object.keys(bets) as BetKey[]).reduce((s, k) => s + payout(k, bets[k], c), 0);
     won = back;
-    settle(back - total, back);
+    settle(back, back);
     sfx(back > total ? (back >= total * 5 ? 'big' : 'win') : back === total ? 'stop' : 'lose');
     history = [...history, c.winner].slice(-120);
     last = { ...bets };
@@ -155,7 +161,7 @@
   </div>
 
   <div class="dock panel">
-    <ChipTray bind:value={chip} max={Math.max(1, wallet.balance - total)} />
+    <ChipTray bind:value={chip} max={Math.max(1, wallet.balance - (phase === 'deal' ? 0 : total))} />
     <div class="actions">
       <button class="btn sm ghost" onclick={undo} disabled={phase === 'deal' || !undoStack.length}>{t('bet.undo')}</button>
       <button class="btn sm ghost" onclick={clear} disabled={phase === 'deal' || !total}>{t('bet.clear')}</button>

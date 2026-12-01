@@ -41,9 +41,9 @@ Reine Glücksspiele (Rocket, Plinko, Mines, Tower …) haben keinen Geschicklich
   - `delete_me()` löscht das Konto, alles andere fällt per `cascade` mit.
 - **Multiplayer** (`src/lib/net.svelte.ts`): Supabase Realtime, Broadcast-Kanal `betly-<spiel>-<code>` plus Presence. Der Browser des Hosts ist die Autorität. Keine Tabellen.
 - **Credits** (`src/lib/state.svelte.ts`): `wallet = { balance, lastBonus, biggestWin, rounds }` im `localStorage`, gegen Handbearbeitung mit Prüfsumme und Salz pro Browser versiegelt. Start 10 000, Bonus 1 000 alle 15 min (unter 100 sofort 5 000). Zwei Buchungsarten:
-  - `stake()` bucht den Einsatz vorab ab. So arbeiten 20 Seiten: Cases, HiLo, CoinFlip, Plinko, Hop, Keno, ThreeCard, Balloon, Scratch, Jass, Cups, Derby, Dice, Poker, Durak, Mines, Lotto, Tower, LuckWheel und Minesweeper.
-  - `settle(net)` rechnet erst am Ende ab, Einsatz eingeschlossen. So arbeiten 15 Seiten: Blackjack, Baccarat, Roulette, Rocket, Slots, Crossy, Snake, 2048, Tetris, Memory, Ships, Words, Slf, Doodle und Tanks.
-  - **Lücke:** Wer bei diesen 15 mitten in der Runde die Seite verlässt, verliert nichts. Genau das soll das Transaktionsbuch (Abschnitt 2) schliessen.
+  - `stake()` (in manchen Seiten als `takeStake` importiert) bucht den Einsatz vorab ab, `settle(back, back)` zahlt am Ende aus. So arbeiten fast alle Seiten.
+  - Nur `settle(back - einsatz, back)` am Ende, ohne Vorab-Buchung: **Blackjack, Baccarat, Roulette, Rocket, Slots**. Tetris zahlt nur Gewinne aus und hat keinen Einsatz.
+  - **Lücke:** Wer bei diesen 5 mitten in der Runde die Seite verlässt (z. B. während die Walzen drehen), verliert nichts. Genau das soll das Transaktionsbuch (Abschnitt 2) schliessen.
 
 ### 1.3 Folgerung
 
@@ -123,7 +123,7 @@ Funktionen (alle `security definer`, `search_path = ''`, Zeile in `wallets` mit 
 | `claim_bonus()` | Server-Uhr statt Browser-Uhr. |
 | Aufräum-Job (`pg_cron`, alle 10 min) | Offene Runden, die älter als das Zeitlimit des Spiels sind (z. B. 30 min, Panzer 2 h), werden `forfeit`. |
 
-**«Wer geht, verliert den Einsatz»:** Die 15 `settle`-Seiten werden auf «Einsatz vorab» umgebaut. Das ist eine bewusst verlangte Mechanik-Änderung. Verlassen, Neuladen oder Tab schliessen lässt die Runde offen, der Aufräum-Job oder die nächste Runde verfällt sie. Ein Hinweis beim Verlassen («Laufende Runde: Einsatz verfällt») ist Pflicht.
+**«Wer geht, verliert den Einsatz»:** Die 5 Seiten ohne Vorab-Buchung werden auf «Einsatz vorab» umgebaut. Das ist eine bewusst verlangte Mechanik-Änderung. Verlassen, Neuladen oder Tab schliessen lässt die Runde offen, der Aufräum-Job oder die nächste Runde verfällt sie. Ein Hinweis beim Verlassen («Laufende Runde: Einsatz verfällt») ist Pflicht.
 
 **Schnelle Anzeige trotz Server:** Der Client bucht sofort lokal (wie heute) und ruft die Funktion im Hintergrund auf. Antwortet der Server mit Fehler, setzt er auf den Serverstand zurück. `localStorage` bleibt nur Zwischenspeicher. Der `betly:wallet`-Eintrag in `saves` fällt weg.
 
@@ -443,7 +443,7 @@ Ein «Tag» entspricht einem Arbeitstag mit der Agenten-Aufteilung aus `CLAUDE.m
 
 | Phase | Inhalt | Aufwand | Version |
 |---|---|---|---|
-| **0** | Einsatz vorab bei den 15 `settle`-Seiten, Warnung beim Verlassen. Noch lokal, schliesst die Lücke sofort. | 1–2 Tage | v2.48 |
+| **0** | Einsatz vorab bei Blackjack, Baccarat, Roulette, Rocket und Slots, Warnung beim Verlassen. Noch lokal, schliesst die Lücke sofort. | 1 Tag | v2.48 |
 | **1** | Anonyme Gäste, `profiles` mit Freundescode und Namensprüfung, `runs`, `best_scores`, `start_run`/`finish_run`, Server-Seed in Tetris, 2048, Snake, Crossy, Minesweeper, Memory und Panzer. Ranglisten-UI (Pokal im Spiel, `#/ranks`). Zuerst nur Plausibilität, Status `verified` nach Grenzen. Datenschutz-Text. | 4–5 Tage | v2.49 |
 | **2** | Replay-Aufnahme und Prüfer als GitHub Action. Reihenfolge nach Aufwand: 2048, Snake, Memory, Minesweeper (zusammen 2 Tage) → Tetris, Crossy mit festem Zeitschritt (2–3 Tage) → Panzer mit Prüfwerten (4–6 Tage). Ab hier ist der Status `verified` echt. | 8–11 Tage | v2.50–2.52 |
 | **3** | Wochen- und Tagesbretter, Archiv, Freundesliste und Freundes-Rangliste, Lobby-Streifen, Melden und Bann. | 2–3 Tage | v2.53 |

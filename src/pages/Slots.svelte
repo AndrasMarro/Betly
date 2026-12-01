@@ -18,7 +18,7 @@
   const today = MACHINES.find((x) => x.id === dailySlot());
   // the joker of the Russian Atlas deck, for every deck until the others have their own
   import JOKER from '../assets/jass/ru/joker-red.webp';
-  import { wallet, settle, fmt, settings } from '../lib/state.svelte';
+  import { wallet, settle, stake, fmt, settings } from '../lib/state.svelte';
   import { sfx } from '../lib/sfx';
   import { t } from '../lib/i18n';
 
@@ -77,7 +77,7 @@
     if (!free && wallet.balance < cost) { autoLeft = 0; return; }
     spinning = true;
     wins = []; win = 0;
-    if (free) freeLeft--;
+    if (free) freeLeft--; else stake(cost);
     sfx('spin');
     const grid = spinGrid(m, reelStrips);
     const durs = grid.map((_, i) => (turbo ? 380 + i * 120 : 900 + i * 260));
@@ -104,7 +104,7 @@
     const mult = free ? m.scatter!.mult : 1;
     win = res.total * mult;
     wins = res.wins;
-    settle(win - (free ? 0 : cost), win);
+    settle(win, win);
     if (res.free) freeLeft += res.free;
     if (win > 0) sfx(win >= cost * 10 ? 'big' : 'win');
     spinning = false;

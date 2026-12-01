@@ -8,7 +8,7 @@
   import RoomBar from '../components/RoomBar.svelte';
   import { WHEEL, OUTSIDE, color, spotAt, betOf, payout, numAt, type Bet } from '../games/roulette';
   import { Room } from '../lib/net.svelte';
-  import { settings, wallet, settle, fmt } from '../lib/state.svelte';
+  import { settings, wallet, settle, stake as takeStake, fmt } from '../lib/state.svelte';
   import { chipOf, short } from '../lib/chips';
   import { sfx, rolling } from '../lib/sfx';
   import { drop, pop } from '../lib/motion';
@@ -294,12 +294,13 @@
   /** Every client animates the spin and settles its own bets. */
   async function run(result: number) {
     lastWin = null;
-    await animate(result);
     const mine = $state.snapshot(bets);
+    if (mine.length) takeStake(stake);
+    await animate(result);
     const back = mine.reduce((s, b) => s + payout(b, result, partage), 0);
     myNet = mine.length ? back - stake : null;
     if (mine.length) {
-      settle(back - stake, back);
+      settle(back, back);
       lastBets = mine;
       lastWin = back;
       sfx(back >= stake * 10 && back > 0 ? 'big' : back > 0 ? 'win' : 'lose');

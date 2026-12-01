@@ -15,7 +15,7 @@
   import { advise } from '../games/strategy';
   import { newShoe } from '../lib/cards';
   import { Room } from '../lib/net.svelte';
-  import { settings, wallet, settle, fmt } from '../lib/state.svelte';
+  import { settings, wallet, settle, stake, risk, fmt } from '../lib/state.svelte';
   import { chipOf, short } from '../lib/chips';
   import { sfx } from '../lib/sfx';
   import { drop, pop } from '../lib/motion';
@@ -124,7 +124,17 @@
   });
 
   const myExposure = $derived(exposure(st, room.myId));
-  const free = $derived(wallet.balance - myExposure);
+  // part of myExposure already taken off the balance this round (deal, double, split, insurance)
+  let staked = $state(0);
+  const free = $derived(wallet.balance - (myExposure - staked));
+  $effect(() => {
+    // back to betting without a booking (e.g. a fresh table after switching rooms): the stake is forfeited
+    if (st.phase === 'bet') untrack(() => { if (staked) risk.amt = 0; staked = 0; });
+    else if (!betting && myExposure > staked) {
+      const add = Math.min(myExposure - staked, untrack(() => wallet.balance));
+      untrack(() => { if (add > 0) { stake(add); staked += add; } });
+    }
+  });
 
   const sit = (i: number) => room.send({ t: 'sit', seat: i, name: settings.name });
   const leaveSeat = (i: number) => room.send({ t: 'leave', seat: i });
@@ -234,11 +244,14 @@
     if (st.phase !== 'done' || st.round === booked) return;
     booked = st.round;
     untrack(() => {
+      const taken = staked;
+      staked = 0;
       const seats = st.seats.filter((s) => s.owner === room.myId && s.hands.length);
-      if (!seats.length) return;
+      if (!seats.length) { if (taken) risk.amt = 0; return; }
       const net = seats.reduce((a, s) => a + s.net, 0);
-      const back = seats.reduce((a, s) => a + s.hands.reduce((x, h) => x + (h.payout ?? 0), 0), 0);
-      settle(net, back);
+      const back = Math.max(0, Math.round((net + taken) * 100) / 100); // all that comes back, insurance included
+      const won = seats.reduce((a, s) => a + s.hands.reduce((x, h) => x + (h.payout ?? 0), 0), 0); // as before: hands only
+      settle(back, won);
       sfx(seats.some((s) => s.hands.some((h) => h.result === 'bj')) ? 'big' : net > 0 ? 'win' : net < 0 ? 'lose' : 'stop');
     });
   });

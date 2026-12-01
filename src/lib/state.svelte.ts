@@ -86,6 +86,10 @@ $effect.root(() => {
   });
 });
 
+// stake taken but round not yet settled (warns before leaving mid-round)
+// ponytail: credit() mid-round clears the warning too; per-round tracking comes with open_round in phase 4
+export const risk = $state({ amt: 0 });
+
 /** Apply the net result of a finished round (stake already included). The game of the day adds a bonus on payouts. */
 export function settle(net: number, won = 0) {
   if (!Number.isFinite(net) || !Number.isFinite(won) || won < 0) throw new Error('invalid result');
@@ -99,6 +103,7 @@ export function settle(net: number, won = 0) {
   }
   wallet.balance = Math.max(0, Math.round((wallet.balance + net) * 100) / 100);
   wallet.rounds++;
+  risk.amt = 0;
   if (won > wallet.biggestWin) wallet.biggestWin = won;
 }
 
@@ -107,12 +112,14 @@ export function stake(amt: number) {
   // a stake must be a real, positive amount you can afford; anything else stops the round
   if (!Number.isFinite(amt) || amt <= 0 || amt > wallet.balance + 1e-9) throw new Error('invalid stake');
   wallet.balance = Math.round((wallet.balance - amt) * 100) / 100;
+  risk.amt += amt;
 }
 
 /** Return chips to the balance (e.g. cashing out a poker stack). */
 export function credit(amt: number) {
   if (!Number.isFinite(amt) || amt < 0) throw new Error('invalid credit');
   wallet.balance = Math.round((wallet.balance + amt) * 100) / 100;
+  risk.amt = 0;
 }
 
 export const bonusReadyIn = (now: number) =>

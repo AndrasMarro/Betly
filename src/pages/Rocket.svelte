@@ -7,7 +7,7 @@
   import Sprite from '../components/Sprite.svelte';
   import { multAt, secAt, crashStep, bustAtStart } from '../games/arcade';
   import { Room } from '../lib/net.svelte';
-  import { settings, wallet, settle, fmt } from '../lib/state.svelte';
+  import { settings, wallet, settle, stake, risk, fmt } from '../lib/state.svelte';
   import { short } from '../lib/chips';
   import { sfx, engine } from '../lib/sfx';
   import { t } from '../lib/i18n';
@@ -152,16 +152,33 @@
   });
   const cashout = () => { if (me && !me.cash && share.phase === 'fly') room.send({ t: 'cash', m: live }); };
 
-  // book my result once per round
-  let booked = 0;
+  // take my stake once per round as soon as bets close (also covers a round that busts at once)
+  // a round is keyed by room and role too, so round numbers of another table never match
+  const roundKey = () => `${room.code}|${room.role}|${share.round}`;
+  let staked = '';
   $effect(() => {
-    if (share.phase !== 'boom' || share.round === booked) return;
-    booked = share.round;
+    const k = roundKey();
+    if (share.phase === 'bet' || k === staked) return;
+    untrack(() => { if (me) { staked = k; stake(me.bet); } });
+  });
+
+  // book my result once per round
+  let booked = '';
+  $effect(() => {
+    const k = roundKey();
+    if (share.phase !== 'boom' || k === booked) return;
+    booked = k;
     untrack(() => {
-      if (!me) return;
+      if (staked !== k) return;
+      if (!me) { risk.amt = 0; return; } // my bet vanished with the table: forfeited
       const back = me.cash ? Math.round(me.bet * me.cash * 100) / 100 : 0;
-      settle(back - me.bet, back);
+      settle(back, back);
     });
+  });
+  // switching table mid-flight: that round will never be booked here, so the stake is forfeited
+  $effect(() => {
+    const where = `${room.code}|${room.role}|`;
+    untrack(() => { if (staked && staked !== booked && !staked.startsWith(where)) { booked = staked; risk.amt = 0; } });
   });
   let cashedSeen = 0;
   $effect(() => {

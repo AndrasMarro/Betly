@@ -2,7 +2,7 @@
   import { fade } from 'svelte/transition';
   import Dialogs from './components/Dialogs.svelte';
   import Search from './components/Search.svelte';
-  import { settings, wallet, ui, fmt, bonusReadyIn, askName, tampered } from './lib/state.svelte';
+  import { settings, wallet, ui, fmt, bonusReadyIn, askName, tampered, risk } from './lib/state.svelte';
   let tamperNote = $state(tampered);
   import { t } from './lib/i18n';
   import { byId } from './lib/games';
@@ -62,6 +62,8 @@
   };
   import Home from './pages/Home.svelte';
 
+  let forfeit = $state(false);
+
   function onhash() {
     // in-page anchors (#games) are not routes
     if (location.hash && !location.hash.startsWith('#/')) {
@@ -71,7 +73,14 @@
     }
     const prev = hash.split('?')[0];
     hash = location.hash;
-    if (prev !== hash.split('?')[0]) { scrollTo(0, 0); visit(hash.slice(2).split(/[?/]/)[0]); }
+    if (prev === hash.split('?')[0]) return; // same page, only the query changed
+    if (risk.amt > 0) {
+      risk.amt = 0;
+      forfeit = true;
+      setTimeout(() => (forfeit = false), 3000);
+    }
+    scrollTo(0, 0);
+    visit(hash.slice(2).split(/[?/]/)[0]);
   }
 
   let now = $state(Date.now());
@@ -97,7 +106,9 @@
   $effect(() => setVolumes(settings.sfxVol, settings.musicVol));
 </script>
 
-<svelte:window onhashchange={onhash} />
+<svelte:window onhashchange={onhash} onbeforeunload={(e) => { if (risk.amt > 0) e.preventDefault(); }} />
+
+{#if forfeit}<div class="toast" role="status" aria-live="polite" transition:fade>{t('round.forfeit')}</div>{/if}
 
 <nav class="nav">
   <div class="wrap row">
@@ -213,6 +224,7 @@
     background: var(--surface); font-size: 0.9rem; font-weight: 600;
   }
   .balance { position: relative; }
+  .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 100; max-width: calc(100vw - 32px); padding: 10px 16px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line-2); font-size: 0.9rem; text-align: center; pointer-events: none; }
   .dflash { position: absolute; right: 8px; top: calc(100% + 6px); padding: 3px 8px; border-radius: 999px; background: var(--gold); color: #1d1505; font-size: 0.72rem; white-space: nowrap; pointer-events: none; animation: dflash 2.4s var(--ease-snap) forwards; }
   @keyframes dflash { 0% { opacity: 0; transform: translateY(-6px); } 12% { opacity: 1; transform: none; } 80% { opacity: 1; } 100% { opacity: 0; transform: translateY(4px); } }
   .plus { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: var(--surface-2); font-size: 1.1rem; position: relative; }
