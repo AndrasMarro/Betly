@@ -55,7 +55,7 @@
 <dialog bind:this={acct} onclose={() => (ui.account = false)} onclick={(e) => e.target === acct && (ui.account = false)}>
   <div class="dlg">
     <header><h2>{t('acc.title')}</h2><button class="btn icon sm ghost" onclick={() => (ui.account = false)} aria-label={t('close')}>×</button></header>
-    {#if account.user}
+    {#if account.user && !account.user.guest}
       <div class="who">
         {#if account.user.avatar}<img src={account.user.avatar} alt="" referrerpolicy="no-referrer" />{/if}
         <div><strong>{account.user.name ?? settings.name}</strong><span class="small muted">{account.user.email}</span></div>

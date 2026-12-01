@@ -23,6 +23,10 @@
   import { board as drawBoard, block, well, preview } from '../games/tetrisDraw';
   import { settle, fmt, settings } from '../lib/state.svelte';
   import { sfx } from '../lib/sfx';
+  import RankBadge from '../components/RankBadge.svelte';
+  import RankNote from '../components/RankNote.svelte';
+  import { startRun, submitRun, type Run, type Outcome } from '../lib/ranks.svelte';
+  import { boardFor } from '../games/ranks';
 
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
   const S = 30; // cell size of the main well in canvas pixels
@@ -39,6 +43,10 @@
   let g: T.Game | null = null; // my game; mutated every frame, so not reactive
   const ui = $state({ score: 0, lines: 0, level: 1, pending: 0, earned: 0, hold: null as T.Kind | null });
   let flash: { rows: number[]; t: number } | null = null;
+  let run: Run | null = null; // ranked run of the classic round, null = not ranked
+  let starting = $state(false); // waiting for the server's seed
+  let rres = $state<Outcome>(null);
+  let rec = $state(false);
   let paidOut = $state(0); // coins paid at the end of the last game
   let mainCv: HTMLCanvasElement, nextCv: HTMLCanvasElement, holdCv: HTMLCanvasElement;
 
@@ -145,9 +153,14 @@
     countTimer = setTimeout(tick, 650);
   }
   let countTimer: ReturnType<typeof setTimeout> | undefined;
-  function startClassic() {
-    if (phase === 'play' || phase === 'count') return;
-    begin(Math.floor(Math.random() * 2 ** 31), startLevel);
+  async function startClassic() {
+    if (phase === 'play' || phase === 'count' || starting) return;
+    starting = true;
+    const b = boardFor('tetris', { bots: 0, level: startLevel });
+    run = b ? await startRun(b) : null;
+    starting = false;
+    rres = null;
+    begin(run ? run.seed : Math.floor(Math.random() * 2 ** 31), startLevel);
   }
   function startVersus() {
     if (!isHost || share.phase === 'count' || share.phase === 'play') return;
@@ -171,8 +184,9 @@
   function gameOver() {
     phase = 'over';
     sfx('lose');
+    rec = ui.score > best;
     best = Math.max(best, ui.score);
-    if (mode === 'classic') payCoins();
+    if (mode === 'classic') { payCoins(); const r = run; run = null; submitRun(r, ui.score, (o) => (rres = o)); }
     else {
       sendBoard(true);
       if (isHost) { const me = share.players.find((p) => p.id === room.myId); if (me && me.alive) eliminate(me); }
@@ -366,6 +380,7 @@
       <h1>Tetris</h1>
       <span class="eyebrow">{mode === 'classic' ? L('Klassisch · Coins pro Linie', 'Classic · coins per line') : L('Versus · Linien rauf zum Gegner', 'Versus · send lines up')}</span>
       <HowTo id="tetris" />
+      {#if mode === 'classic'}<RankBadge board="tetris" />{/if}
     </div>
     <div class="tabs" role="tablist">
       <button role="tab" aria-selected={mode === 'classic'} class:on={mode === 'classic'} disabled={room.role !== 'solo' || phase === 'play'} onclick={() => setMode('classic')}>{L('Klassisch', 'Classic')}</button>
@@ -396,12 +411,12 @@
       {:else if phase !== 'play'}
         <div class="over">
           {#if mode === 'classic'}
-            {#if phase === 'over'}<strong>Game over</strong><span class="mono">{ui.score.toLocaleString('de-CH')} {L('Punkte', 'points')} · {ui.lines} {L('Linien', 'lines')}</span>{#if paidOut}<span class="mono pos">+{fmt(paidOut)} Coins</span>{/if}
+            {#if phase === 'over'}<strong>Game over</strong><span class="mono">{ui.score.toLocaleString('de-CH')} {L('Punkte', 'points')} · {ui.lines} {L('Linien', 'lines')}</span>{#if paidOut}<span class="mono pos">+{fmt(paidOut)} Coins</span>{/if}<RankNote res={rres} record={rec} />
             {:else}<strong>Tetris</strong>{/if}
             <div class="field">Start-Level
               <div class="seg">{#each [1, 5, 10, 15] as lv}<button class:on={startLevel === lv} onclick={() => (startLevel = lv)}>{lv}</button>{/each}</div>
             </div>
-            <button class="btn primary big" onclick={startClassic}>{phase === 'over' ? L('Nochmal', 'Play again') : L('Start', 'Start')}</button>
+            <button class="btn primary big" disabled={starting} aria-busy={starting} onclick={startClassic}>{starting ? '…' : phase === 'over' ? L('Nochmal', 'Play again') : L('Start', 'Start')}</button>
             <small class="muted">{L('Coins pro Linie × Level, 4 Linien auf einmal zahlen am meisten.', 'Coins per line × level, 4 lines at once pay the most.')}</small>
           {:else if share.phase === 'end'}
             <strong>{share.winner === room.myId ? L('Gewonnen!', 'You win!') : L('Vorbei', 'Game over')}</strong>

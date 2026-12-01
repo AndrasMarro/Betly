@@ -196,7 +196,7 @@ create table public.friends (
 | `friends` | eigene Zeilen lesen | `add_friend(code)`, `accept_friend(id)`, `remove_friend(id)` |
 | `profiles` | `id, name, guest, title` lesen | `rename(name)` |
 
-- `start_run(board)` gibt `id` und `seed` zurück. Das Spiel startet mit diesem Seed statt mit `Math.random`. Höchstens 30 offene Läufe pro Stunde.
+- `start_run(board)` gibt `id` und `seed` zurück. Das Spiel startet mit diesem Seed statt mit `Math.random`. Höchstens 120 Läufe pro Stunde.
 - `finish_run` setzt `finished_at = now()` und `status = 'pending'`. Sofort abgelehnt wird:
   - eine Dauer unter der Mindestdauer (z. B. Minesweeper schwer unter 10 s),
   - ein Wert über der Obergrenze,
@@ -462,7 +462,7 @@ Ein «Tag» entspricht einem Arbeitstag mit der Agenten-Aufteilung aus `CLAUDE.m
 
 ## 6. Risiken und offene Punkte
 
-- **Spielnamen in öffentlichen Ranglisten:** «Tetris» ist ein geschützter Name, «Retro Crossy Run» ist nah an einem bestehenden Spiel. `CLAUDE.md` verbietet Namen bestehender Spiele. Öffentliche Ranglisten und Karten («Arcade-Helden») machen das sichtbarer. **Vor Phase 1 umbenennen** (eigener Auftrag).
+- **Spielnamen in öffentlichen Ranglisten:** «Tetris» ist ein geschützter Name, «Retro Crossy Run» ist nah an einem bestehenden Spiel. `CLAUDE.md` verbietet Namen bestehender Spiele. Öffentliche Ranglisten und Karten («Arcade-Helden») machen das sichtbarer. **Entscheid des Nutzers (1.12.2026): Die Namen bleiben.** Das Risiko trägt der Betreiber bewusst.
 - **Supabase-Gratisplan:**
   - Anonyme Gäste zählen zu den aktiven Nutzern pro Monat (Grenze 50 000).
   - `pg_cron` ist verfügbar.

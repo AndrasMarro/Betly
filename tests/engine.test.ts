@@ -1980,3 +1980,60 @@ import * as TK from '../src/games/tanks.ts';
   }
   console.log('2.47 checks passed: phantom skin, dozer stun and defusing, scout, blast-your-way mission, boss against walls');
 }
+
+// Ranks (2.49): week/day keys in Zurich time, which settings count for a board, the plausibility limits per board
+{
+  const { weekKey, dayKey, boardFor, BOARDS, LIMITS } = await import('../src/games/ranks.ts');
+  const { DEFAULT_MODS } = await import('../src/games/snake.ts');
+  const { POINTS, speed, H, HIDDEN } = await import('../src/games/tetris.ts');
+  const { LEVELS } = await import('../src/games/minesweeper.ts');
+  const { CAMPAIGN_LEN } = await import('../src/games/tanks.ts');
+  assert.equal(weekKey(new Date('2026-11-29T23:30:00Z')), '2026-W49'); // Monday 00:30 in Zurich
+  assert.equal(weekKey(new Date('2026-11-29T22:30:00Z')), '2026-W48'); // Sunday 23:30 in Zurich
+  assert.equal(weekKey(new Date('2027-01-01T12:00:00Z')), '2026-W53');
+  assert.equal(weekKey(new Date('2026-06-30T22:30:00Z')), '2026-W27'); // summer time (UTC+2): already Wednesday 1 July
+  assert.equal(dayKey(new Date('2026-12-01T23:30:00Z')), '2026-12-02');
+  assert.equal(dayKey(new Date('2026-12-01T22:30:00Z')), '2026-12-01');
+  assert.equal(boardFor('tetris', { bots: 1, level: 1 }), null);
+  assert.equal(boardFor('tetris', { bots: 0, level: 5 }), null);
+  assert.equal(boardFor('tetris', { bots: 0, level: 1 }), 'tetris');
+  assert.equal(boardFor('ms', { level: 'custom' }), null);
+  assert.equal(boardFor('ms', { level: 'hard' }), 'ms-hard');
+  assert.equal(boardFor('minesweeper', { level: 'easy', campaign: true }), null);
+  assert.equal(boardFor('minesweeper', { level: 'easy', mode: 'arcade' }), null);
+  assert.equal(boardFor('snake', { mods: { ...DEFAULT_MODS } }), 'snake');
+  assert.equal(boardFor('snake', { mods: { ...DEFAULT_MODS, walls: true } }), null);
+  assert.equal(boardFor('snake', { daily: true, mods: { ...DEFAULT_MODS, walls: true } }), 'snake-daily');
+  assert.equal(boardFor('memory', { mode: 'solo', size: 16, diff: 'hard' }), 'memory-16-hard');
+  assert.equal(boardFor('memory', { mode: 'versus', size: 16, diff: 'hard' }), null);
+  assert.equal(boardFor('memory', { mode: 'solo', size: 10, diff: 'hard' }), null);
+  assert.equal(boardFor('tanks', { mode: 'rush' }), 'tanks-rush');
+  assert.equal(boardFor('tanks', { mode: 'coop' }), null);
+  assert.equal(boardFor('words', { mode: 'daily' }), 'words-daily');
+  assert.equal(boardFor('roulette', {}), null);
+  // every board id boardFor can return has limits, and the sort direction matches the unit
+  for (const id of Object.keys(LIMITS)) assert.ok(BOARDS[id] && LIMITS[id].maxPerSec > 0 && LIMITS[id].maxScore >= LIMITS[id].minScore, id);
+  for (const lv of Object.keys(LEVELS)) assert.ok(BOARDS[`ms-${lv}`].sort === 'asc' && LIMITS[`ms-${lv}`].timed);
+  assert.equal(Object.keys(BOARDS).filter((k) => k.startsWith('memory-')).length, 12);
+  // limits follow from the engine constants: a change to them has to change the seeds in 003_ranks.sql too
+  assert.equal(speed(16), 60); assert.ok(speed(15) > 60); // gravity is at its fastest from level 16 on
+  assert.equal(LIMITS.tetris.maxPerSec, 6 * Math.ceil(2 * (H + HIDDEN) + 16 * (0.4 * (POINTS[4] / 4) + 0.4 * 50 * 33))); // 71304
+  assert.equal(LIMITS.tetris.maxPerSec, 71304);
+  assert.deepEqual([LIMITS.g2048.maxPerSec, LIMITS.g2048.maxScore], [768, 4194272]);
+  assert.deepEqual([LIMITS.snake.maxPerSec, LIMITS.snake.maxScore, LIMITS['snake-daily'].maxPerSec, LIMITS['snake-daily'].maxScore], [80, 1070, 152, 3820]);
+  assert.deepEqual([LIMITS.crossy.maxPerSec, LIMITS.crossy.maxScore], [10, 36000]);
+  assert.deepEqual(['easy', 'medium', 'hard'].map((l) => LIMITS[`ms-${l}`].minSecs), [3, 15, 40]);
+  assert.equal(LIMITS['memory-36-normal'].maxScore, 1296); assert.equal(LIMITS['memory-36-normal'].minScore, 18);
+  assert.equal(LIMITS['tanks-campaign'].maxScore, CAMPAIGN_LEN);
+  assert.equal(LIMITS['words-daily'].maxScore, 6);
+  // the seeds in the migration are the same numbers (so the SQL and the engines cannot drift apart)
+  const { readFileSync } = await import('node:fs');
+  const sql = readFileSync(new URL('../supabase/migrations/003_ranks.sql', import.meta.url), 'utf8');
+  const seeds = [...sql.matchAll(/^\s*\('([a-z0-9-]+)', '(asc|desc)', (true|false), (\d+), (\d+), ([\d.]+), (\d+), (true|false)\)/gm)];
+  assert.equal(seeds.length, Object.keys(BOARDS).length, 'one seed row per board');
+  for (const [, id, sort, timed, minSecs, minScore, perSec, maxScore, daily] of seeds) {
+    const l = LIMITS[id];
+    assert.deepEqual([sort, timed === 'true', +minSecs, +minScore, +perSec, +maxScore, daily === 'true'], [BOARDS[id].sort, l.timed, l.minSecs, l.minScore, l.maxPerSec, l.maxScore, l.daily], 'seed ' + id);
+  }
+  console.log('ranks checks passed: week/day keys, board settings, limits and seeds');
+}

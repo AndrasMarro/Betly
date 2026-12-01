@@ -100,13 +100,9 @@ Betrifft nur Blackjack, Baccarat, Roulette, Rocket und Slots (Konzept 1.2). Die 
 
 ## Phase 1: Ranglisten mit Plausibilitätsprüfung (v2.49.0)
 
-### Aufgabe 1.0: Spielnamen (Entscheid des Nutzers nötig)
+### Aufgabe 1.0: Spielnamen (entschieden)
 
-«Tetris» und «Retro Crossy Run» bekommen neue Anzeigenamen, bevor sie in öffentlichen Ranglisten stehen (Konzept 6).
-
-- Interne IDs (`tetris`, `crossy`, `betly:tetris` …) bleiben, damit Spielstände und Routen gültig bleiben.
-- Geändert werden nur `name` in `src/lib/games.ts`, Texte in den Seiten und `tags`.
-- **Die neuen Namen wählt der Nutzer vor dem Start der Phase.**
+Der Nutzer hat am 1.12.2026 entschieden: «Tetris» und «Retro Crossy Run» behalten ihre Namen, auch in Ranglisten und auf Karten. Keine Arbeit nötig.
 
 ### Aufgabe 1.1: SQL-Testumgebung
 
@@ -165,7 +161,7 @@ await assert.rejects(as(db, a, () => db.query(`insert into public.saves (key, da
   - `public.day_key(t timestamptz default now()) returns text`: `to_char(t at time zone 'Europe/Zurich', 'YYYY-MM-DD')`
   - `public.start_run(p_board text) returns table (id uuid, seed bigint)`:
     - Seed in 1 bis 2^31−1.
-    - Höchstens 30 Läufe pro Benutzer und Stunde, sonst Fehler `rate`.
+    - Höchstens 120 Läufe pro Benutzer und Stunde, sonst Fehler `rate`.
     - Tagesbretter: `seed = abs(hashtext(p_board || day_key()))`, für alle gleich.
   - `public.finish_run(p_id uuid, p_score int, p_replay bytea default null) returns table (status text, reason text, rank int)`
   - `public.top_scores(p_board text, p_period text, p_limit int default 10) returns table (rank int, name text, guest boolean, title text, score int, me boolean)`
@@ -193,7 +189,7 @@ await assert.rejects(as(db, a, () => db.query(`insert into public.saves (key, da
 - [ ] **Schritt 1:** Tests:
   - `week_key('2026-11-29T23:30:00Z') = '2026-W49'` (Montag 00:30 in Zürich).
   - `week_key('2027-01-01T12:00:00Z') = '2026-W53'`.
-  - `start_run` 31-mal in einer Stunde → der 31. wirft `rate`.
+  - `start_run` 121-mal in einer Stunde → der 121. wirft `rate`.
   - Gleicher Tages-Seed für zwei Benutzer.
   - `finish_run` zweimal → gleiches Ergebnis, eine Zeile in `best_scores`.
   - Fremder Lauf → Fehler.
@@ -328,7 +324,7 @@ await assert.rejects(as(db, a, () => db.query(`insert into public.saves (key, da
 | Aufgabe | Inhalt | Test, der es beweist |
 |---|---|---|
 | 2.1 | `replay.ts` und Aufnahme-Helfer `recorder()` für Seiten | Runde trip `decode(encode(r))` deepEqual `r`; 256 KB-Grenze wirft |
-| 2.2 | 2048, Snake, Memory, Minesweeper: `play()` | Je ein aufgezeichneter Beispiel-Lauf aus dem Browser (als JSON-Fixture in `tests/replays/`) ergibt exakt den gemeldeten Wert; ein manipulierter Zug ergibt einen anderen |
+| 2.2 | 2048, Snake, Memory, Minesweeper: `play()`. Minesweeper zuerst: `open()` in `src/games/minesweeper.ts` legt die Minen noch mit `Math.random`, der Server-Seed muss als `rand` bis dorthin durchgereicht werden (in Phase 1 nicht geseedet, nur die Serverzeit zählt) | Je ein aufgezeichneter Beispiel-Lauf aus dem Browser (als JSON-Fixture in `tests/replays/`) ergibt exakt den gemeldeten Wert; ein manipulierter Zug ergibt einen anderen |
 | 2.3 | Fester Zeitschritt für Tetris und Crossy (Logik in Ticks zu 1/60 s, Grafik interpoliert). Spielgefühl bleibt gleich, also keine Mechanik-Änderung | Engine-Test: gleiche Eingaben bei 30, 60 und 144 Hz Bildrate → gleicher Zustand |
 | 2.4 | Tetris und Crossy: `play()` | wie 2.2 |
 | 2.5 | Messung Panzer: dasselbe Replay in Chrome, Firefox und Safari, Prüfwert alle 300 Ticks | Bericht mit Abweichungen; **danach Entscheid des Nutzers**: Replay oder nur Plausibilität fürs Panzer-Brett |

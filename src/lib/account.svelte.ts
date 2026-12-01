@@ -1,5 +1,7 @@
 // Optional account (Supabase + Google login). Local first: the games keep reading and writing localStorage,
 // this module mirrors every `betly:*` key to the `saves` table in the background (see docs/konzept-accounts.md).
+// Guests are anonymous Supabase users (needed for the leaderboards, see ensureUser): they have a session but are not
+// "signed in" and their saves are not synced. Signing in with Google links the identity to the same user.
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { wallet, settings, ui } from './state.svelte';
 import { t } from './i18n';
@@ -11,10 +13,16 @@ const TOKEN = 'sb-wcztqzznlunixrdpschq-auth-token'; // where supabase-js keeps t
 const META = 'betly-sync'; // { uid, keys: { key: { v: last synced value, t: server updated_at } } }
 const SKIP = new Set(['betly:id', 'betly:sealed']); // per-browser seal, not progress
 
-export const account = $state({ user: null as null | { id: string; email?: string; name?: string; avatar?: string }, busy: false, error: '' });
+export const account = $state({ user: null as null | { id: string; guest: boolean; email?: string; name?: string; avatar?: string }, busy: false, error: '' });
 
-/** A stored session means this browser is (most likely) signed in, known before supabase-js has loaded. */
-export const hasSession = () => { try { return !!localStorage.getItem(TOKEN); } catch { return false; } };
+/** A stored session of a real account means this browser is (most likely) signed in, known before supabase-js has loaded. A guest session does not count. */
+export const hasSession = () => {
+  try {
+    const raw = localStorage.getItem(TOKEN);
+    if (!raw) return false;
+    try { return !JSON.parse(raw)?.user?.is_anonymous; } catch { return true; }
+  } catch { return false; }
+};
 
 let client: Promise<SupabaseClient> | null = null;
 export const sb = () =>
@@ -23,13 +31,14 @@ export const sb = () =>
     c.auth.onAuthStateChange((_, s) => {
       const id = s?.user.id;
       const md = s?.user.user_metadata ?? {};
-      account.user = s ? { id: s.user.id, email: s.user.email, name: md.full_name ?? md.name, avatar: md.avatar_url ?? md.picture } : null;
-      ui.signedIn = !!s;
+      const guest = !!s?.user.is_anonymous;
+      account.user = s ? { id: s.user.id, guest, email: s.user.email, name: md.full_name ?? md.name, avatar: md.avatar_url ?? md.picture } : null;
+      ui.signedIn = !!s && !guest;
       // a fresh browser still has the random default name: take the first name from Google (the account's saved name wins in pull)
-      if (s && /^Player-\d{4}$/.test(settings.name) && (md.given_name || md.full_name)) settings.name = String(md.given_name || md.full_name).slice(0, 20);
+      if (s && !guest && /^Player-\d{4}$/.test(settings.name) && (md.given_name || md.full_name)) settings.name = String(md.given_name || md.full_name).slice(0, 20);
       if (location.search.includes('code=')) history.replaceState(history.state, '', location.pathname + location.hash);
       // never await other auth calls inside this callback (supabase-js deadlocks), so run the sync afterwards
-      if (id && id !== synced) { synced = id; setTimeout(() => pull().catch(fail), 0); }
+      if (id && !guest && id !== synced) { synced = id; setTimeout(() => pull().catch(fail), 0); }
     });
     return c;
   }));
@@ -57,6 +66,7 @@ function write(k: string, v: string) {
 
 /** Load the account's saves. Server changes win; keys only changed here are pushed afterwards. */
 async function pull() {
+  if (!account.user || account.user.guest) return;
   const c = await sb();
   const uid = account.user!.id;
   const { data: rows, error } = await c.from('saves').select('key,data,updated_at');
@@ -85,7 +95,7 @@ let pushing = false;
 /** Send every key that changed since the last sync. */
 async function push() {
   const meta = loadMeta();
-  if (!account.user || meta.uid !== account.user.id || pushing) return;
+  if (!account.user || account.user.guest || meta.uid !== account.user.id || pushing) return;
   const rows = keys().map((key) => ({ user_id: meta.uid, key, data: read(key)! })).filter((r) => meta.keys[r.key]?.v !== r.data);
   if (!rows.length) return;
   pushing = true;
@@ -101,8 +111,12 @@ async function push() {
 
 /** Start syncing when this browser already has a session (or is coming back from Google). */
 export function initAccount() {
-  if (!localStorage.getItem(TOKEN) && !location.search.includes('code=')) return;
-  sb().catch(fail);
+  // coming back from a failed link: the Google account already has a Betly user, so sign in to that one instead
+  const taken = /identity_already_exists/.test(location.search + location.hash);
+  if (taken) history.replaceState(history.state, '', location.pathname + (location.hash.includes('error_code') ? '' : location.hash));
+  // any stored session (a guest's too) starts the client; without one nothing is loaded
+  if (!localStorage.getItem(TOKEN) && !location.search.includes('code=') && !taken) return;
+  sb().then(() => { if (taken) return oauth(); }).catch(fail);
 }
 // ponytail: polls every 5 s instead of hooking every game's save; cheap string compares, push only on change
 setInterval(() => account.user && push().catch(fail), 5000);
@@ -111,12 +125,41 @@ document.addEventListener('visibilitychange', () => {
   (document.hidden ? push() : pull()).catch(fail);
 });
 
+const redirectTo = () => location.origin + location.pathname;
+async function oauth() {
+  const { error } = await (await sb()).auth.signInWithOAuth({ provider: 'google', options: { redirectTo: redirectTo() } });
+  if (error) throw error;
+}
+
+/**
+ * A guest links Google to the guest user (runs and name stay). If that cannot start (manual linking off), plain sign-in.
+ * If the Google account already has a Betly user, Supabase reports it after the redirect: initAccount() then signs in to it,
+ * and the account's own saves and leaderboard entries count (the guest's runs stay with the old guest).
+ */
 export async function signIn() {
   account.busy = true;
   try {
-    const { error } = await (await sb()).auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.origin + location.pathname } });
-    if (error) throw error;
+    const c = await sb();
+    if ((await c.auth.getSession()).data.session?.user.is_anonymous) {
+      const { error } = await c.auth.linkIdentity({ provider: 'google', options: { redirectTo: redirectTo() } });
+      if (!error) return; // the browser is on its way to Google
+    }
+    await oauth();
   } catch (e) { fail(e); account.busy = false; }
+}
+
+let ensuring: Promise<string | null> | null = null;
+/** The id of the current user; without a session a guest (anonymous user) is created. null when offline or on any error. Concurrent calls share one request. */
+export function ensureUser(): Promise<string | null> {
+  return (ensuring ??= (async () => {
+    try {
+      const c = await sb();
+      const { data } = await c.auth.getSession();
+      if (data.session) return data.session.user.id;
+      const { data: d, error } = await c.auth.signInAnonymously();
+      return error ? null : (d.user?.id ?? null);
+    } catch { return null; }
+  })().finally(() => { ensuring = null; }));
 }
 
 /** Forget this browser's copy so the next guest or account starts fresh (the account keeps its saves). */

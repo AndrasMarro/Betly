@@ -14,6 +14,10 @@
   import { sfx } from '../lib/sfx';
   import { pop } from '../lib/motion';
   import { t, type Key } from '../lib/i18n';
+  import RankBadge from '../components/RankBadge.svelte';
+  import RankNote from '../components/RankNote.svelte';
+  import { startRun, submitRun, type Run, type Outcome } from '../lib/ranks.svelte';
+  import { boardFor } from '../games/ranks';
 
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
   type Mode = 'classic' | 'arcade' | 'coop';
@@ -98,6 +102,10 @@
   let wager = $state(false);
   let bet = $state(10);
   let staked = $state(0);
+  // ranked run: opened with the first click (the server measures the time from there), closed when the board is won
+  let runP: Promise<Run | null> | null = null;
+  let rres = $state<Outcome>(null);
+  let rec = $state(false);
   let t0 = 0, secs = $state(0);
   let timerId: ReturnType<typeof setInterval> | undefined;
   let items = $state({ shield: 0, scanner: 0, detector: 0 });
@@ -168,6 +176,7 @@
   function reset() {
     if (isGuest) return;
     clearInterval(timerId);
+    runP = null; rres = null; rec = false;
     const [w, h, m, o] = setup();
     ms = newGame(w, h, m, o);
     secs = 0; staked = 0; frames = []; replay = null; analysis = null; detected = -1; toast = null; tool = 'dig';
@@ -181,11 +190,13 @@
 
   const flags = $derived(ms.cells.reduce((a, c) => a + (c.open ? 0 : c.flag), 0));
   const mineTotal = $derived(ms.state === 'ready' ? ms.mines + Math.round((ms.opts.doubles ?? 0) * ms.mines) : ms.cells.reduce((a, c) => a + c.mine, 0));
+  const msBoard = $derived(mode === 'classic' ? boardFor('ms', { level, mode, campaign: csub === 'campaign', custom: level === 'custom' }) : null);
   const done = $derived(ms.state === 'won' || ms.state === 'lost');
   const versus = $derived(mode === 'coop' && coopKind === 'versus');
   const payNow = $derived(mode === 'classic' ? (csub === 'campaign' ? 0 : level === 'custom' ? customPay : PAYS[level]) : mode === 'arcade' ? (sub === 'campaign' ? 0 : arcadePay) : versus ? 1.9 : 1.5);
 
   function begin() {
+    runP = msBoard ? startRun(msBoard) : null;
     t0 = performance.now();
     timerId = setInterval(() => (secs = Math.floor((performance.now() - t0) / 1000)), 250);
     if (wager && payNow && bet <= wallet.balance && bet > 0) { staked = bet; stake(bet); }
@@ -195,7 +206,13 @@
     secs = Math.floor((performance.now() - t0) / 1000);
     if (won) {
       const key = mode === 'classic' ? (csub === 'campaign' ? 'c-lvl' + clvl : level === 'custom' ? `c${cw}x${ch}x${cm}` : level) : mode === 'arcade' && sub === 'campaign' ? 'lvl' + lvl : '';
+      rec = !!key && (!best[key] || secs < best[key]);
       if (key && (!best[key] || secs < best[key])) best = { ...best, [key]: secs };
+      if (!versus) {
+        const p = runP, s = secs;
+        runP = null; rres = p ? 'wait' : null;
+        p?.then((run) => submitRun(run, s, (o) => (rres = o)));
+      }
       if (staked) { const win = Math.round(staked * payNow * 100) / 100; settle(win, win); }
       if (mode === 'classic' && csub === 'campaign' && clvl + 1 > ccamp) { ccamp = clvl + 1; say(L('Level geschafft!', 'Level cleared!')); }
       if (mode === 'arcade' && sub === 'campaign' && lvl + 1 > campaign) {
@@ -543,6 +560,7 @@
     {#if mode === 'classic'}
       {@const key = level === 'custom' ? `c${cw}x${ch}x${cm}` : level}
       {#if best[key]}<p class="muted small">{t('ms.best')}: <span class="mono">{mm(best[key])}</span></p>{/if}
+      {#if msBoard}<RankBadge board={msBoard} />{/if}
     {/if}
   {/snippet}
 
@@ -638,6 +656,7 @@
         {#if versus && winner}{winner.id === myId ? L('Gewonnen', 'You win') : winner.name + L(' gewinnt', ' wins')} · {winner.score}
         {:else}{ms.state === 'won' ? t('ms.won') + ' · ' + mm(secs) : t('mn.boom')}{/if}
         {#if staked && ms.state === 'won' && (!versus || winner?.id === myId)}<span class="mono"> · +{fmt(Math.round(staked * payNow * 100) / 100)}</span>{/if}
+        {#if ms.state === 'won' && !versus}<RankNote res={rres} record={rec} />{/if}
       </div>
     {/if}
     {#if done && frames.length && !versus && mode !== 'classic'}

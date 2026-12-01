@@ -20,6 +20,11 @@
   import { createView, tankPictures, type View3D } from '../lib/tanks3d';
   import { wallet, settle, stake as takeStake, fmt, settings } from '../lib/state.svelte';
   import { sfx, treads } from '../lib/sfx';
+  import RankBadge from '../components/RankBadge.svelte';
+  import RankNote from '../components/RankNote.svelte';
+  import { startRun, submitRun, type Run, type Outcome } from '../lib/ranks.svelte';
+  import { boardFor } from '../games/ranks';
+  import { rng } from '../lib/daily';
   import { bgm, startBgm, stopBgm, setBgmLevel, setBgmSilent, setBgmPlay, dipBgm, bgmCounts, duckBgm, alignBeat, beatMs, countMs, siren, COUNT_BEATS } from '../lib/tanks3d/bgm.svelte';
 
   /** Stakes, credits and pay-out multipliers: off = the campaign is free play (stake 0, no pay-out, no cash-out). The code stays for later. */
@@ -114,8 +119,35 @@
 
   // ---------- running a campaign or the training (host or solo) ----------
   let stage = $state<HTMLElement>();
-  function start(coop: boolean, tut = false, rush = false, level = 0) {
-    if (!isHost || (coop && !guest) || (STAKES && !tut && bet > wallet.balance)) return;
+  // ranked run: one per campaign / rush session, from the start to game over or quitting; its seed drives the enemies' dice
+  let run: Run | null = null;
+  let rnd: () => number = Math.random;
+  let starting = $state(false);
+  let rres = $state<Outcome>(null);
+  let rec = $state(false);
+  let bestAtStart = 0;
+  /** Closes the ranked run with the mission (campaign) or the waves (rush) reached. Zero waves is not worth a score. */
+  function finishRanked() {
+    const rn = run;
+    if (!rn) return;
+    run = null;
+    const score = share.cleared; // missions (campaign, ranked only from mission 1) or waves (rush) actually cleared
+    if (score < 1) { rres = null; return; }
+    rec = score > bestAtStart;
+    submitRun(rn, score, (o) => (rres = o));
+  }
+  async function start(coop: boolean, tut = false, rush = false, level = 0) {
+    if (!isHost || starting || (coop && !guest) || (STAKES && !tut && bet > wallet.balance)) return;
+    run = null; rnd = Math.random; rres = null; rec = false;
+    // ranked only from the first mission: a campaign picked up at level 30 would otherwise score 30 at once
+    const b = !tut && !coop && !guest && room.role === 'solo' && (rush || level === 0) ? boardFor('tanks', { mode: rush ? 'rush' : 'campaign' }) : null;
+    if (b) {
+      starting = true;
+      run = await startRun(b);
+      starting = false;
+      if (run) rnd = rng(run.seed);
+      bestAtStart = rush ? bestRush : best;
+    }
     if (fsPref) toggleFullscreen(stage, true);
     gone = [];
     Object.assign(share, { vs: null, rush: rush ? 1 : 0, run: share.run + 1, hostPid: room.myId, mission: tut || rush ? 0 : level, lesson: 0, tut, test: '', won: false, lives: 3, cleared: 0, coop, cashed: false, stakes: tut || !STAKES ? {} : { [room.myId]: bet, ...(coop && guest ? { [guest.id]: guest.stake } : {}) } });
@@ -162,10 +194,10 @@
       world = newTestWorld(share.test as Exclude<Kind, 'player'>, ids, { paints: paintsNow(), skins: skinsNow() });
       share.enemies = share.left = 1;
     } else if (share.rush) {
-      world = newRushWorld(share.rush, ids, Math.random, paintsNow(), skinsNow());
+      world = newRushWorld(share.rush, ids, rnd, paintsNow(), skinsNow());
       share.enemies = share.left = world.tanks.filter((t) => t.team === 'e').length;
     } else {
-      world = share.tut ? lessonWorld(share.lesson, share.coop ? ids : room.myId, paintsNow(), skinsNow()) : newWorld(share.mission, ids, gone, Math.random, undefined, paintsNow(), { skins: skinsNow() });
+      world = share.tut ? lessonWorld(share.lesson, share.coop ? ids : room.myId, paintsNow(), skinsNow()) : newWorld(share.mission, ids, gone, rnd, undefined, paintsNow(), { skins: skinsNow() });
       share.enemies = share.tut ? world.tanks.filter((t) => t.team === 'e').length : enemyCount(missionMap(share.mission));
       share.left = world.tanks.filter((t) => t.team === 'e').length;
     }
@@ -180,6 +212,7 @@
   function setPhase(p: Phase) {
     if (world && (p === 'between' || p === 'over')) freezeWorld(world); // nothing keeps flying once the round is decided
     share.phase = p; phaseAt = performance.now(); onPhase(); push();
+    if (p === 'over') finishRanked();
   }
   // countdown 3 · 2 · 1 · ready, one beat of the march each (host and guest use the same formula), "Go" on the next beat
   let warned = '';
@@ -207,7 +240,7 @@
     if (share.phase === 'play') {
       const inputs: Record<string, Input> = { [room.myId]: myInput() };
       if ((share.coop || share.vs) && guest) { inputs[guest.id] = { ...guestIn, fire: guestIn.f > seenF, mine: guestIn.m > seenM, alt: guestIn.a > seenA }; seenF = guestIn.f; seenM = guestIn.m; seenA = guestIn.a; }
-      step(world, dt, inputs);
+      step(world, dt, inputs, rnd);
       fireQueued = mineQueued = flareQueued = false;
       share.left = world.tanks.filter((t) => t.team === 'e' && t.alive).length;
       const won = share.vs ? roundWinner(world) : null;
@@ -225,7 +258,7 @@
         if (share.tut) sfx('win');
       } else if (wiped(world)) setPhase('boom');
     } else if (share.phase === 'boom' || share.phase === 'clear') {
-      if (now - phaseAt < HOLD_S * 1000) step(world, dt, {}); // let the explosion play out, then the scene holds still: no shell, no mine, no step
+      if (now - phaseAt < HOLD_S * 1000) step(world, dt, {}, rnd); // let the explosion play out, then the scene holds still: no shell, no mine, no step
       else freezeWorld(world);
     }
     if (share.phase === 'boom' && now - phaseAt > 1900) {
@@ -259,6 +292,7 @@
   function quit() {
     if (!isHost) return;
     if (share.phase !== 'over' && !share.tut && (share.stakes[room.myId] ?? 0)) return;
+    finishRanked();
     world = null; share.tut = false; share.test = ''; share.vs = null; share.coop = false; share.rush = 0; share.roster = [];
     paused = menuOpen = armFlash = false; release(); stopHum(); gone = []; fireQueued = mineQueued = false; dropLobby();
     setPhase('lobby');
@@ -786,7 +820,7 @@
     : pick === 'two' ? L('2 gegen 1 starten', 'Start 2 vs 1')
     : pick === 'versus' ? L(`Versus ${vsMode === 'ffa' ? '1v1v1v1' : vsMode} starten`, `Start versus ${vsMode === 'ffa' ? '1v1v1v1' : vsMode}`)
     : share.phase === 'over' && !share.tut && !share.vs ? L('Neuer Feldzug', 'New campaign') : lvlNow > 0 ? L(`Feldzug ab Level ${lvlNow + 1}`, `Campaign from level ${lvlNow + 1}`) : L('Feldzug starten', 'Start campaign'));
-  const goOff = $derived(!isHost || broke && (pick === 'camp' || pick === 'coop') || pick === 'coop' && !guest);
+  const goOff = $derived(!isHost || starting || broke && (pick === 'camp' || pick === 'coop') || pick === 'coop' && !guest);
   function go() {
     if (goOff) return;
     if (pick === 'train') start(!!guest, true); else if (pick === 'versus') startVersus(vsMode); else if (pick === 'two') startVersus('2v1'); else if (pick === 'rush') start(!!guest, false, true); else start(pick === 'coop', false, false, lvlNow);
@@ -835,7 +869,7 @@
     <aside class="panel">
       {#if !inGame}
         {#if STAKES}<div class="field">{L('Einsatz', 'Stake')}<BetInput bind:value={bet} /></div>{/if}
-        <button class="btn primary big go" disabled={goOff} onclick={go}>{goLabel}{#if pick === 'train' && !trained && isHost}<em class="new">{L('neu hier?', 'new?')}</em>{/if}</button>
+        <button class="btn primary big go" disabled={goOff} onclick={go}>{starting ? '…' : goLabel}{#if pick === 'train' && !trained && isHost}<em class="new">{L('neu hier?', 'new?')}</em>{/if}</button>
         <div class="modes" role="group" aria-label={L('Spielmodus', 'Game mode')}>
           {#each MODES as m}
             <button class="mode" class:on={pick === m.k} disabled={!isHost || m.soon} aria-pressed={pick === m.k} onclick={() => (pick = m.k)}>
@@ -897,7 +931,7 @@
             <div class="skins">{#each ['', ...skinChoices] as k}<button class="sk" class:on={mySkin === k} aria-pressed={mySkin === k} onclick={() => (skin = k)}>{k ? NAMES[k as Kind][settings.lang === 'de' ? 0 : 1] : L('Standard', 'Standard')}</button>{/each}</div>
           </div>
         {/if}
-        <div class="stats"><span>{L('Rekord', 'Best')}</span><b class="mono">{pick === 'rush' ? `${bestRush} ${L('Wellen', 'waves')}` : `${best} ${L('Missionen', 'missions')}`}</b></div>
+        <div class="stats"><span>{L('Rekord', 'Best')}</span><b class="mono">{pick === 'rush' ? `${bestRush} ${L('Wellen', 'waves')}` : `${best} ${L('Missionen', 'missions')}`}</b>{#if pick === 'rush' || pick === 'camp'}<RankBadge board={pick === 'rush' ? 'tanks-rush' : 'tanks-campaign'} />{/if}</div>
         {#if STAKES}
           <div class="ladder">
             {#each [1, 3, 5, 10, 15, 20] as k}<span><small>{k}×</small><b class="mono">×{multFor(k).toFixed(2)}</b></span>{/each}
@@ -1029,13 +1063,16 @@
             {:else if share.rush}
               {@render head('crown', L('Boss Rush vorbei', 'Boss Rush over'), 'lose')}
               {@render stats([['crown', L('Erreicht', 'Reached'), `${L('Welle', 'Wave')} ${share.rush}`], ['flag', L('Geschafft', 'Cleared'), share.cleared], ['trophy', L('Rekord', 'Best'), bestRush]])}
+              <RankNote res={rres} record={rec} />
             {:else if share.won}
               {@render head('trophy', L('Feldzug gewonnen!', 'Campaign won!'), 'win')}
               {@render stats([['flag', L('Level', 'Levels'), `${CAMPAIGN_LEN}/${CAMPAIGN_LEN}`], ['tank', L('Leben', 'Lives'), '×' + share.lives], ['trophy', L('Rekord', 'Best'), best]])}
+              <RankNote res={rres} record={rec} />
               <p>{L('Alle 30 Level geschafft, auch den letzten Boss. Die Level kannst du im Menü einzeln nochmal spielen.', 'All 30 levels cleared, the last boss included. You can replay any level from the menu.')}</p>
             {:else}
               {@render head(share.cashed ? 'coin' : 'shield-broken', share.cashed ? L('Ausgezahlt!', 'Cashed out!') : L('Feldzug vorbei', 'Campaign over'), share.cashed ? 'win' : 'lose')}
               {@render stats([['flag', L('Geschafft', 'Cleared'), `${share.cleared} ${L('Missionen', 'missions')}`], ['trophy', L('Rekord', 'Best'), best], ...(myStake ? [['coin', share.cashed ? L('Gewinn', 'Win') : L('Einsatz verloren', 'Stake lost'), fmt(share.cashed ? value(myStake) : myStake)] as [IconName, string, string | number]] : [])])}
+              <RankNote res={rres} record={rec} />
             {/if}
             {@render foot()}
           </div>

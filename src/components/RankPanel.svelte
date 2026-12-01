@@ -1,0 +1,71 @@
+<script lang="ts">
+  // Top 10 of one board for the week / all time (and today for daily boards), my own row highlighted, as 11th row when I am further down.
+  import { topScores, myRank, rankTick, type ScoreRow, type Period } from '../lib/ranks.svelte';
+  import { boardName, fmtScore, isDaily } from '../lib/rankLabels';
+  import { settings } from '../lib/state.svelte';
+  import type { BoardId } from '../games/ranks';
+  let { board, open = $bindable(false) }: { board: BoardId; open: boolean } = $props();
+  const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
+  let dlg: HTMLDialogElement;
+  let period = $state<Period>('week');
+  let rows = $state<ScoreRow[] | null | undefined>(undefined); // undefined = loading, null = unreachable
+  let mine = $state<{ rank: number; score: number } | null>(null);
+  const tabs = $derived<[Period, string][]>([['week', L('Woche', 'Week')], ['all', L('Gesamt', 'All time')], ...(isDaily(board) ? [['day', L('Heute', 'Today')] as [Period, string]] : [])]);
+
+  $effect(() => { if (open && !dlg.open) dlg.showModal(); else if (!open && dlg.open) dlg.close(); });
+  $effect(() => {
+    if (!open) return;
+    void rankTick.n;
+    const p = period, b = board;
+    rows = undefined; mine = null;
+    Promise.all([topScores(b, p), myRank(b, p)]).then(([t, m]) => {
+      if (p !== period || b !== board) return;
+      rows = t; mine = m;
+    });
+  });
+  const outside = $derived(!!rows && !!mine && !rows.some((r) => r.me));
+</script>
+
+<dialog bind:this={dlg} onclose={() => (open = false)} onclick={(e) => e.target === dlg && (open = false)} aria-labelledby="rp-t">
+  <div class="dlg">
+    <header><h2 id="rp-t">{boardName(board)}</h2><button class="btn icon ghost" onclick={() => (open = false)} aria-label={L('Schliessen', 'Close')}>✕</button></header>
+    <div class="seg" role="tablist">
+      {#each tabs as [p, lb]}<button role="tab" aria-selected={period === p} class:on={period === p} onclick={() => (period = p)}>{lb}</button>{/each}
+    </div>
+    {#if rows === undefined}
+      <p class="muted" role="status">{L('Lädt …', 'Loading …')}</p>
+    {:else if rows === null}
+      <p class="muted" role="status">{L('Rangliste nicht erreichbar', 'Leaderboard unreachable')}</p>
+    {:else if !rows.length}
+      <p class="muted">{L('Noch keine Einträge. Sei die Erste oder der Erste!', 'No entries yet. Be the first!')}</p>
+    {:else}
+      <ol>
+        {#each rows as r (r.rank + r.name)}
+          <li class:me={r.me}><b class="mono">{r.rank}</b><span class="nm">{r.name}{#if r.guest}<i title={L('Gast', 'Guest')} aria-label={L('Gast', 'Guest')}>👤</i>{/if}{#if r.title}<em>{r.title}</em>{/if}</span><span class="mono sc">{fmtScore(board, r.score)}</span></li>
+        {/each}
+        {#if outside && mine}
+          <li class="me gap"><b class="mono">{mine.rank}</b><span class="nm">{settings.name}</span><span class="mono sc">{fmtScore(board, mine.score)}</span></li>
+        {/if}
+      </ol>
+    {/if}
+  </div>
+</dialog>
+
+<style>
+  .dlg { display: grid; gap: 14px; padding: 22px; }
+  header { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+  h2 { margin: 0; font-size: 1.3rem; letter-spacing: -0.03em; }
+  .muted { color: var(--muted); margin: 0; }
+  .seg { display: flex; border: 1px solid var(--line-2); border-radius: 999px; padding: 3px; gap: 3px; }
+  .seg button { flex: 1; border: 0; background: none; min-height: 36px; border-radius: 999px; color: var(--muted); }
+  .seg button.on { background: var(--text); color: var(--bg); }
+  ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+  li { display: grid; grid-template-columns: 2rem 1fr auto; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 12px; background: var(--bg-2); font-size: 0.9rem; }
+  li.me { box-shadow: inset 0 0 0 1px var(--gold); background: color-mix(in srgb, var(--gold) 12%, var(--bg-2)); }
+  li.gap { margin-top: 6px; }
+  b { color: var(--muted); }
+  .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .nm i { font-style: normal; margin-left: 6px; font-size: 0.75rem; opacity: 0.7; }
+  .nm em { font-style: normal; margin-left: 8px; font-size: 0.7rem; color: var(--gold); }
+  .sc { font-weight: 600; }
+</style>

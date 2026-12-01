@@ -8,6 +8,10 @@
   import { wallet, settle, stake as takeStake, fmt, settings } from '../lib/state.svelte';
   import { gameName, byId } from '../lib/games';
   import { sfx } from '../lib/sfx';
+  import RankBadge from '../components/RankBadge.svelte';
+  import RankNote from '../components/RankNote.svelte';
+  import { startRun, submitRun, type Run, type Outcome } from '../lib/ranks.svelte';
+  import { rng } from '../lib/daily';
 
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
   const saved = (() => { try { return JSON.parse(localStorage.getItem('betly:2048') || '{}'); } catch { return {}; } })();
@@ -25,15 +29,27 @@
   const big = $derived(top(tiles));
   const mult = $derived(multFor(big));
   const win = $derived(Math.round(staked * mult * 100) / 100);
+  let run: Run | null = null; // ranked run: its seed drives the spawns
+  let rnd: () => number = Math.random;
+  let starting = $state(false);
+  let rres = $state<Outcome>(null);
+  let rec = $state(false);
+  let bestAtStart = 0;
   let cleanup: ReturnType<typeof setTimeout> | undefined;
 
-  function start() {
+  async function start() {
+    if ((phase === 'play' && staked) || starting) return;
+    if (paid && bet > wallet.balance) return;
+    starting = true;
+    run = await startRun('g2048');
+    starting = false;
     if (phase === 'play' && staked) return;
     if (paid && bet > wallet.balance) return;
+    rnd = run ? rng(run.seed) : Math.random;
     staked = paid ? bet : 0;
     if (staked) takeStake(staked);
-    tiles = newBoard();
-    score = 0; result = null;
+    tiles = newBoard(rnd);
+    score = 0; result = null; rres = null; rec = false; bestAtStart = best;
     phase = 'play';
     sfx('chip');
   }
@@ -42,6 +58,9 @@
     if (staked) settle(w, w);
     result = { win: w, cashed };
     phase = 'over';
+    rec = score > bestAtStart;
+    const rn = run; run = null;
+    submitRun(rn, score, (o) => (rres = o));
     staked = 0;
     sfx(cashed && w ? 'cash' : 'lose');
   }
@@ -50,7 +69,7 @@
     const r = slide(tiles, d);
     if (!r.moved) return;
     const before = big;
-    tiles = spawn(r.tiles);
+    tiles = spawn(r.tiles, rnd);
     score += r.gained;
     best = Math.max(best, score);
     bestTile = Math.max(bestTile, top(tiles));
@@ -88,7 +107,7 @@
     {#if phase === 'play' && staked}
       <button class="btn primary big" disabled={!mult} onclick={() => end(true)}>{L('Auszahlen', 'Cash out')} <span class="mono">{fmt(win)}</span></button>
     {:else}
-      <button class="btn primary big" disabled={paid && bet > wallet.balance} onclick={start}>{phase === 'idle' ? L('Spiel starten', 'Start game') : L('Neues Spiel', 'New game')}</button>
+      <button class="btn primary big" disabled={(paid && bet > wallet.balance) || starting} aria-busy={starting} onclick={start}>{starting ? '…' : phase === 'idle' ? L('Spiel starten', 'Start game') : L('Neues Spiel', 'New game')}</button>
     {/if}
     <label class="switch"><span>{L('Mit Einsatz', 'With stake')}</span><input type="checkbox" bind:checked={paid} disabled={phase === 'play'} /></label>
     {#if paid}
@@ -103,7 +122,7 @@
   <div class="wrap2048">
     <div class="stats">
       <span><small>{L('Punkte', 'Score')}</small><b class="mono">{score}</b></span>
-      <span><small>{L('Rekord', 'Best')}</small><b class="mono">{best}</b></span>
+      <span><small>{L('Rekord', 'Best')}</small><b class="mono">{best}</b><RankBadge board="g2048" /></span>
       <span><small>{L('Grösste', 'Biggest')}</small><b class="mono">{big || '–'}</b></span>
       {#if staked}<span class="gold"><small>{next ? L('Nächste Stufe', 'Next tier') + ' ' + next[0] : 'Max'}</small><b class="mono">×{mult || '–'}</b></span>{/if}
     </div>
@@ -114,9 +133,9 @@
       {/each}
       {#if phase !== 'play'}
         <div class="over">
-          {#if result}<strong>{result.cashed ? L('Ausgezahlt', 'Cashed out') : L('Keine Züge mehr', 'No moves left')}</strong>{#if result.win}<span class="mono pos">+{fmt(result.win)}</span>{/if}<span class="muted">{score} {L('Punkte', 'points')}</span>
+          {#if result}<strong>{result.cashed ? L('Ausgezahlt', 'Cashed out') : L('Keine Züge mehr', 'No moves left')}</strong>{#if result.win}<span class="mono pos">+{fmt(result.win)}</span>{/if}<span class="muted">{score} {L('Punkte', 'points')}</span><RankNote res={rres} record={rec} />
           {:else}<strong>2048</strong><span class="muted">{L('Leertaste oder Start', 'Space or start')}</span>{/if}
-          <button class="btn primary" onclick={start} disabled={paid && bet > wallet.balance}>{result ? L('Nochmal', 'Again') : L('Start', 'Start')}</button>
+          <button class="btn primary" onclick={start} disabled={(paid && bet > wallet.balance) || starting}>{starting ? '…' : result ? L('Nochmal', 'Again') : L('Start', 'Start')}</button>
         </div>
       {/if}
     </div>

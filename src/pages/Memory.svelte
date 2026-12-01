@@ -15,6 +15,11 @@
   import { sidePots, ranks } from '../games/pot';
   import { wallet, settle, stake as takeStake, fmt, settings } from '../lib/state.svelte';
   import { sfx } from '../lib/sfx';
+  import RankBadge from '../components/RankBadge.svelte';
+  import RankNote from '../components/RankNote.svelte';
+  import { startRun, submitRun, type Run, type Outcome } from '../lib/ranks.svelte';
+  import { boardFor } from '../games/ranks';
+  import { rng } from '../lib/daily';
 
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
   const saved = (() => { try { return JSON.parse(localStorage.getItem('betly:memory') || '{}'); } catch { return {}; } })();
@@ -93,18 +98,26 @@
   });
 
   // ---------- the game (host / solo) ----------
-  function start() {
-    if (!isHost || (share.phase === 'play' && locked)) return; // a free solo game can simply be dealt again
+  const memBoard = $derived(mode === 'solo' ? boardFor('memory', { mode, size, diff }) : null);
+  let run: Run | null = null; // ranked solo run: its seed deals the cards
+  let rnd: () => number = Math.random;
+  let starting = $state(false);
+  let rres = $state<Outcome>(null);
+  let rec = $state(false);
+  async function start() {
+    if (!isHost || starting || (share.phase === 'play' && locked)) return; // a free solo game can simply be dealt again
+    run = null; rnd = Math.random; rres = null; rec = false;
+    if (memBoard) { starting = true; run = await startRun(memBoard); starting = false; if (run) rnd = rng(run.seed); }
     const players = roster();
     if (mode === 'solo' && paid && (bet <= 0 || bet > wallet.balance)) return;
     if (mode === 'duel' && (players.length < 2 || bet > wallet.balance)) return;
-    faces = deal(size / 2, theme);
+    faces = deal(size / 2, theme, rnd);
     brains = new Map(players.filter((p) => p.bot).map((p) => [p.id, new Brain(FORGET[diff])]));
     misses = 0; busy = false; started = Date.now();
     Object.assign(share, {
       phase: 'play', round: share.round + 1, size, theme, diff, players, payouts: null, open: [], turns: 0, note: '',
       cards: faces.map((_, i) => ({ face: null, owner: null, pos: i })),
-      turn: players[mode === 'solo' ? 0 : Math.floor(Math.random() * players.length)].id,
+      turn: players[mode === 'solo' ? 0 : Math.floor(rnd() * players.length)].id,
     });
     payStake();
     sfx('shuffle');
@@ -158,9 +171,9 @@
   function swapTwo() {
     const hidden = share.cards.map((c, i) => i).filter((i) => !share.cards[i].owner);
     if (hidden.length < 4) return;
-    const x = hidden[Math.floor(Math.random() * hidden.length)];
+    const x = hidden[Math.floor(rnd() * hidden.length)];
     let y = x;
-    while (y === x) y = hidden[Math.floor(Math.random() * hidden.length)];
+    while (y === x) y = hidden[Math.floor(rnd() * hidden.length)];
     [share.cards[x].pos, share.cards[y].pos] = [share.cards[y].pos, share.cards[x].pos];
     for (const br of brains.values()) br.blur(x, y);
     share.note = 'swap';
@@ -189,7 +202,10 @@
       const me = share.players[0];
       share.payouts = { [me.id]: Math.round(me.stake * m * 100) / 100 };
       const key = `${share.size}-${share.diff}`;
-      if (!best[key] || share.turns < best[key]) best = { ...best, [key]: share.turns };
+      rec = !best[key] || share.turns < best[key];
+      if (rec) best = { ...best, [key]: share.turns };
+      const rn = run; run = null;
+      submitRun(rn, share.turns, (o) => (rres = o));
     } else {
       const r = ranks(share.players.map((p) => ({ id: p.id, score: p.pairs })));
       share.payouts = sidePots(share.players.map((p) => ({ id: p.id, stake: p.stake, rank: r[p.id] })));
@@ -240,7 +256,7 @@
 
 <section class="mm">
   <header class="head">
-    <div class="h1row"><h1>Memory</h1><span class="eyebrow">{share.size} {L('Karten', 'cards')} · {({ easy: L('Leicht', 'Easy'), normal: 'Normal', hard: L('Schwer', 'Hard') })[share.phase === 'lobby' ? diff : share.diff]}</span><HowTo id="memory" /></div>
+    <div class="h1row"><h1>Memory</h1><span class="eyebrow">{share.size} {L('Karten', 'cards')} · {({ easy: L('Leicht', 'Easy'), normal: 'Normal', hard: L('Schwer', 'Hard') })[share.phase === 'lobby' ? diff : share.diff]}</span><HowTo id="memory" />{#if memBoard}<RankBadge board={memBoard} />{/if}</div>
     <div class="tabs" role="tablist">
       <button role="tab" aria-selected={mode === 'solo'} class:on={mode === 'solo'} disabled={room.role !== 'solo' || locked} onclick={() => setMode('solo')}>Solo</button>
       <button role="tab" aria-selected={mode === 'duel'} class:on={mode === 'duel'} disabled={locked} onclick={() => setMode('duel')}>👥 {L('Duell', 'Duel')}</button>
@@ -268,7 +284,7 @@
         {#if mode === 'solo'}
           <label class="switch"><span>{L('Mit Einsatz', 'With stake')}</span><input type="checkbox" bind:checked={paid} /></label>
           {#if paid}<BetInput bind:value={bet} /><small class="muted">{L('Wenige Züge pro Paar zahlen: bis ×', 'Few turns per pair pay: up to ×')}{soloMult(size / 2, size / 2, size, diff)}</small>{/if}
-          <button class="btn primary big" disabled={paid && bet > wallet.balance} onclick={start}>{share.phase === 'end' ? L('Nochmal', 'Again') : L('Mischen & los', 'Shuffle & go')}</button>
+          <button class="btn primary big" disabled={(paid && bet > wallet.balance) || starting} aria-busy={starting} onclick={start}>{starting ? '…' : share.phase === 'end' ? L('Nochmal', 'Again') : L('Mischen & los', 'Shuffle & go')}</button>
         {:else}
           <div class="field">{L('Dein Einsatz im Topf', 'Your stake in the pot')}<BetInput bind:value={bet} /></div>
           {#if isHost}
@@ -317,7 +333,7 @@
             {@const mine = share.players.find((p) => p.id === room.myId)}
             <strong in:fly={{ y: 8 }}>{mode === 'solo' ? L(`Geschafft in ${share.turns} Zügen`, `Cleared in ${share.turns} turns`) : (ranks(share.players.map((p) => ({ id: p.id, score: p.pairs })))[room.myId] === 1 ? L('Gewonnen!', 'You win!') : L('Vorbei', 'Game over'))}</strong>
             {#if mine?.stake}<span class="mono" class:pos={back > mine.stake}>{back > mine.stake ? '+' + fmt(back - mine.stake) : back > 0 ? L('zurück', 'back') + ' ' + fmt(back) : '−' + fmt(mine.stake)}</span>{/if}
-            {#if mode === 'solo'}<small class="muted">{L('Rekord', 'Best')}: {best[`${share.size}-${share.diff}`] ?? '–'} {L('Züge', 'turns')}</small>{/if}
+            {#if mode === 'solo'}<small class="muted">{L('Rekord', 'Best')}: {best[`${share.size}-${share.diff}`] ?? '–'} {L('Züge', 'turns')}</small><RankNote res={rres} record={rec} />{/if}
           {:else if share.note === 'pair'}<span in:fly={{ y: 6 }}>✨ {L('Paar! Nochmal', 'Pair! Go again')}</span>
           {:else if share.note === 'swap'}<span in:fly={{ y: 6 }}>🔀 {L('Zwei Karten haben getauscht', 'Two cards swapped')}</span>{/if}
         </div>

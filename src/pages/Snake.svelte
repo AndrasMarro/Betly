@@ -12,6 +12,10 @@
   import { sfx } from '../lib/sfx';
   import { pop } from '../lib/motion';
   import { t, type Key } from '../lib/i18n';
+  import RankBadge from '../components/RankBadge.svelte';
+  import RankNote from '../components/RankNote.svelte';
+  import { startRun, submitRun, type Run, type Outcome } from '../lib/ranks.svelte';
+  import { boardFor } from '../games/ranks';
 
   // ---------- settings (remembered) ----------
   const saved = (() => { try { return JSON.parse(localStorage.getItem('betly:snake') || '{}'); } catch { return {}; } })();
@@ -39,20 +43,28 @@
   let staked = $state(0);
   let result = $state(0);
   let isDaily = false;
+  let run: Run | null = null; // ranked run: its seed drives apples and walls
+  let starting = $state(false);
+  let rres = $state<Outcome>(null);
+  let rec = $state(false);
   // preview the chosen board while not playing
   $effect(() => {
     const m = $state.snapshot(active) as Mods;
     untrack(() => { if (phase !== 'play') { game = newSnake(m, Math.random); prev = game.body.map((p) => ({ ...p })); } });
   });
 
-  function start() {
-    if (phase === 'play') return;
+  async function start() {
+    if (phase === 'play' || starting) return;
     const m = $state.snapshot(active) as Mods;
+    if ((paid ? bet : 0) > wallet.balance) return;
+    const b = boardFor('snake', { daily: mode === 'daily', mods: m });
+    if (b) { starting = true; run = await startRun(b); starting = false; } else run = null;
     isDaily = mode === 'daily';
     staked = paid ? bet : 0;
     if (staked > wallet.balance) return;
     if (staked) takeStake(staked);
-    rand = isDaily ? rng(DAY * 101) : Math.random;
+    rres = null; rec = false;
+    rand = run ? rng(run.seed) : isDaily ? rng(DAY * 101) : Math.random;
     game = newSnake(m, rand);
     prev = game.body.map((p) => ({ ...p }));
     queue = [];
@@ -77,6 +89,9 @@
     sfx('boom');
   }
   function record() {
+    rec = points > (isDaily ? best.daily : best.free);
+    const rn = run; run = null;
+    submitRun(rn, points, (o) => (rres = o));
     if (isDaily) best.daily = Math.max(best.daily, points);
     else best.free = Math.max(best.free, points);
   }
@@ -292,7 +307,7 @@
     {#if phase === 'play'}
       <button class="btn primary big cash" onclick={cashOut} disabled={!staked}>{t('a.cashout')} <span class="mono">{fmt(win)}</span></button>
     {:else}
-      <button class="btn primary big" onclick={start} disabled={paid && bet > wallet.balance}>{phase === 'idle' ? t('sn.start') : t('sn.again')}</button>
+      <button class="btn primary big" onclick={start} disabled={(paid && bet > wallet.balance) || starting} aria-busy={starting}>{starting ? '…' : phase === 'idle' ? t('sn.start') : t('sn.again')}</button>
     {/if}
     <div class="seg two" role="group">
       <button class:on={mode === 'free'} disabled={phase === 'play'} onclick={() => (mode = 'free')}>{t('sn.free')}</button>
@@ -333,7 +348,7 @@
     {/if}
     <div class="stats">
       <div><span class="eyebrow">{t('sn.perPoint')}</span><strong class="mono">×{perPoint}</strong></div>
-      <div><span class="eyebrow">{t('sn.best')}</span><strong class="mono">{mode === 'daily' ? best.daily : best.free}</strong></div>
+      <div><span class="eyebrow">{t('sn.best')}</span><strong class="mono">{mode === 'daily' ? best.daily : best.free}</strong><RankBadge board={mode === 'daily' ? 'snake-daily' : 'snake'} /></div>
     </div>
   {/snippet}
 
@@ -356,9 +371,11 @@
             {:else if phase === 'over'}
               <strong class="bad">{t('sn.dead')}</strong>
               <span>{points} {t('sn.points')}{staked ? ' · −' + fmt(staked) : ''}</span>
+              <RankNote res={rres} record={rec} />
             {:else}
               <strong class="good" in:pop>+{fmt(result)}</strong>
               <span>{points} {t('sn.points')} · ×{mult.toFixed(2)}</span>
+              <RankNote res={rres} record={rec} />
             {/if}
           </div>
         {/if}

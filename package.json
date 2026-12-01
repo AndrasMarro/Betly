@@ -1,15 +1,17 @@
 {
   "name": "betly",
   "private": true,
-  "version": "2.48.0",
+  "version": "2.49.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node --experimental-strip-types --no-warnings tests/engine.test.ts"
+    "test": "node --experimental-strip-types --no-warnings tests/engine.test.ts",
+    "test:sql": "node --experimental-strip-types --no-warnings tests/sql.test.ts"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.1",
     "@sveltejs/vite-plugin-svelte": "^7.3.1",
     "@types/three": "^0.170.0",
     "svelte": "^5.57.3",

@@ -8,6 +8,10 @@
   import { LEN, BOARDS, GUESSES, DAILY_COINS, judge, lists, dailyWord, dayNo, hardRule, multFor, type Lang, type Lists, type Mark } from '../games/words';
   import { wallet, settle, stake as takeStake, fmt, settings } from '../lib/state.svelte';
   import { sfx } from '../lib/sfx';
+  import RankBadge from '../components/RankBadge.svelte';
+  import RankNote from '../components/RankNote.svelte';
+  import { startRun, submitRun, type Run, type Outcome } from '../lib/ranks.svelte';
+  import { boardFor } from '../games/ranks';
 
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
   type Saved = {
@@ -33,6 +37,9 @@
   let phase = $state<'load' | 'play' | 'won' | 'lost'>('load');
   let staked = $state(0);
   let result = $state<{ coins: number; text: string } | null>(null);
+  // ranked daily word: the run opens with the first guess of a fresh game (a reloaded half-played day is not ranked) and closes when it is solved
+  let runP: Promise<Run | null> | null = null;
+  let rres = $state<Outcome>(null);
   let toast = $state<{ text: string; id: number } | null>(null);
   let shake = $state(false);
   let revealing = $state(-1); // row being flipped: the keyboard waits for it
@@ -47,7 +54,7 @@
 
   async function setup(keepDaily = true) {
     phase = 'load';
-    result = null; cur = ''; rows = [];
+    result = null; cur = ''; rows = []; runP = null; rres = null;
     const l = await lists(lang);
     lists_ = l;
     if (mode === 'daily') {
@@ -97,6 +104,8 @@
         if (broken) return bad(broken.includes(':') ? L(`Stelle ${broken.split(':')[0]} muss ${broken.split(':')[1]} sein`, `Letter ${broken.split(':')[0]} must be ${broken.split(':')[1]}`) : L(`Das Wort muss ${broken} enthalten`, `The word must contain ${broken}`));
       }
     }
+    const wb = mode === 'daily' && rows.length === 0 && !load().daily?.[lang]?.paid ? boardFor('words', { mode }) : null;
+    if (wb) runP = startRun(wb);
     rows = [...rows, cur];
     cur = '';
     revealing = rows.length - 1;
@@ -142,6 +151,11 @@
         st.last = won ? dayN : st.last;
         s.stats = { ...s.stats, [lang]: st };
       });
+    }
+    if (won && !silent && runP) {
+      const p = runP, tries = rows.length;
+      runP = null; rres = 'wait';
+      p.then((run) => submitRun(run, tries, (o) => (rres = o)));
     }
     result = { coins, text: won ? L(`Tageswort in ${rows.length}/6`, `Daily word in ${rows.length}/6`) : L('Heute nicht geschafft', 'Not today') };
     if (!silent) sfx(won ? 'win' : 'lose');
@@ -197,6 +211,7 @@
       <h1>{L('Wortjagd', 'Word Hunt')}</h1>
       <span class="eyebrow">{mode === 'daily' ? L(`Tageswort #${dayN}`, `Daily word #${dayN}`) : `Arcade · ${n} ${n === 1 ? L('Wort', 'word') : L('Wörter', 'words')}`}</span>
       <HowTo id="words" />
+      {#if mode === 'daily'}<RankBadge board="words-daily" />{/if}
     </div>
     <div class="tabs" role="tablist">
       <button role="tab" aria-selected={mode === 'daily'} class:on={mode === 'daily'} onclick={() => switchTo('daily')}>☀ {L('Tageswort', 'Daily')}</button>
@@ -250,6 +265,7 @@
       <div class="result" in:fly={{ y: 10 }}>
         <strong>{result.text}</strong>
         {#if result.coins}<span class="mono pos">+{fmt(result.coins)}</span>{/if}
+        {#if mode === 'daily' && phase === 'won'}<RankNote res={rres} />{/if}
         {#if mode === 'daily'}
           {#if stats}
             <div class="stats">

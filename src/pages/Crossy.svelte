@@ -9,6 +9,10 @@
   import { sfx } from '../lib/sfx';
   import { pop } from '../lib/motion';
   import { t } from '../lib/i18n';
+  import RankBadge from '../components/RankBadge.svelte';
+  import RankNote from '../components/RankNote.svelte';
+  import { startRun, submitRun, type Run, type Outcome } from '../lib/ranks.svelte';
+  import { rng } from '../lib/daily';
   import { art, coinShape, drawGround, drawRow, drawDuck as paintDuck } from '../games/crossyDraw';
   type Dir = 'up' | 'down' | 'left' | 'right';
 
@@ -23,6 +27,10 @@
   let staked = $state(0);
   let coinsGot = $state(0);
   let lastLog: Item | null = null;
+  let run: Run | null = null; // ranked run: its seed builds the world
+  let starting = $state(false); // waiting for the server's seed after the first key
+  let rres = $state<Outcome>(null);
+  let rec = $state(false);
   let flash = $state<{ text: string; id: number; big?: boolean } | null>(null);
   const mult = $derived(multAt(score));
 
@@ -33,8 +41,8 @@
   type Bit = { x: number; y: number; vx: number; vy: number; life: number; c: string };
   let bits: Bit[] = [];
 
-  function reset() {
-    world = newWorld(Math.random);
+  function reset(rnd: () => number = Math.random) {
+    world = newWorld(rnd);
     Object.assign(P, { x: 5, row: 2, fromX: 5, fromRow: 2, hop: 1, face: 'up', onLog: false, deadT: 0 });
     cam = 0; camMin = 0; shake = 0; runT = 0; bits = []; queued = null;
     score = 0; cause = ''; reward = 0; staked = 0; coinsGot = 0; flash = null;
@@ -46,11 +54,21 @@
     if (phase === 'dead') return;
     if (phase === 'ready') {
       // every run is played for credits: no stake, no reward
+      if (starting) return;
       const amt = Math.min(MAX_STAKE, Math.floor(wallet.balance), Math.max(MIN_STAKE, Math.round(betAmt)));
       if (amt < MIN_STAKE) { bump(); return; }
-      staked = amt;
-      takeStake(amt);
-      phase = 'play';
+      starting = true;
+      startRun('crossy').then((r) => {
+        starting = false;
+        if (phase !== 'ready' || amt > wallet.balance) return;
+        run = r; rres = null; rec = false;
+        if (r) reset(rng(r.seed));
+        staked = amt;
+        takeStake(amt);
+        phase = 'play';
+        move(d);
+      });
+      return;
     }
     if (P.hop < 1) { queued = d; return; }
     P.face = d;
@@ -83,6 +101,7 @@
     if (c === 'log') burst('#a8703f', 18);
     reward = coinsGot;
     settle(0, 0);
+    finish();
     if (score > best) { best = score; localStorage.setItem('betly:crossy', String(best)); }
   }
   function cashOut() {
@@ -94,7 +113,13 @@
     settle(win, win);
     reward = win + coinsGot;
     sfx('cash');
+    finish();
     if (score > best) { best = score; localStorage.setItem('betly:crossy', String(best)); }
+  }
+  function finish() {
+    rec = score > best;
+    const rn = run; run = null;
+    submitRun(rn, score, (o) => (rres = o));
   }
   function show(text: string, big = false) { flash = { text, id: performance.now(), big }; }
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
@@ -329,6 +354,7 @@
     <div class="tools">
       <div class="score"><span class="eyebrow">{t('cr.score')}</span><strong class="mono">{score}</strong></div>
       <div class="score"><span class="eyebrow">{t('sn.best')}</span><strong class="mono">{best}</strong></div>
+      <RankBadge board="crossy" />
       <HowTo id="crossy" />
     </div>
   </header>
@@ -357,7 +383,7 @@
       {#if phase === 'ready'}
         <div class="overlay soft" in:fly={{ y: 10, duration: 250 }}>
           <strong>{t('cr.ready')}</strong>
-          <span>{coarse ? t('cr.touch') : t('cr.keys')}</span>
+          <span>{starting ? '…' : coarse ? t('cr.touch') : t('cr.keys')}</span>
         </div>
       {:else if phase === 'dead'}
         <div class="overlay" in:fly={{ y: 10, duration: 300, delay: 250 }}>
@@ -365,6 +391,7 @@
           <strong class="mono big">{score}</strong>
           {#if staked && cause !== 'cash'}<span class="mono minus">−{fmt(staked)}</span>{/if}
           {#if reward}<span class="mono plus" in:pop={{ delay: 400 }}>+{fmt(reward)} Credits{#if cause === 'cash'} · ×{mult.toFixed(2)}{/if}</span>{/if}
+          <RankNote res={rres} record={rec} />
           <span>{coarse ? t('cr.again.touch') : t('cr.again')}</span>
         </div>
       {/if}

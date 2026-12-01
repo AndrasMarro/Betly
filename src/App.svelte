@@ -55,6 +55,7 @@
     tanks: () => import('./pages/Tanks.svelte'),
     classic: () => import('./pages/Lobby.svelte'),
     arcade: () => import('./pages/Lobby.svelte'),
+    ranks: () => import('./pages/Ranks.svelte'),
     soon: () => import('./pages/Soon.svelte'),
     impressum: () => import('./pages/Legal.svelte'),
     datenschutz: () => import('./pages/Legal.svelte'),
@@ -133,10 +134,10 @@
       <button class="btn icon ghost music" class:off={!settings.music || !settings.sound} onclick={() => (settings.music = !(settings.music && settings.sound)) && (settings.sound = true)} aria-label={t('settings.music')} aria-pressed={settings.music && settings.sound}>
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M9 18V5l11-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="17" cy="16" r="3" /></svg>
       </button>
-      <button class="btn icon ghost acct" onclick={() => (ui.account = true)} aria-label={t('acc.title')} title={account.user?.email ?? t('acc.google')}>
-        {#if account.user?.avatar && avatarOk}
+      <button class="btn icon ghost acct" onclick={() => (ui.account = true)} aria-label={t('acc.title')} title={ui.signedIn ? account.user?.email : t('acc.google')}>
+        {#if account.user && !account.user.guest && account.user.avatar && avatarOk}
           <img src={account.user.avatar} alt="" referrerpolicy="no-referrer" onerror={() => (avatarOk = false)} />
-        {:else if account.user}
+        {:else if account.user && !account.user.guest}
           <span class="initial">{(account.user.name || account.user.email || '?')[0].toUpperCase()}</span>
         {:else}
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="8" r="4" /><path d="M4 21a8 8 0 0 1 16 0" /></svg>

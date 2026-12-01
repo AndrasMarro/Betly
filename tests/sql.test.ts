@@ -1,0 +1,245 @@
+// SQL checks: the migrations run in an in-memory Postgres (PGlite) behind a small stand-in for Supabase's `auth` schema.
+// Run: npm run test:sql
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
+import { PGlite } from '@electric-sql/pglite';
+
+const dir = new URL('../supabase/migrations/', import.meta.url);
+
+/** A fresh database: the auth stub, then every migration in order. */
+async function fresh(): Promise<PGlite> {
+  const db = new PGlite();
+  await db.exec(readFileSync(new URL('./sql/auth-stub.sql', import.meta.url), 'utf8'));
+  for (const f of readdirSync(dir).filter((n) => n.endsWith('.sql')).sort()) await db.exec(readFileSync(new URL(f, dir), 'utf8'));
+  return db;
+}
+/** Run `fn` as a signed-in user (uid), as a visitor without login (null) or as the service role ('service'). Role and claim are reset afterwards. */
+async function as<T>(db: PGlite, uid: string | null | 'service', fn: () => Promise<T>): Promise<T> {
+  await db.query(`select set_config('request.jwt.claim.sub', $1, false)`, [uid && uid !== 'service' ? uid : '']);
+  await db.exec(`set role ${uid === 'service' ? 'service_role' : uid ? 'authenticated' : 'anon'}`);
+  try { return await fn(); } finally { await db.exec(`reset role`); await db.query(`select set_config('request.jwt.claim.sub', '', false)`); }
+}
+/** Create a user in auth.users (like Supabase does on sign-up) and return the id. */
+async function user(db: PGlite, o: { anon?: boolean } = {}): Promise<string> {
+  const r = await db.query<{ id: string }>(`insert into auth.users (is_anonymous) values ($1) returning id`, [!!o.anon]);
+  return r.rows[0].id;
+}
+
+// saves: own rows only
+{
+  const db = await fresh(); const a = await user(db), b = await user(db);
+  await as(db, a, () => db.query(`insert into public.saves (key, data) values ('betly:snake', '{}')`));
+  assert.equal((await as(db, b, () => db.query(`select * from public.saves`))).rows.length, 0);
+  await assert.rejects(as(db, a, () => db.query(`insert into public.saves (key, data) values ('betly:wallet', '{"balance":-1,"rounds":0}')`)));
+}
+
+
+const q = <T = Record<string, unknown>>(db: PGlite, sql: string, args: unknown[] = []) => db.query<T>(sql, args).then((r) => r.rows);
+const one = async <T = Record<string, unknown>>(db: PGlite, sql: string, args: unknown[] = []) => (await q<T>(db, sql, args))[0];
+
+// ---------- profiles ----------
+{
+  const db = await fresh(); const a = await user(db, { anon: true }), b = await user(db);
+  const pa = await one<{ name: string; friend_code: string; guest: boolean }>(db, `select name, friend_code, guest from public.profiles where id = $1`, [a]);
+  assert.match(pa.friend_code, /^[A-HJ-NP-Z2-9]{6}$/);
+  assert.match(pa.name, /^Player-\d{4}$/);
+  assert.equal(pa.guest, true);
+  assert.equal((await one<{ guest: boolean }>(db, `select guest from public.profiles where id = $1`, [b])).guest, false);
+  // an anonymous user that links Google becomes a normal one: the profile follows
+  await db.query(`update auth.users set is_anonymous = false where id = $1`, [a]);
+  assert.equal((await one<{ guest: boolean }>(db, `select guest from public.profiles where id = $1`, [a])).guest, false);
+  // rename: length, characters, blocked words
+  await as(db, a, () => db.query(`select public.rename('Al')`));
+  assert.equal((await one<{ name: string }>(db, `select name from public.profiles where id = $1`, [a])).name, 'Al');
+  for (const bad of ['A', 'xAdminx', '<b>', 'BETLY', 'a'.repeat(21), '   ']) await assert.rejects(as(db, a, () => db.query(`select public.rename($1)`, [bad])), undefined, bad);
+  await as(db, a, () => db.query(`select public.rename($1)`, ['Jürgen_2']));
+  assert.equal((await one<{ name: string }>(db, `select name from public.profiles where id = $1`, [a])).name, 'Jürgen_2');
+  // others can read the name but not change it, and never see the friend code
+  assert.equal((await as(db, b, () => q<{ name: string }>(db, `select name from public.profiles where id = $1`, [a])))[0].name, 'Jürgen_2');
+  assert.equal((await as(db, null, () => q(db, `select id, name, guest, title from public.profiles`))).length, 2);
+  await assert.rejects(as(db, b, () => db.query(`update public.profiles set name = 'Mine' where id = $1`, [a])));
+  await assert.rejects(as(db, a, () => db.query(`update public.profiles set banned = false where id = $1`, [a])));
+  await assert.rejects(as(db, b, () => db.query(`select friend_code from public.profiles`)));
+  await assert.rejects(as(db, b, () => db.query(`select banned from public.profiles`)));
+  await assert.rejects(as(db, b, () => db.query(`insert into public.profiles (id, name, friend_code) values (gen_random_uuid(), 'Fake', 'AAAAAA')`)));
+  await assert.rejects(as(db, b, () => db.query(`select public.make_profile($1, true)`, [b])));
+}
+// friend codes: a clash rolls again instead of failing the sign-up
+{
+  const db = await fresh();
+  await db.query(`select setseed(0.5)`); await user(db);
+  await db.query(`select setseed(0.5)`); await user(db);
+  const codes = await q<{ friend_code: string }>(db, `select friend_code from public.profiles`);
+  assert.equal(new Set(codes.map((c) => c.friend_code)).size, 2);
+}
+// users that existed before the migration get a profile when it runs (and running it twice changes nothing)
+{
+  const db = new PGlite();
+  await db.exec(readFileSync(new URL('./sql/auth-stub.sql', import.meta.url), 'utf8'));
+  await db.exec(readFileSync(new URL('001_init.sql', dir), 'utf8'));
+  await db.exec(`insert into auth.users (is_anonymous) values (false), (true)`);
+  const mig = readFileSync(new URL('003_ranks.sql', dir), 'utf8');
+  await db.exec(readFileSync(new URL('002_daily_lotto.sql', dir), 'utf8'));
+  await db.exec(mig);
+  const before = await q(db, `select * from public.profiles order by id`);
+  assert.equal(before.length, 2);
+  await db.exec(mig);
+  assert.deepEqual(await q(db, `select * from public.profiles order by id`), before);
+}
+
+// ---------- runs and best scores ----------
+const start = (db: PGlite, uid: string, board: string) => as(db, uid, () => one<{ id: string; seed: string }>(db, `select * from public.start_run($1)`, [board]));
+const age = (db: PGlite, id: string, secs: number) => as(db, 'service', () => db.query(`update public.runs set started_at = now() - make_interval(secs => $2) where id = $1`, [id, secs]));
+const finish = (db: PGlite, uid: string, id: string, score: number) =>
+  as(db, uid, () => one<{ status: string; reason: string | null; rank: number | null }>(db, `select * from public.finish_run($1, $2)`, [id, score]));
+/** One verified run of `score` after `secs` seconds. */
+async function play(db: PGlite, uid: string, board: string, score: number, secs = 60) {
+  const r = await start(db, uid, board); await age(db, r.id, secs);
+  return finish(db, uid, r.id, score);
+}
+const top = (db: PGlite, uid: string | null, board: string, period = 'all') => as(db, uid, () => q<{ rank: number; name: string; score: number; me: boolean }>(db, `select * from public.top_scores($1, $2)`, [board, period]));
+
+{ // keys
+  const db = await fresh();
+  assert.equal((await one<{ w: string }>(db, `select public.week_key('2026-11-29T23:30:00Z') w`)).w, '2026-W49');
+  assert.equal((await one<{ w: string }>(db, `select public.week_key('2027-01-01T12:00:00Z') w`)).w, '2026-W53');
+  assert.equal((await one<{ d: string }>(db, `select public.day_key('2026-12-01T23:30:00Z') d`)).d, '2026-12-02');
+  assert.equal((await one<{ n: string }>(db, `select count(*)::text n from public.boards`)).n, '23');
+}
+{ // start_run
+  const db = await fresh(); const a = await user(db), b = await user(db);
+  await assert.rejects(as(db, null, () => db.query(`select * from public.start_run('tetris')`)), /permission denied/);
+  await assert.rejects(as(db, a, () => db.query(`select * from public.start_run('nope')`)), /board/);
+  for (let i = 0; i < 120; i++) await start(db, a, 'tetris'); // quick games (snake) can restart every 30 s
+  await assert.rejects(start(db, a, 'tetris'), /rate/);
+  await start(db, b, 'tetris'); // the limit is per user
+  const seeds = await q<{ seed: string }>(db, `select seed from public.runs where board = 'tetris'`);
+  for (const { seed } of seeds) assert.ok(+seed >= 1 && +seed <= 2 ** 31 - 1);
+  assert.ok(new Set(seeds.map((x) => x.seed)).size > 20, 'random seeds differ');
+  // a run that is older than an hour does not count against the limit
+  await as(db, 'service', () => db.query(`update public.runs set started_at = now() - interval '2 hours' where user_id = $1`, [a]));
+  await start(db, a, 'tetris');
+}
+{ // daily boards share one seed
+  const db = await fresh(); const a = await user(db), b = await user(db);
+  const x = await start(db, a, 'snake-daily'), y = await start(db, b, 'snake-daily'), z = await start(db, a, 'snake-daily');
+  assert.equal(x.seed, y.seed); assert.equal(x.seed, z.seed);
+  assert.ok(+x.seed >= 1 && +x.seed <= 2 ** 31 - 1);
+  assert.notEqual(x.seed, (await start(db, a, 'words-daily')).seed);
+}
+{ // finish_run: twice, foreign, unauthenticated
+  const db = await fresh(); const a = await user(db), b = await user(db);
+  const r = await start(db, a, 'tetris'); await age(db, r.id, 60);
+  await assert.rejects(finish(db, b, r.id, 100)); // somebody else's run
+  await assert.rejects(as(db, null, () => db.query(`select * from public.finish_run($1, 100)`, [r.id])), /permission denied/);
+  const f1 = await finish(db, a, r.id, 1000);
+  assert.deepEqual(f1, { status: 'verified', reason: null, rank: 1 });
+  assert.deepEqual(await finish(db, a, r.id, 5), f1); // a repeat (double click, retry after a timeout) returns the saved result
+  assert.deepEqual(await finish(db, a, r.id, 999999), f1);
+  assert.equal((await one<{ n: string }>(db, `select count(*)::text n from public.best_scores where board = 'tetris' and period = 'all'`)).n, '1');
+  assert.equal((await one<{ score: number }>(db, `select score from public.best_scores`)).score, 1000);
+}
+{ // rejections
+  const db = await fresh(); const a = await user(db);
+  let r = await start(db, a, 'memory-16-normal'); // no time at all: fewest turns need a minimum duration
+  assert.deepEqual(await finish(db, a, r.id, 10), { status: 'rejected', reason: 'too_short', rank: null });
+  r = await start(db, a, 'tetris'); // points boards: a quick honest death is fine, the rate limit guards them
+  assert.equal((await finish(db, a, r.id, 10)).status, 'verified');
+  assert.equal((await play(db, a, 'tetris', 256694401, 3600)).reason, 'too_high');
+  assert.equal((await play(db, a, 'tetris', 71304 * 20 + 1, 10)).reason, 'too_fast'); // limit is 71304 * (10 + 5)
+  assert.equal((await play(db, a, 'tetris', 71304 * 15, 10)).status, 'verified'); // exactly at the limit is fine
+  assert.equal((await play(db, a, 'tetris', -1, 30)).reason, 'too_low');
+  assert.equal((await play(db, a, 'memory-16-normal', 7, 30)).reason, 'too_low'); // fewer turns than pairs
+  assert.equal((await play(db, a, 'ms-hard', 5, 30)).reason, 'too_short'); // minesweeper hard: at least 40 s
+  assert.equal((await play(db, a, 'words-daily', 7, 30)).reason, 'too_high');
+  // not on the board, and the replay is kept out of sight
+  assert.equal((await one<{ n: string }>(db, `select count(*)::text n from public.best_scores where score in (10, 256694401, -1)`)).n, '0');
+  // a run started before the app was updated does not count
+  r = await start(db, a, 'g2048'); await age(db, r.id, 60);
+  await as(db, 'service', () => db.query(`update public.app_version set v = 'next'`));
+  assert.equal((await finish(db, a, r.id, 100)).reason, 'version');
+}
+{ // best score: only better replaces; weeks and days
+  const db = await fresh(); const a = await user(db);
+  await play(db, a, 'tetris', 500);
+  await play(db, a, 'tetris', 300);
+  assert.equal((await top(db, a, 'tetris'))[0].score, 500);
+  await play(db, a, 'tetris', 900);
+  assert.deepEqual((await top(db, a, 'tetris')).map((x) => x.score), [900]);
+  const wk = (await one<{ w: string }>(db, `select public.week_key() w`)).w;
+  assert.equal((await top(db, a, 'tetris', wk))[0].score, 900);
+  assert.equal((await q(db, `select * from public.best_scores where board = 'tetris'`)).length, 2); // all + this week
+  await play(db, a, 'snake-daily', 20);
+  const day = (await one<{ d: string }>(db, `select public.day_key() d`)).d;
+  assert.equal((await top(db, a, 'snake-daily', day))[0].score, 20);
+  assert.equal((await q(db, `select * from public.best_scores where board = 'snake-daily'`)).length, 3); // all + week + day
+  // lower is better on asc boards
+  const b = await user(db);
+  await play(db, a, 'memory-16-normal', 20); await play(db, b, 'memory-16-normal', 12); await play(db, a, 'memory-16-normal', 25);
+  const m = await top(db, a, 'memory-16-normal');
+  assert.deepEqual(m.map((x) => [x.rank, x.score, x.me]), [[1, 12, false], [2, 20, true]]);
+}
+{ // minesweeper: the server's clock counts, not the client's value
+  const db = await fresh(); const a = await user(db);
+  const r = await start(db, a, 'ms-medium'); await age(db, r.id, 100);
+  const f = await finish(db, a, r.id, 1);
+  assert.equal(f.status, 'verified');
+  const sc = (await top(db, a, 'ms-medium'))[0].score;
+  assert.ok(sc >= 100 && sc <= 101, 'score is the server time: ' + sc);
+}
+{ // ties, bans, ranks
+  const db = await fresh(); const a = await user(db), b = await user(db), c = await user(db);
+  await play(db, a, 'g2048', 5000); await play(db, b, 'g2048', 5000); await play(db, c, 'g2048', 100);
+  const t = await top(db, c, 'g2048');
+  assert.equal(t.length, 3);
+  assert.deepEqual(t.map((x) => [x.rank, x.score, x.me]), [[1, 5000, false], [2, 5000, false], [3, 100, true]]); // the earlier one is ahead, ranks are unique
+  const first = (await one<{ name: string }>(db, `select p.name from public.best_scores s join public.profiles p on p.id = s.user_id order by s.achieved_at limit 1`)).name;
+  assert.equal(t[0].name, first);
+  // same rank for everybody who looks
+  assert.deepEqual((await top(db, a, 'g2048')).map((x) => x.rank), [1, 2, 3]);
+  assert.deepEqual((await top(db, null, 'g2048')).map((x) => x.me), [false, false, false]);
+  assert.deepEqual(await as(db, c, () => q(db, `select * from public.my_rank('g2048', 'all')`)), [{ rank: 3, score: 100 }]);
+  assert.deepEqual(await as(db, c, () => q(db, `select * from public.my_rank('tetris', 'all')`)), []);
+  // banned players vanish and everybody below moves up
+  await as(db, 'service', () => db.query(`update public.profiles set banned = true where id = $1`, [a]));
+  assert.deepEqual((await top(db, c, 'g2048')).map((x) => [x.rank, x.score]), [[1, 5000], [2, 100]]);
+  assert.deepEqual(await as(db, c, () => q(db, `select * from public.my_rank('g2048', 'all')`)), [{ rank: 2, score: 100 }]);
+  assert.equal((await q(db, `select * from public.top_scores('g2048', 'all', 1)`)).length, 1);
+  // and their profile (name) is no longer readable over REST, not even anonymously
+  assert.equal((await as(db, null, () => q(db, `select id from public.profiles where id = $1`, [a]))).length, 0);
+  assert.equal((await as(db, c, () => q(db, `select id from public.profiles where id = $1`, [a]))).length, 0);
+}
+{ // direct access is closed
+  const db = await fresh(); const a = await user(db);
+  const r = await start(db, a, 'tetris'); await age(db, r.id, 60); await finish(db, a, r.id, 100);
+  await assert.rejects(as(db, a, () => db.query(`insert into public.best_scores (board, period, user_id, score, run_id, achieved_at) values ('tetris', 'all', $1, 99999, $2, now())`, [a, r.id])));
+  await assert.rejects(as(db, a, () => db.query(`update public.best_scores set score = 99999`)));
+  await assert.rejects(as(db, a, () => db.query(`select * from public.best_scores`)));
+  await assert.rejects(as(db, a, () => db.query(`insert into public.runs (user_id, board, seed, version) values ($1, 'tetris', 1, 'x')`, [a])));
+  await assert.rejects(as(db, a, () => db.query(`update public.runs set score = 99999`)));
+  await assert.rejects(as(db, a, () => db.query(`update public.boards set max_score = 2147483647`)));
+  await assert.rejects(as(db, a, () => db.query(`select * from public.app_version`)));
+  await assert.rejects(as(db, a, () => db.query(`select replay from public.runs`))); // the replay is for the checker only
+  await assert.rejects(as(db, a, () => db.query(`select * from public.runs`)));
+  assert.equal((await as(db, a, () => q(db, `select id, board, status from public.runs`))).length, 1);
+  const b = await user(db);
+  assert.equal((await as(db, b, () => q(db, `select id from public.runs`))).length, 0); // other people's runs are invisible
+  assert.equal((await as(db, null, () => q(db, `select * from public.boards`))).length, 23); // the board list is public
+  // helpers are not callable from outside, nor is finishing without a login
+  await assert.rejects(as(db, a, () => db.query(`select * from public.board_rank('tetris', 'all', $1)`, [a])));
+  await assert.rejects(as(db, null, () => db.query(`select * from public.start_run('tetris')`)), /permission denied/);
+  await assert.rejects(as(db, null, () => db.query(`select * from public.my_rank('tetris', 'all')`)), /permission denied/);
+  await assert.rejects(as(db, null, () => db.query(`select public.rename('Nobody')`)), /permission denied/);
+  assert.equal((await as(db, null, () => q(db, `select * from public.top_scores('tetris', 'all')`))).length, 1); // anyone may look at the lists
+  // the replay column stays empty without a replay and the service role can read it
+  assert.equal((await as(db, 'service', () => q(db, `select replay from public.runs`))).length, 1);
+}
+// 003 can be run again at any time
+{
+  const db = await fresh(); const a = await user(db);
+  await play(db, a, 'tetris', 123);
+  await db.exec(readFileSync(new URL('003_ranks.sql', dir), 'utf8'));
+  assert.equal((await top(db, a, 'tetris'))[0].score, 123);
+}
+
+console.log('sql checks passed');
