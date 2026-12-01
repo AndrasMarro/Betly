@@ -6,7 +6,7 @@
   import ArcadeLayout from '../components/ArcadeLayout.svelte';
   import BetInput from '../components/BetInput.svelte';
   import { newSnake, step, multiplier, factor, dailyMods, DEFAULT_MODS, MOD_FACTOR, HUNGER, TICK_MS, PER_POINT, MAX_BOOST, OPPOSITE, type Snake, type Dir, type Mods, type Pt } from '../games/snake';
-  import { rng, today } from '../lib/daily';
+  import { rng } from '../lib/daily';
   import { wallet, settle, stake as takeStake, fmt, settings, skillRoom } from '../lib/state.svelte';
   import { byId, gameName } from '../lib/games';
   import { sfx } from '../lib/sfx';
@@ -15,7 +15,9 @@
   import RankBadge from '../components/RankBadge.svelte';
   import RankNote from '../components/RankNote.svelte';
   import { startRun, submitRun, type Run, type Outcome } from '../lib/ranks.svelte';
-  import { boardFor } from '../games/ranks';
+  import { boardFor, dayKey } from '../games/ranks';
+  import { recorder } from '../games/replay';
+  import { VERSION } from '../lib/version';
 
   // ---------- settings (remembered) ----------
   const saved = (() => { try { return JSON.parse(localStorage.getItem('betly:snake') || '{}'); } catch { return {}; } })();
@@ -24,14 +26,15 @@
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
   let bet = $state(10);
   const MAX_STAKE = 500;
+  const zurichDay = () => +dayKey(new Date()).replaceAll('-', ''); // the server's day for the daily board
   $effect(() => { if (bet > MAX_STAKE) bet = MAX_STAKE; });
   let mode = $state<'free' | 'daily'>(/[?&]daily/.test(location.hash) ? 'daily' : 'free'); // #/snake?daily opens the challenge
   const stored = { free: 0, day: 0, daily: 0, ...saved.best };
-  let best = $state<{ free: number; day: number; daily: number }>(stored.day === today() ? stored : { ...stored, day: today(), daily: 0 });
+  let best = $state<{ free: number; day: number; daily: number }>(stored.day === zurichDay() ? stored : { ...stored, day: zurichDay(), daily: 0 });
   $effect(() => { try { localStorage.setItem('betly:snake', JSON.stringify({ mods, paid, best })); } catch {} });
 
-  const DAY = today();
-  const DAILY = dailyMods(rng(DAY * 13 + 1));
+  let DAY = $state(zurichDay()); // a ranked daily board uses the Zurich day, taken when the round starts
+  const DAILY = $derived(dailyMods(rng(DAY * 13 + 1)));
   const active = $derived(mode === 'daily' ? DAILY : mods);
   const perPoint = $derived(Math.round(PER_POINT * Math.min(MAX_BOOST, factor(active, mode === 'daily') ** 0.3) * 1000) / 1000);
 
@@ -48,6 +51,8 @@
   let isDaily = false;
   let run: Run | null = null; // ranked run: its seed drives apples and walls
   let starting = $state(false);
+  let recd: ReturnType<typeof recorder> | null = null;
+  const RDIRS: Dir[] = ['up', 'down', 'left', 'right']; // replay codes, see games/replay/snake.ts
   let rres = $state<Outcome>(null);
   let rec = $state(false);
   // preview the chosen board while not playing
@@ -58,6 +63,10 @@
 
   async function start() {
     if (phase === 'play' || starting) return;
+    if (mode === 'daily') {
+      const z = zurichDay();
+      if (z !== DAY) { DAY = z; if (best.day !== z) best = { ...best, day: z, daily: 0 }; }
+    }
     const m = $state.snapshot(active) as Mods;
     if ((paid ? bet : 0) > wallet.balance) return;
     const b = boardFor('snake', { daily: mode === 'daily', mods: m });
@@ -67,6 +76,7 @@
     if (staked > wallet.balance) return;
     if (staked) takeStake(staked);
     rres = null; rec = false;
+    recd = run ? recorder(VERSION, b!, run.seed) : null;
     rand = run ? rng(run.seed) : isDaily ? rng(DAY * 101) : Math.random;
     game = newSnake(m, rand);
     prev = game.body.map((p) => ({ ...p }));
@@ -94,7 +104,8 @@
   function record() {
     rec = points > (isDaily ? best.daily : best.free);
     const rn = run; run = null;
-    submitRun(rn, points, (o) => (rres = o));
+    const rp = recd?.done(game.ticks); recd = null;
+    submitRun(rn, points, (o) => (rres = o), rp, isDaily ? DAY : undefined);
     if (isDaily) best.daily = Math.max(best.daily, points);
     else best.free = Math.max(best.free, points);
   }
@@ -152,7 +163,9 @@
       while (acc >= tick && phase === 'play') {
         acc -= tick;
         prev = game.body.map((p) => ({ ...p }));
-        const r = step(game, queue.shift() ?? game.dir, rand);
+        const q = queue.shift();
+        if (q) recd?.push(game.ticks, RDIRS.indexOf(q));
+        const r = step(game, q ?? game.dir, rand);
         if (r === 'eat') { points = game.points; mult = multiplier(game, isDaily); sfx('gem'); }
         if (r === 'poison') { points = game.points; mult = multiplier(game, isDaily); sfx('lose'); }
         if (r === 'dead') die();

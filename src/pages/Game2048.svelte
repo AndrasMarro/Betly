@@ -12,6 +12,8 @@
   import RankNote from '../components/RankNote.svelte';
   import { startRun, submitRun, type Run, type Outcome } from '../lib/ranks.svelte';
   import { rng } from '../lib/daily';
+  import { recorder } from '../games/replay';
+  import { VERSION } from '../lib/version';
 
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
   const saved = (() => { try { return JSON.parse(localStorage.getItem('betly:2048') || '{}'); } catch { return {}; } })();
@@ -33,6 +35,9 @@
   const win = $derived(Math.round(staked * mult * 100) / 100);
   let run: Run | null = null; // ranked run: its seed drives the spawns
   let rnd: () => number = Math.random;
+  let recd: ReturnType<typeof recorder> | null = null;
+  let moves = 0;
+  const DIRS: Dir[] = ['left', 'right', 'up', 'down']; // replay codes, see games/replay/g2048.ts
   let starting = $state(false);
   let rres = $state<Outcome>(null);
   let rec = $state(false);
@@ -48,6 +53,7 @@
     if (phase === 'play' && staked) return;
     if (paid && bet > wallet.balance) return;
     rnd = run ? rng(run.seed) : Math.random;
+    recd = run ? recorder(VERSION, 'g2048', run.seed) : null; moves = 0;
     staked = paid ? bet : 0;
     if (staked) takeStake(staked);
     tiles = newBoard(rnd);
@@ -62,7 +68,8 @@
     phase = 'over';
     rec = score > bestAtStart;
     const rn = run; run = null;
-    submitRun(rn, score, (o) => (rres = o));
+    const rp = recd?.done(moves); recd = null;
+    submitRun(rn, score, (o) => (rres = o), rp);
     staked = 0;
     sfx(cashed && w ? 'cash' : 'lose');
   }
@@ -70,6 +77,7 @@
     if (phase !== 'play') return;
     const r = slide(tiles, d);
     if (!r.moved) return;
+    recd?.push(moves++, DIRS.indexOf(d));
     const before = big;
     tiles = spawn(r.tiles, rnd);
     score += r.gained;

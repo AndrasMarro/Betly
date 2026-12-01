@@ -20,6 +20,8 @@
   import { startRun, submitRun, type Run, type Outcome } from '../lib/ranks.svelte';
   import { boardFor } from '../games/ranks';
   import { rng } from '../lib/daily';
+  import { recorder } from '../games/replay';
+  import { VERSION } from '../lib/version';
 
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
   const saved = (() => { try { return JSON.parse(localStorage.getItem('betly:memory') || '{}'); } catch { return {}; } })();
@@ -103,18 +105,23 @@
   const memBoard = $derived(mode === 'solo' ? boardFor('memory', { mode, size, diff }) : null);
   let run: Run | null = null; // ranked solo run: its seed deals the cards
   let rnd: () => number = Math.random;
+  let recd: ReturnType<typeof recorder> | null = null;
+  let flipNr = 0;
   let starting = $state(false);
   let rres = $state<Outcome>(null);
   let rec = $state(false);
   async function start() {
     if (!isHost || starting || (share.phase === 'play' && locked)) return; // a free solo game can simply be dealt again
     run = null; rnd = Math.random; rres = null; rec = false;
-    if (memBoard) { starting = true; run = await startRun(memBoard); starting = false; if (run) rnd = rng(run.seed); }
+    recd = null;
+    const mb = memBoard;
+    if (mb) { starting = true; run = await startRun(mb); starting = false; if (run) { rnd = rng(run.seed); recd = recorder(VERSION, mb, run.seed); } }
+    flipNr = 0;
     if (bet > MAX_STAKE) bet = MAX_STAKE;
     const players = roster();
     if (mode === 'solo' && paid && (bet <= 0 || bet > wallet.balance)) return;
     if (mode === 'duel' && (players.length < 2 || bet > wallet.balance)) return;
-    faces = deal(size / 2, theme, rnd);
+    faces = deal(size / 2, run ? 'symbols' : theme, rnd); // ranked: the replay expects the 'symbols' draw (its indices also exist in the cards theme)
     brains = new Map(players.filter((p) => p.bot).map((p) => [p.id, new Brain(FORGET[diff])]));
     misses = 0; busy = false; started = Date.now();
     Object.assign(share, {
@@ -142,6 +149,7 @@
     if (!allowed) return;
     c.face = faces[i];
     share.open.push(i);
+    recd?.push(flipNr++, i);
     for (const b of brains.values()) b.see(i, faces[i]);
     sfx('card');
     push(true);
@@ -208,7 +216,8 @@
       rec = !best[key] || share.turns < best[key];
       if (rec) best = { ...best, [key]: share.turns };
       const rn = run; run = null;
-      submitRun(rn, share.turns, (o) => (rres = o));
+      const rp = recd?.done(flipNr); recd = null;
+      submitRun(rn, share.turns, (o) => (rres = o), rp);
     } else {
       const r = ranks(share.players.map((p) => ({ id: p.id, score: p.pairs })));
       const pay = sidePots(share.players.map((p) => ({ id: p.id, stake: p.stake, rank: r[p.id] })));

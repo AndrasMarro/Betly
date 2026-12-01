@@ -36,7 +36,7 @@ const pairs = (a: unknown, max: number): boolean => {
   if (!Array.isArray(a)) return false;
   let last = 0;
   for (const p of a) {
-    if (!Array.isArray(p) || p.length !== 2 || !Number.isFinite(p[0]) || !Number.isFinite(p[1]) || !int(p[0]) || p[0] < last || p[0] > max) return false;
+    if (!Array.isArray(p) || p.length !== 2 || !Number.isFinite(p[0]) || !Number.isFinite(p[1]) || !int(p[1]) || !int(p[0]) || p[0] < last || p[0] > max) return false;
     last = p[0];
   }
   return true;

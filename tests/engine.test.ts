@@ -2162,3 +2162,173 @@ import * as TK from '../src/games/tanks.ts';
   await assert.rejects(RP.decode(await RP.encode({ ...r, seed: 1.5 })), 'seed');
   console.log('replay checks passed');
 }
+
+// replay play() (2.2): 2048, Snake, Memory, Minesweeper. Die Läufe entstehen mit einem Bot, der die Engine in der Reihenfolge der Seite treibt
+{
+  const RP = await import('../src/games/replay.ts');
+  const { rng } = await import('../src/lib/daily.ts');
+  const G = await import('../src/games/replay/g2048.ts');
+  const SN = await import('../src/games/replay/snake.ts');
+  const ME = await import('../src/games/replay/memory.ts');
+  const MI = await import('../src/games/replay/minesweeper.ts');
+  const { playReplay } = await import('../src/games/replay/index.ts');
+  const E48 = await import('../src/games/g2048.ts');
+  const ESN = await import('../src/games/snake.ts');
+  const EME = await import('../src/games/memory.ts');
+  const EMS = await import('../src/games/minesweeper.ts');
+  type Rp = import('../src/games/replay.ts').Replay;
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  /** Prüft: play() gibt den Score des Bots, ein geänderter Zug, ein falscher Seed und ein kaputter Tick ändern das Ergebnis, und die Datei übersteht encode/decode. */
+  async function check(name: string, r: Rp, score: number, play: (r: Rp) => ReturnType<typeof G.play>, bad: (r: Rp) => Rp) {
+    const res = play(r);
+    assert.ok(res.ok, name + ' ok: ' + res.reason);
+    assert.equal(res.score, score, name + ' score');
+    assert.equal(res.ticks, r.ticks, name + ' ticks');
+    assert.ok(same(play(r), res), name + ' deterministisch');
+    const t = play(bad(r));
+    assert.ok(!t.ok || !same(t, res), name + ' manipulierter Zug');
+    const w = play({ ...r, seed: r.seed + 1 });
+    assert.ok(!w.ok || !same(w, res), name + ' falscher Seed');
+    assert.ok(same(play(await RP.decode(await RP.encode(r))), res), name + ' Roundtrip');
+  }
+  const setIn = (r: Rp, k: number, code: number): Rp => ({ ...r, inputs: r.inputs.map((x, j) => (j === k ? [x[0], code] : x)) as Rp['inputs'] });
+
+  // 2048: Bot probiert die Richtungen reihum, bis eine etwas bewegt
+  {
+    const seed = 12345, rnd = rng(seed), rec = RP.recorder('t', 'g2048', seed);
+    let tiles = E48.newBoard(rnd), score = 0, k = 0;
+    for (; k < 400 && E48.canMove(tiles); k++) {
+      for (let j = 0; j < 4; j++) {
+        const c = (k + j) % 4, s = E48.slide(tiles, G.DIRS[c]);
+        if (!s.moved) continue;
+        rec.push(k, c); tiles = E48.spawn(s.tiles, rnd); score += s.gained;
+        break;
+      }
+    }
+    const r = rec.done(k);
+    assert.ok(score > 100 && k > 100, '2048 Bot spielt');
+    await check('2048', r, score, G.play, (x) => setIn(x, 7, (x.inputs[7][1] + 1) % 4));
+    assert.ok(!G.play({ ...r, board: 'tetris' }).ok, '2048 falsches Brett');
+    assert.ok(!G.play({ ...r, inputs: [...r.inputs.slice(0, 5), [5, 9], ...r.inputs.slice(6)] }).ok, '2048 unbekannter Code');
+    const hit = G.play({ ...r, checks: [[10, 0]] });
+    assert.equal(hit.hashes.length, 2, '2048 Prüfwerte bei Check-Tick und Ende');
+  }
+
+  // Snake: Bot läuft zum nächsten Apfel und weicht Körper und Rand aus; Tagesbrett mit Tageszahl
+  const snakeRun = (board: 'snake' | 'snake-daily', seed: number, day?: number): [Rp, number] => {
+    const rand = rng(seed), rec = RP.recorder('t', board, seed);
+    const s = ESN.newSnake(board === 'snake' ? ESN.DEFAULT_MODS : ESN.dailyMods(rng(day! * 13 + 1)), rand);
+    let t = 0;
+    for (; t < 500 && s.alive; t++) {
+      const h = s.body[0], a = s.apples.find((p) => p.kind !== 'poison') ?? s.apples[0];
+      const ok = (d: ESN.Dir) => {
+        const q = { x: h.x + ESN.DIRS[d].x, y: h.y + ESN.DIRS[d].y };
+        return d !== ESN.OPPOSITE[s.dir] && q.x >= 0 && q.y >= 0 && q.x < s.n && q.y < s.n && !s.body.some((b) => b.x === q.x && b.y === q.y) && !s.walls.some((b) => b.x === q.x && b.y === q.y);
+      };
+      const dist = (d: ESN.Dir) => Math.abs(h.x + ESN.DIRS[d].x - a.x) + Math.abs(h.y + ESN.DIRS[d].y - a.y);
+      const opts = SN.DIRS.filter(ok).sort((p, q) => dist(p) - dist(q));
+      const d = opts.includes(s.dir) && dist(s.dir) <= dist(opts[0]) ? s.dir : opts[0] ?? s.dir;
+      if (d !== s.dir) rec.push(t, SN.DIRS.indexOf(d));
+      ESN.step(s, d, rand);
+    }
+    return [rec.done(t), s.points];
+  };
+  {
+    const [r, score] = snakeRun('snake', 777);
+    assert.ok(score >= 3 && r.ticks > 40 && r.inputs.length > 5, 'Snake Bot spielt: ' + score);
+    await check('snake', r, score, SN.play, (x) => setIn(x, 3, (x.inputs[3][1] + 1) % 4));
+    const [d, ds] = snakeRun('snake-daily', 4242, 20261201);
+    assert.ok(d.inputs.length > 3);
+    await check('snake-daily', d, ds, (x) => SN.play(x, 20261201), (x) => setIn(x, 2, (x.inputs[2][1] + 2) % 4));
+    assert.ok(!SN.play(d).ok, 'Tagesbrett ohne Tag');
+    assert.ok(!same(SN.play(d, 20261202), SN.play(d, 20261201)), 'anderer Tag gibt andere Mods');
+    assert.ok(!SN.play({ ...r, ticks: r.ticks + 5 }).ok, 'Snake: tot vor Ende');
+    assert.ok(!SN.play({ ...r, ticks: r.inputs.at(-1)![0] }).ok, 'Snake: Eingabe nach Ende');
+  }
+
+  // Memory: Bot merkt sich, was er sieht, und spielt jeden Zug mit einem bekannten Paar, sonst mit der nächsten unbekannten Karte
+  const memRun = (board: string, seed: number): [Rp, number] => {
+    const n = +board.split('-')[1], faces = EME.deal(n / 2, 'symbols', rng(seed)), rec = RP.recorder('t', board as Rp['board'], seed);
+    const seen = new Map<number, number>(), done = new Set<number>();
+    let flips = 0, turns = 0;
+    const flip = (i: number) => { rec.push(flips++, i); seen.set(i, faces[i]); };
+    while (done.size < n) {
+      const pair = [...seen].find(([i, f]) => !done.has(i) && [...seen].some(([j, g]) => j !== i && g === f && !done.has(j)));
+      let a: number, b: number;
+      if (pair) { a = pair[0]; flip(a); b = [...seen].find(([j, g]) => j !== a && g === pair[1] && !done.has(j))![0]; flip(b); }
+      else {
+        a = faces.findIndex((_, i) => !done.has(i) && !seen.has(i)); flip(a);
+        const m = [...seen].find(([j, g]) => j !== a && g === faces[a] && !done.has(j));
+        b = m ? m[0] : faces.findIndex((_, i) => i !== a && !done.has(i) && !seen.has(i));
+        flip(b);
+      }
+      turns++;
+      if (faces[a] === faces[b]) { done.add(a); done.add(b); }
+    }
+    return [rec.done(flips), turns];
+  };
+  for (const [board, seed] of [['memory-16-normal', 99], ['memory-36-hard', 5]] as const) {
+    const [r, turns] = memRun(board, seed);
+    assert.ok(turns >= r.ticks / 2 - 0.5 && turns < (+board.split('-')[1]) ** 2, board + ' Bot spielt');
+    await check(board, r, turns, ME.play, (x) => setIn(x, x.inputs.length - 1, x.inputs[0][1])); // letzte Karte durch eine schon gespielte ersetzt
+    assert.ok(!ME.play({ ...r, ticks: r.ticks - 2, inputs: r.inputs.slice(0, -2) }).ok, board + ' unfertig');
+    assert.ok(!ME.play({ ...r, board: 'memory-10-easy' }).ok, 'unbekannte Grösse');
+  }
+
+  // Minesweeper: Bot mit Löser; Aktionen mit 350 ms Abstand. Seed suchen, den er gewinnt (der Server-Seed ist beliebig).
+  const msRun = (board: 'ms-easy' | 'ms-medium' | 'ms-hard', seed: number, portrait: boolean): [Rp, number] | null => {
+    const lv = board.slice(3) as keyof typeof EMS.LEVELS, [w0, h0, m] = EMS.LEVELS[lv];
+    const [w, h] = portrait ? [h0, w0] : [w0, h0];
+    const ms = EMS.newGame(w, h, m), rand = rng(seed), guess = rng(seed ^ 0x5bd1e995), rec = RP.recorder('t', board, seed);
+    let t = 0;
+    if (portrait) rec.push(0, MI.MS_PORTRAIT);
+    const act = (i: number, a: number) => { rec.push(t, i * 4 + a); t += 350; };
+    const first = Math.floor(w / 2) + Math.floor(h / 2) * w;
+    act(first, MI.MS_OPEN); EMS.open(ms, first, undefined, rand);
+    for (let g = 0; g < 2000 && ms.state === 'play'; g++) {
+      const known = EMS.deduce(ms);
+      const mine = [...known].find(([i, v]) => v === 'm' && !ms.cells[i].flag && !ms.cells[i].open);
+      if (mine) { act(mine[0], MI.MS_FLAG); EMS.flag(ms, mine[0]); continue; }
+      const ch = ms.cells.findIndex((c, i) => c.open && c.n && EMS.neighbours(ms, i).some((j) => !ms.cells[j].open && !ms.cells[j].flag) && EMS.neighbours(ms, i).filter((j) => ms.cells[j].flag).length === c.n);
+      if (ch >= 0) { act(ch, MI.MS_CHORD); EMS.chord(ms, ch); continue; }
+      let safe = [...known].find(([i, v]) => v === 's' && !ms.cells[i].open && !ms.cells[i].flag)?.[0];
+      if (safe === undefined) { const hid = ms.cells.map((_, i) => i).filter((i) => !ms.cells[i].open && !ms.cells[i].flag); safe = hid[Math.floor(guess() * hid.length)]; }
+      act(safe, MI.MS_OPEN); EMS.open(ms, safe, undefined, rand);
+    }
+    if (ms.state !== 'won') return null;
+    return [rec.done(t - 350), Math.floor((t - 350) / 1000)];
+  };
+  for (const [board, portrait] of [['ms-easy', false], ['ms-easy', true], ['ms-medium', false], ['ms-hard', true]] as const) {
+    let found: [Rp, number] | null = null;
+    for (let seed = 1; seed < 400 && !found; seed++) found = msRun(board, seed, portrait);
+    assert.ok(found, board + ' Bot gewinnt irgendwo');
+    const [r, secs] = found!;
+    const nf = r.inputs.filter((x) => (x[1] & 3) === MI.MS_FLAG).length, nc = r.inputs.filter((x) => (x[1] & 3) === MI.MS_CHORD).length;
+    assert.ok(nf > 0, board + ' Flaggen vorhanden ' + nc);
+    await check(board + (portrait ? ' hochkant' : ''), r, secs, MI.play, (x) => setIn(x, 1 + (portrait ? 1 : 0), x.inputs[1 + (portrait ? 1 : 0)][1] ^ 4));
+    assert.ok(!MI.play({ ...r, inputs: r.inputs.slice(0, -1), ticks: r.inputs.at(-2)![0] }).ok, board + ' nicht gelöst');
+    assert.ok(!MI.play({ ...r, inputs: [...r.inputs, [r.ticks + 1, 0]], ticks: r.ticks + 1 }).ok, board + ' Eingabe nach Sieg');
+    if (board === 'ms-hard') assert.ok(!MI.play({ ...r, inputs: r.inputs.slice(1) }).ok, 'hard hochkant ohne Kennung ist ein anderes Brett');
+  }
+  assert.ok(!MI.play({ v: 't', board: 'ms-easy', seed: 1, ticks: 0, inputs: [] }).ok, 'leerer Lauf');
+  assert.equal(playReplay({ v: 't', board: 'tetris', seed: 1, ticks: 0, inputs: [] }).ok, false, 'Dispatcher kennt Tetris noch nicht');
+
+  // echte Browser-Läufe: tests/replays/*.json = { replay, score, day? }
+  {
+    const { readdirSync, readFileSync, existsSync } = await import('node:fs');
+    const dir = new URL('./replays/', import.meta.url);
+    const files = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.json')) : [];
+    for (const f of files) {
+      const fx = JSON.parse(readFileSync(new URL(f, dir), 'utf8')) as { replay: Rp; score: number; day?: number };
+      const res = playReplay(fx.replay, fx.day);
+      assert.ok(res.ok, f + ': ' + res.reason);
+      assert.equal(res.score, fx.score, f + ' Score');
+    }
+    console.log('replay fixtures:', files.length);
+  }
+  // forged codes: fractional memory index (faces[0.5] === faces[1.5] === undefined) and negative minesweeper cell
+  const forged = { v: 't', board: 'memory-12-normal' as const, seed: 1, ticks: 12, inputs: Array.from({ length: 12 }, (_, k) => [k, 0.5 + k] as [number, number]) };
+  await assert.rejects(RP.decode(await RP.encode(forged)), 'decode lehnt Bruchzahl-Codes ab');
+  assert.equal(playReplay({ v: 't', board: 'ms-easy', seed: 1, ticks: 1, inputs: [[0, -3]] }).ok, false, 'negativer Code: Urteil statt Exception');
+  console.log('replay play() checks passed: 2048, snake, memory, minesweeper');
+}

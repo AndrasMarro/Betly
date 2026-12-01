@@ -18,6 +18,10 @@
   import RankNote from '../components/RankNote.svelte';
   import { startRun, submitRun, type Run, type Outcome } from '../lib/ranks.svelte';
   import { boardFor } from '../games/ranks';
+  import { recorder } from '../games/replay';
+  import { MS_OPEN, MS_FLAG, MS_CHORD, MS_PORTRAIT } from '../games/replay/minesweeper';
+  import { rng } from '../lib/daily';
+  import { VERSION } from '../lib/version';
 
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
   type Mode = 'classic' | 'arcade' | 'coop';
@@ -102,8 +106,10 @@
   const MAX_STAKE = 500;
   $effect(() => { if (bet > MAX_STAKE) bet = MAX_STAKE; });
   let staked = $state(0);
-  // ranked run: opened with the first click (the server measures the time from there), closed when the board is won
-  let runP: Promise<Run | null> | null = null;
+  // ranked run: opened by the first click on a ranked board (before the mines are laid: its seed lays them), closed when the board is won
+  let run: Run | null = null, rand: (() => number) | undefined, tried = false, waiting = false, gen = 0, alive = true;
+  const acts: [number, number][] = []; // [tick, cell * 4 + action] of the classic board, see games/replay/minesweeper.ts
+  onDestroy(() => (alive = false));
   let rres = $state<Outcome>(null);
   let rec = $state(false);
   let t0 = 0, secs = $state(0);
@@ -176,7 +182,7 @@
   function reset() {
     if (isGuest) return;
     clearInterval(timerId);
-    runP = null; rres = null; rec = false;
+    run = null; rand = undefined; tried = waiting = false; gen++; acts.length = 0; rres = null; rec = false;
     const [w, h, m, o] = setup();
     ms = newGame(w, h, m, o);
     secs = 0; staked = 0; frames = []; replay = null; analysis = null; detected = -1; toast = null; tool = 'dig';
@@ -196,7 +202,6 @@
   const payNow = $derived(mode === 'classic' ? (csub === 'campaign' ? 0 : level === 'custom' ? customPay : MS_PAYS[level]) : mode === 'arcade' ? (sub === 'campaign' ? 0 : arcadePay) : versus ? 1.9 : 1.5);
 
   function begin() {
-    runP = msBoard ? startRun(msBoard) : null;
     t0 = performance.now();
     timerId = setInterval(() => (secs = Math.floor((performance.now() - t0) / 1000)), 250);
     if (wager && payNow && bet <= wallet.balance && bet > 0) { staked = bet; stake(bet); }
@@ -209,9 +214,16 @@
       rec = !!key && (!best[key] || secs < best[key]);
       if (key && (!best[key] || secs < best[key])) best = { ...best, [key]: secs };
       if (!versus) {
-        const p = runP, s = secs;
-        runP = null; rres = p ? 'wait' : null;
-        p?.then((run) => submitRun(run, s, (o) => (rres = o)));
+        const rn = run, board = msBoard;
+        run = null;
+        let rp;
+        if (rn && board && level !== 'custom' && acts.length) {
+          const rc = recorder(VERSION, board, rn.seed);
+          if (ms.w !== LEVELS[level][0]) rc.push(0, MS_PORTRAIT); // phone: the board is turned
+          for (const [tk, code] of acts) rc.push(tk, code);
+          rp = rc.done(acts[acts.length - 1][0]);
+        }
+        submitRun(rn, secs, (o) => (rres = o), rp);
       }
       if (staked) { const win = Math.round(staked * payNow * 100) / 100; settle(win, win, true); }
       if (mode === 'classic' && csub === 'campaign' && clvl + 1 > ccamp) { ccamp = clvl + 1; say(L('Level geschafft!', 'Level cleared!')); }
@@ -235,11 +247,24 @@
     if (mode === 'coop' && zones && !versus && !inZone(i, by)) return;
     if (versus) return actVersus(a, i, by);
     const wasReady = ms.state === 'ready';
+    if (a === 'dig' && msBoard && wasReady && !c.open && !c.flag && !tried) {
+      // first click on a ranked board: get the run (and its seed) first, then dig
+      if (waiting) return;
+      waiting = true;
+      const g = gen, board = msBoard;
+      startRun(board).then((rn) => {
+        if (g !== gen || !alive) return;
+        waiting = false; tried = true; run = rn; rand = rn ? rng(rn.seed) : undefined;
+        act(a, i, by);
+      });
+      return;
+    }
+    const rec1 = (k: number) => { if (msBoard) acts.push([wasReady ? 0 : Math.floor(performance.now() - t0), i * 4 + k]); };
     ms.note = '';
     frames = [...frames, { ms: cloneMS(ms), i, a, by }];
     if (a === 'flag') {
       if (flag(ms, i)) {
-        sfx('chip'); navigator.vibrate?.(18);
+        sfx('chip'); navigator.vibrate?.(18); rec1(MS_FLAG);
         // gentle smart flagging: a flag that completes a number opens that number's other neighbours
         if (smartFlag && mode !== 'classic' && smartAfterFlag(ms, i, by)) { if (done) finish(ms.state === 'won'); }
         else frames = frames.slice(0, -1);
@@ -251,10 +276,11 @@
       items.scanner--; tool = 'dig';
       scan(ms, i, by); sfx('gem'); say(L('Scanner: Bereich aufgedeckt', 'Scanner: area revealed'));
     } else if (c.open) {
-      if (chord(ms, i, by)) sfx('gem'); else { frames = frames.slice(0, -1); return; }
+      if (chord(ms, i, by)) { sfx('gem'); rec1(MS_CHORD); } else { frames = frames.slice(0, -1); return; }
     } else if (!c.flag) {
       const before = ms.cells.filter((x) => x.open).length;
-      const r = open(ms, i, by);
+      const r = open(ms, i, by, rand);
+      if (r !== 'none') rec1(MS_OPEN);
       if (r === 'hit') { sfx('boom'); say(L('Mine! Ein Leben weniger', 'Mine! One life lost'), true); }
       else if (r === 'shield') { sfx('stop'); say(L('Der Schild hat dich gerettet', 'The shield saved you')); }
       else if (r !== 'lost') sfx('tick');

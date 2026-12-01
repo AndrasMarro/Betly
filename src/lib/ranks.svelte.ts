@@ -3,6 +3,7 @@
 import { sb, ensureUser } from './account.svelte';
 import { settings } from './state.svelte';
 import { weekKey, dayKey, type BoardId } from '../games/ranks';
+import { encode, type Replay } from '../games/replay';
 
 export type Run = { id: string; seed: number };
 export type Finished = { status: 'verified' | 'pending' | 'rejected'; reason?: string; rank?: number };
@@ -69,10 +70,15 @@ export function finishRun(id: string, score: number, replay?: Uint8Array): Promi
 }
 
 /** Pages call this at the end of a round: tells `set` 'wait', then the verdict. Without a run it is just null (not ranked). */
-export async function submitRun(run: Run | null, score: number, set: (o: Outcome) => void) {
+export async function submitRun(run: Run | null, score: number, set: (o: Outcome) => void, replay?: Replay, day?: number) {
   if (score <= 0) run = null; // an empty round (snake into the wall) is simply not ranked, not "rejected"
   set(run ? 'wait' : null);
-  if (run) set((await finishRun(run.id, score)) ?? 'fail');
+  if (run && replay && import.meta.env.DEV) window.__lastReplay = { replay, score, ...(day ? { day } : {}) }; // test fixtures, dev only
+  if (run) {
+    let bytes: Uint8Array | undefined;
+    if (replay) try { bytes = await encode(replay); } catch {} // too big or no compression: send without
+    set((await finishRun(run.id, score, bytes)) ?? 'fail');
+  }
 }
 
 /** 'week' and 'day' become the key of the current ISO week / day in Zurich time. */
@@ -93,3 +99,5 @@ export function myRank(board: BoardId, period: Period): Promise<{ rank: number; 
     return error || !data?.[0] ? null : { rank: data[0].rank, score: data[0].score };
   })(), 8000);
 }
+
+declare global { interface Window { __lastReplay?: { replay: Replay; score: number; day?: number } } }
