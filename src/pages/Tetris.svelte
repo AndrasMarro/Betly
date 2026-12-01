@@ -21,7 +21,7 @@
   import { Room } from '../lib/net.svelte';
   import * as T from '../games/tetris';
   import { board as drawBoard, block, well, preview } from '../games/tetrisDraw';
-  import { settle, fmt, settings } from '../lib/state.svelte';
+  import { settle, fmt, settings, skillRoom } from '../lib/state.svelte';
   import { sfx } from '../lib/sfx';
   import RankBadge from '../components/RankBadge.svelte';
   import RankNote from '../components/RankNote.svelte';
@@ -177,7 +177,7 @@
   /** Pay the coins of this game (once). */
   function payCoins(extra = 0) {
     const c = ui.earned + extra;
-    if (c > 0) settle(c, c);
+    if (c > 0) settle(c, c, true);
     paidOut = c;
     ui.earned = 0;
   }
@@ -364,7 +364,7 @@
   onMount(() => { raf = requestAnimationFrame(frame); });
   onDestroy(() => {
     cancelAnimationFrame(raf); clearTimeout(countTimer); clearInterval(touchTimer);
-    if (ui.earned > 0) settle(ui.earned, ui.earned);
+    if (ui.earned > 0) settle(ui.earned, ui.earned, true);
     room.leave();
   });
 
@@ -417,7 +417,7 @@
               <div class="seg">{#each [1, 5, 10, 15] as lv}<button class:on={startLevel === lv} onclick={() => (startLevel = lv)}>{lv}</button>{/each}</div>
             </div>
             <button class="btn primary big" disabled={starting} aria-busy={starting} onclick={startClassic}>{starting ? '…' : phase === 'over' ? L('Nochmal', 'Play again') : L('Start', 'Start')}</button>
-            <small class="muted">{L('Coins pro Linie × Level, 4 Linien auf einmal zahlen am meisten.', 'Coins per line × level, 4 lines at once pay the most.')}</small>
+            <small class="muted">{L('Coins pro Linie × Level, 4 Linien auf einmal zahlen am meisten.', 'Coins per line × level, 4 lines at once pay the most.')}</small>{#if skillRoom() <= 0}<small class="muted">{L('Stundenlimit erreicht: keine Coins mehr', 'Hourly limit reached: no more coins')}</small>{/if}
           {:else if share.phase === 'end'}
             <strong>{share.winner === room.myId ? L('Gewonnen!', 'You win!') : L('Vorbei', 'Game over')}</strong>
             <ol class="rank">{#each ranking as p}<li class:me={p.id === room.myId}><b>{p.place || '–'}.</b> {p.name}<span class="mono">{p.lines} {L('Linien', 'lines')}</span></li>{/each}</ol>

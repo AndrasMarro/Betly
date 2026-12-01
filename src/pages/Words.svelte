@@ -6,7 +6,7 @@
   import HowTo from '../components/HowTo.svelte';
   import BetInput from '../components/BetInput.svelte';
   import { LEN, BOARDS, GUESSES, DAILY_COINS, judge, lists, dailyWord, dayNo, hardRule, multFor, type Lang, type Lists, type Mark } from '../games/words';
-  import { wallet, settle, stake as takeStake, fmt, settings } from '../lib/state.svelte';
+  import { wallet, settle, stake as takeStake, fmt, settings, skillRoom } from '../lib/state.svelte';
   import { sfx } from '../lib/sfx';
   import RankBadge from '../components/RankBadge.svelte';
   import RankNote from '../components/RankNote.svelte';
@@ -28,6 +28,8 @@
   let hard = $state<boolean>(load().hard ?? false);
   let paid = $state<boolean>(load().paid ?? false);
   let bet = $state(10);
+  const MAX_STAKE = 500;
+  $effect(() => { if (bet > MAX_STAKE) bet = MAX_STAKE; });
   $effect(() => { const b = boards, h = hard, p = paid; untrack(() => save((s) => Object.assign(s, { boards: b, hard: h, paid: p }))); });
 
   let lists_ = $state<Lists | null>(null);
@@ -130,7 +132,7 @@
     if (mode === 'daily') finishDaily(all, silent);
     else {
       const coins = all && staked ? Math.round(staked * multFor(n, maxRows - rows.length) * 100) / 100 : 0;
-      if (staked) settle(coins, coins);
+      if (staked) settle(coins, coins, true);
       staked = 0;
       result = { coins, text: all ? L(`Geschafft in ${rows.length} Versuchen`, `Solved in ${rows.length} guesses`) : L('Keine Versuche mehr', 'Out of guesses') };
       if (!silent) sfx(all ? (coins > 0 ? 'win' : 'cash') : 'lose');
@@ -228,7 +230,7 @@
         <div class="seg">{#each BOARDS as b}<button class:on={boards === b} disabled={!!staked && phase === 'play'} onclick={() => { boards = b; if (!staked) setup(); }}>{b} · {GUESSES[b]}</button>{/each}</div>
         <label class="switch"><span>{L('Schwer', 'Hard')}</span><input type="checkbox" bind:checked={hard} disabled={phase === 'play' && rows.length > 0} /></label>
         <label class="switch"><span>{L('Mit Einsatz', 'With stake')}</span><input type="checkbox" bind:checked={paid} disabled={!!staked} /></label>
-        {#if paid}<div class="bet"><BetInput bind:value={bet} disabled={!!staked} /></div>{/if}
+        {#if paid}<div class="bet"><BetInput bind:value={bet} disabled={!!staked} />{#if skillRoom() <= 0}<small class="muted">{L('Stundenlimit erreicht: nur Einsatz zurück', 'Hourly limit reached: stake back only')}</small>{/if}</div>{/if}
         <button class="btn primary" disabled={!!staked && phase === 'play'} onclick={newArcade}>{L('Neue Runde', 'New round')}</button>
         {#if paid}<span class="mono gold">{L('Alle gelöst', 'All solved')}: ×{multFor(n, 0)} … ×{multFor(n, GUESSES[n] - n)}</span>{/if}
       </div>

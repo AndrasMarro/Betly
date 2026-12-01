@@ -116,9 +116,9 @@ function place(ms: MS, safe: number, rand = Math.random) {
 }
 
 /** Open a cell; empty areas flood-fill. `d` is the BFS depth, used to stagger the reveal animation. */
-export function open(ms: MS, i: number, by?: string): 'none' | 'safe' | 'hit' | 'shield' | 'lost' {
+export function open(ms: MS, i: number, by?: string, rand = Math.random): 'none' | 'safe' | 'hit' | 'shield' | 'lost' {
   if (ms.state === 'won' || ms.state === 'lost' || ms.cells[i].void) return 'none';
-  if (ms.state === 'ready') { place(ms, i); ms.state = 'play'; }
+  if (ms.state === 'ready') { place(ms, i, rand); ms.state = 'play'; }
   const c = ms.cells[i];
   if (c.open || c.flag || c.void) return 'none';
   if (c.mine) return explode(ms, i);
@@ -345,12 +345,29 @@ export const cloneMS = (ms: MS): MS => ({ ...ms, timer: ms.timer && { ...ms.time
 
 // ---------- versus (mine hunt): find mines, a find lets you go again ----------
 /** Returns 'mine' (claimed, go again), 'safe' (turn passes) or 'none'. */
-export function hunt(ms: MS, i: number, by: string) {
-  if (ms.state === 'ready') { placeOnce(ms, -1, Math.random); ms.state = 'play'; }
+export function hunt(ms: MS, i: number, by: string, rand = Math.random) {
+  if (ms.state === 'ready') { placeOnce(ms, -1, rand); ms.state = 'play'; }
   const c = ms.cells[i];
   if (c.open || c.flag) return 'none';
   if (c.mine) { c.flag = 1; c.by = by; c.open = true; return 'mine'; }
   open(ms, i, by);
   if (ms.state === 'won') ms.state = 'play'; // in versus the game ends on points, not on cleared cells
   return 'safe';
+}
+
+// ---------- payouts with a stake (classic, one life) ----------
+/**
+ * Solver play (deduce, then guess the likeliest-safe cell) wins about 96 % / 80 % / 27 % on easy / medium / hard
+ * (4000 games each, simple local odds); a perfect odds player wins a bit more (about 97 / 87 / 36 %). The pays
+ * are 0.97 / that, so the best play comes out near 100 % and an ordinary player well below.
+ */
+export const MS_PAYS: Record<MsLevel, number> = { easy: 1.02, medium: 1.15, hard: 2.5 };
+/**
+ * Pay for a custom board: the solver's chance to lose is fitted as -ln P = 208.8 · cells^0.47 · density^5.11
+ * (36 board sizes and densities, 1500 games each, rms error 14 % in the exponent), pay = 0.97 · e^(0.8 · -ln P), 1.0 … 50 (floor 1.0: a thin board gives the stake back at best, never a near-certain profit).
+ */
+export function customPay(w: number, h: number, m: number) {
+  const cells = w * h, d = Math.min(m, cells - 10) / cells;
+  const pay = 0.97 * Math.exp(0.8 * 208.8 * cells ** 0.47 * d ** 5.11);
+  return Math.min(50, Math.max(1, Math.round(pay * 100) / 100));
 }

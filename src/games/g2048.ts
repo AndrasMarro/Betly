@@ -56,6 +56,6 @@ export function slide(tiles: Tile[], dir: Dir) {
 export const top = (tiles: Tile[]) => Math.max(0, ...tiles.filter((t) => !t.gone).map((t) => t.v));
 export const canMove = (tiles: Tile[]) => (['left', 'right', 'up', 'down'] as Dir[]).some((d) => slide(tiles, d).moved);
 
-/** Cash-out multiplier by the biggest tile reached (with a stake); nothing below 128. */
-export const TIERS: [tile: number, mult: number][] = [[128, 1.1], [256, 1.4], [512, 2], [1024, 4], [2048, 10], [4096, 25], [8192, 60]];
+/** Cash-out multiplier by the biggest tile reached (with a stake); nothing below 128. Strong play (expectimax bot) returns about 1x, a greedy bot about 0.5x. */
+export const TIERS: [tile: number, mult: number][] = [[128, 0.1], [256, 0.25], [512, 0.5], [1024, 0.8], [2048, 1], [4096, 1.05], [8192, 1.5]];
 export const multFor = (tile: number) => TIERS.reduce((m, [t, x]) => (tile >= t ? x : m), 0);

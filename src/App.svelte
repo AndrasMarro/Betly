@@ -64,6 +64,14 @@
   import Home from './pages/Home.svelte';
 
   let forfeit = $state(false);
+  let capMsg = $state('');
+  $effect(() => {
+    const c = ui.capped;
+    if (!c) return;
+    capMsg = t('skill.capped').replace('{amt}', fmt(c.amt));
+    const id = setTimeout(() => (capMsg = ''), 4000);
+    return () => clearTimeout(id);
+  });
 
   function onhash() {
     // in-page anchors (#games) are not routes
@@ -110,6 +118,7 @@
 <svelte:window onhashchange={onhash} onbeforeunload={(e) => { if (risk.amt > 0) e.preventDefault(); }} />
 
 {#if forfeit}<div class="toast" role="status" aria-live="polite" transition:fade>{t('round.forfeit')}</div>{/if}
+{#if capMsg}<div class="toast" role="status" aria-live="polite" transition:fade>{capMsg}</div>{/if}
 
 <nav class="nav">
   <div class="wrap row">

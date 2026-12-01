@@ -155,8 +155,8 @@ export const receive = (g: Game, n: number) => { g.pending = Math.min(20, g.pend
 /** Gravity interval in ms for a level. */
 export const speed = (level: number) => Math.max(60, Math.round(800 * 0.84 ** (level - 1)));
 /** Coins for cleared lines: more for several at once, scaled by the level. */
-export const COINS = [0, 1, 3, 6, 12];
-export const coinsFor = (n: number, level: number) => COINS[n] * Math.min(level, 15);
+export const COINS = [0, 0.5, 1, 1.5, 3];
+export const coinsFor = (n: number, level: number) => COINS[n] * Math.min(level, 5);
 
 // ---------- bot ----------
 /** Choose the best placement (rotation and column) with a classic heuristic. */

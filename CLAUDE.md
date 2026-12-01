@@ -22,6 +22,7 @@ Spielgeld-Casino im Browser: Svelte 5 (Runes) + Vite + TypeScript, three.js r170
 - `blender-artist` (Sonnet): Blender (MCP/bpy), Poly-Haven-Texturen/HDRIs, Web-Optimierung, GLB-Export nach `src/assets/tanks/`. Kontext: `docs/blender-kontext.md`.
 - `builder` (Sonnet): UI, Svelte-Seiten/Komponenten, CSS, Klänge, Verdrahtung der Spiellogik in der Seite.
 - `implementer` (Sonnet): Spiellogik in `src/games/*.ts` samt Tests, sonstige Code-/Config-Änderungen.
+- `economist` (Sonnet): Auszahlungsquoten, Exploits, Bonus- und später Karten-Ökonomie nachrechnen; ändert nichts.
 - `verifier` (Haiku): Checks, Build, Playwright-Screenshots. Echte Browser-/Sound-Tests mit der Chrome-Extension macht die Hauptsitzung.
 - `gendarme` (Opus): prüft jeden Agenten-Bericht gegen Auftrag und Diff und deckt faule Arbeit auf; vor jedem Commit. Urteil steht in der ersten Zeile.
 - Node 22 liegt unter `~/.local/opt/node22` (System-Node 18 ist zu alt): `export PATH=$HOME/.local/opt/node22/bin:$PATH`. Agenten-Dev-Server auf Port 5174.

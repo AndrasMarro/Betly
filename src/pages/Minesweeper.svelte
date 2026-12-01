@@ -6,11 +6,11 @@
   import RoomBar from '../components/RoomBar.svelte';
   import Sprite from '../components/Sprite.svelte';
   import {
-    LEVELS, newGame, open, chord, flag, tick, scan, detect, smartAfterFlag, hunt, deduce, safeMoveIn, cloneMS, neighbours,
+    LEVELS, MS_PAYS, customPay as customPayOf, newGame, open, chord, flag, tick, scan, detect, smartAfterFlag, hunt, deduce, safeMoveIn, cloneMS, neighbours,
     type MS, type MsLevel, type Opts,
   } from '../games/minesweeper';
   import { Room } from '../lib/net.svelte';
-  import { settings, wallet, settle, stake, fmt } from '../lib/state.svelte';
+  import { settings, wallet, settle, stake, fmt, skillRoom } from '../lib/state.svelte';
   import { sfx } from '../lib/sfx';
   import { pop } from '../lib/motion';
   import { t, type Key } from '../lib/i18n';
@@ -31,11 +31,9 @@
   $effect(() => { try { localStorage.setItem('betly:ms', JSON.stringify({ best, campaign, ccamp })); } catch {} });
 
   // ---------- classic options ----------
-  const PAYS: Record<MsLevel, number> = { easy: 1.3, medium: 3, hard: 10 };
   let level = $state<MsLevel | 'custom'>('easy');
   let cw = $state(20), ch = $state(14), cm = $state(45);
-  // fitted so the presets come out right (easy 1.3, medium 3, hard 10): density matters most, size a little
-  const customPay = $derived(Math.min(50, Math.max(1.02, Math.round((1 + 2.573 * (Math.min(cm, cw * ch - 10) / (cw * ch)) ** 3.14 * (cw * ch) ** 1.006) * 100) / 100)));
+  const customPay = $derived(customPayOf(cw, ch, cm));
   let csub = $state<'free' | 'campaign'>('free');
   let clvl = $state(0);
   const CLASSIC_CAMPAIGN: { w: number; h: number; m: number; boss?: boolean }[] = [
@@ -101,6 +99,8 @@
   let tool = $state<'dig' | 'flag' | 'scan'>('dig');
   let wager = $state(false);
   let bet = $state(10);
+  const MAX_STAKE = 500;
+  $effect(() => { if (bet > MAX_STAKE) bet = MAX_STAKE; });
   let staked = $state(0);
   // ranked run: opened with the first click (the server measures the time from there), closed when the board is won
   let runP: Promise<Run | null> | null = null;
@@ -193,7 +193,7 @@
   const msBoard = $derived(mode === 'classic' ? boardFor('ms', { level, mode, campaign: csub === 'campaign', custom: level === 'custom' }) : null);
   const done = $derived(ms.state === 'won' || ms.state === 'lost');
   const versus = $derived(mode === 'coop' && coopKind === 'versus');
-  const payNow = $derived(mode === 'classic' ? (csub === 'campaign' ? 0 : level === 'custom' ? customPay : PAYS[level]) : mode === 'arcade' ? (sub === 'campaign' ? 0 : arcadePay) : versus ? 1.9 : 1.5);
+  const payNow = $derived(mode === 'classic' ? (csub === 'campaign' ? 0 : level === 'custom' ? customPay : MS_PAYS[level]) : mode === 'arcade' ? (sub === 'campaign' ? 0 : arcadePay) : versus ? 1.9 : 1.5);
 
   function begin() {
     runP = msBoard ? startRun(msBoard) : null;
@@ -213,7 +213,7 @@
         runP = null; rres = p ? 'wait' : null;
         p?.then((run) => submitRun(run, s, (o) => (rres = o)));
       }
-      if (staked) { const win = Math.round(staked * payNow * 100) / 100; settle(win, win); }
+      if (staked) { const win = Math.round(staked * payNow * 100) / 100; settle(win, win, true); }
       if (mode === 'classic' && csub === 'campaign' && clvl + 1 > ccamp) { ccamp = clvl + 1; say(L('Level geschafft!', 'Level cleared!')); }
       if (mode === 'arcade' && sub === 'campaign' && lvl + 1 > campaign) {
         campaign = lvl + 1;
@@ -222,7 +222,7 @@
       }
       sfx('big');
     } else {
-      if (staked) settle(0, 0);
+      if (staked) settle(0, 0, true);
       sfx('boom');
     }
     if (mode !== 'classic' && !versus) analyse();
@@ -333,7 +333,7 @@
       if (p.score > ms.mines / 2) {
         ms.state = 'won';
         clearInterval(timerId);
-        if (staked) { if (by === myId) { const win = Math.round(staked * payNow * 100) / 100; settle(win, win); } else settle(0, 0); }
+        if (staked) { if (by === myId) { const win = Math.round(staked * payNow * 100) / 100; settle(win, win, true); } else settle(0, 0, true); }
         sfx(by === myId ? 'big' : 'lose');
       }
     } else { sfx('tick'); turn = (turn + 1) % players.length; }
@@ -555,7 +555,7 @@
 
     {#if payNow && !isGuest}
       <label class="switch"><span>{t('ms.wager')} <em class="mono">×{payNow}</em></span><input type="checkbox" bind:checked={wager} disabled={ms.state === 'play'} /></label>
-      {#if wager}<BetInput bind:value={bet} disabled={ms.state === 'play'} />{/if}
+      {#if wager}<BetInput bind:value={bet} disabled={ms.state === 'play'} />{#if skillRoom() <= 0}<small class="muted">{L('Stundenlimit erreicht: nur Einsatz zurück', 'Hourly limit reached: stake back only')}</small>{/if}{/if}
     {/if}
     {#if mode === 'classic'}
       {@const key = level === 'custom' ? `c${cw}x${ch}x${cm}` : level}

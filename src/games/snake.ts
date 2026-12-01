@@ -26,7 +26,7 @@ export const APPLES: Record<AppleKind, { pts: number; grow: number; ttl: number;
 /** Hunger: after this many ticks without food the tail loses a piece every HUNGER_EVERY ticks. */
 export const HUNGER = 45, HUNGER_EVERY = 8;
 export const TICK_MS = { normal: 125, fast: 90, turbo: 66 };
-export const PER_POINT = 0.1; // multiplier per point before modifiers
+export const PER_POINT = 0.04; // multiplier per point at the start of the curve, before modifiers
 export const DEFAULT_MODS: Mods = { size: 18, speed: 'normal', walls: false, portals: false, many: false, rare: true, wrap: false, poison: false, mirror: false, hunger: false, runner: false, dark: false };
 /** Pay factor per switch: easier settings pay less, harder ones more. */
 export const MOD_FACTOR = { walls: 1.3, portals: 1.1, many: 0.75, rare: 1, wrap: 0.8, poison: 1.15, mirror: 1.35, hunger: 1.2, runner: 1.2, dark: 1.25 } as const;
@@ -38,7 +38,13 @@ export function factor(m: Mods, daily = false) {
   if (daily) f *= 2;
   return Math.round(f * 1000) / 1000;
 }
-export const multiplier = (s: Snake, daily = false) => Math.round(s.points * PER_POINT * factor(s.mods, daily) * 100) / 100;
+/** Pay curve by points: steep to 20 points (0.8), then flatter, so a perfect bot (BFS, cashes out at the best time) stays near 100 %. */
+export const curve = (p: number) => (p <= 0 ? 0 : p <= 20 ? p * PER_POINT : p <= 100 ? 0.8 + (p - 20) * 0.003 : 1.04 + (p - 100) * 0.002);
+export const MAX_MULT = 2;
+/** Cap on the difficulty boost: switches that only hinder humans (mirror, dark) must not lift a bot above 100 %. */
+export const MAX_BOOST = 1.1;
+/** The difficulty factor counts only with its 0.3 power (a bot ignores speed and reflexes), and the total is capped. */
+export const multiplier = (s: Snake, daily = false) => Math.round(Math.min(MAX_MULT, curve(s.points) * Math.min(MAX_BOOST, factor(s.mods, daily) ** 0.3)) * 100) / 100;
 
 /** Daily challenge: always hard, always random, the same for everybody on that day. */
 export function dailyMods(rand: () => number): Mods {

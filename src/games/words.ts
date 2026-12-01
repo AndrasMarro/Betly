@@ -47,7 +47,8 @@ export function hardRule(guess: string, rows: { w: string; m: Mark[] }[]) {
 export const BOARDS = [1, 2, 4, 8] as const;
 export const GUESSES: Record<number, number> = { 1: 6, 2: 7, 4: 9, 8: 13 };
 /** Payout with a stake when every word is solved: a base per mode, ×1.35 for every guess left over. */
-const BASE: Record<number, number> = { 1: 0.6, 2: 0.9, 4: 1.4, 8: 2.2 };
+/** A strong solver (best consistent word, English list, 150 games per mode) wins ~100 % with 2.5 spare guesses on one board: with these bases it gets back 97-100 %. */
+const BASE: Record<number, number> = { 1: 0.45, 2: 0.5, 4: 0.55, 8: 0.5 };
 export const multFor = (boards: number, left: number) => Math.round(BASE[boards] * 1.35 ** left * 100) / 100;
 /** Coins for solving the daily word, by the number of guesses (once per day and language). */
 export const DAILY_COINS = [0, 250, 150, 100, 60, 40, 25];

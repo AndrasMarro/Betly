@@ -4,7 +4,7 @@
   import { fly } from 'svelte/transition';
   import { newWorld, ensure, update, hit, logAt, blocked, warning, multAt, coinShare, COLS, MIN_STAKE, MAX_STAKE, BONUS_EVERY, BONUS, HOP_UP, BREAK, SINK, type World, type Lane, type Item } from '../games/crossy';
   import HowTo from '../components/HowTo.svelte';
-  import { settle, stake as takeStake, credit, wallet, settings, fmt } from '../lib/state.svelte';
+  import { settle, stake as takeStake, wallet, skillRoom, settings, fmt } from '../lib/state.svelte';
   import { isDaily as daily } from '../lib/daily';
   import { sfx } from '../lib/sfx';
   import { pop } from '../lib/motion';
@@ -100,7 +100,7 @@
     if (c === 'car' || c === 'train') burst('#ffd23f', 22);
     if (c === 'log') burst('#a8703f', 18);
     reward = coinsGot;
-    settle(0, 0);
+    settle(coinsGot, coinsGot, true); // coins collected on the way are paid with the result, so the stake stays booked as risk
     finish();
     if (score > best) { best = score; localStorage.setItem('betly:crossy', String(best)); }
   }
@@ -110,7 +110,7 @@
     cause = 'cash';
     P.deadT = 0;
     const win = Math.round(staked * mult * 100) / 100;
-    settle(win, win);
+    settle(win + coinsGot, win + coinsGot, true);
     reward = win + coinsGot;
     sfx('cash');
     finish();
@@ -241,7 +241,6 @@
     if (lane.coin !== null && lane.type !== 'river' && Math.round(P.x) === lane.coin) {
       lane.coin = null;
       const amt = Math.round(staked * coinShare(P.row) * 100) / 100;
-      credit(amt);
       coinsGot += amt;
       sfx('cash');
       show('+' + fmt(amt));
@@ -258,7 +257,6 @@
       if (runBest > 0 && score === runBest + 1 && !recordPaid) {
         recordPaid = true;
         const amt = Math.round(staked * 0.1 * 100) / 100;
-        credit(amt);
         coinsGot += amt;
         show(L('Neuer Rekord! +', 'New record! +') + fmt(amt), true);
         sfx('cash');
@@ -370,7 +368,7 @@
       <div class="amts" role="radiogroup">
         {#each [MIN_STAKE, 50, 100, 250, MAX_STAKE] as a}<button class:on={betAmt === a} disabled={a > wallet.balance} onclick={() => (betAmt = a)}>{a}</button>{/each}
       </div>
-      <span class="hint">{wallet.balance < MIN_STAKE ? t('notEnough') : t('cr.stakeHint')}</span>
+      <span class="hint">{wallet.balance < MIN_STAKE ? t('notEnough') : skillRoom() <= 0 ? L('Stundenlimit erreicht: nur Einsatz zurück', 'Hourly limit reached: stake back only') : t('cr.stakeHint')}</span>
     {/if}
   </div>
 

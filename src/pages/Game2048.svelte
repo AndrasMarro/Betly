@@ -5,7 +5,7 @@
   import ArcadeLayout from '../components/ArcadeLayout.svelte';
   import BetInput from '../components/BetInput.svelte';
   import { SIZE, newBoard, slide, spawn, top, canMove, multFor, TIERS, type Tile, type Dir } from '../games/g2048';
-  import { wallet, settle, stake as takeStake, fmt, settings } from '../lib/state.svelte';
+  import { wallet, settle, stake as takeStake, fmt, settings, skillRoom } from '../lib/state.svelte';
   import { gameName, byId } from '../lib/games';
   import { sfx } from '../lib/sfx';
   import RankBadge from '../components/RankBadge.svelte';
@@ -19,6 +19,8 @@
   let bestTile = $state<number>(saved.bestTile ?? 0);
   let paid = $state<boolean>(saved.paid ?? false);
   let bet = $state(10);
+  const MAX_STAKE = 500;
+  $effect(() => { if (bet > MAX_STAKE) bet = MAX_STAKE; });
   $effect(() => { try { localStorage.setItem('betly:2048', JSON.stringify({ best, bestTile, paid })); } catch {} });
 
   let tiles = $state<Tile[]>([]);
@@ -55,7 +57,7 @@
   }
   function end(cashed: boolean) {
     const w = cashed ? win : 0;
-    if (staked) settle(w, w);
+    if (staked) settle(w, w, true);
     result = { win: w, cashed };
     phase = 'over';
     rec = score > bestAtStart;
@@ -112,6 +114,7 @@
     <label class="switch"><span>{L('Mit Einsatz', 'With stake')}</span><input type="checkbox" bind:checked={paid} disabled={phase === 'play'} /></label>
     {#if paid}
       <BetInput bind:value={bet} disabled={phase === 'play'} />
+      {#if skillRoom() <= 0}<small class="muted">{L('Stundenlimit erreicht: nur Einsatz zurück', 'Hourly limit reached: stake back only')}</small>{/if}
       <div class="tiers">{#each TIERS as [t, m]}<span class:on={big >= t}><b>{t}</b>×{m}</span>{/each}</div>
       <p class="small muted">{L('Ab 128 kannst du jederzeit auszahlen; die grösste Kachel bestimmt den Multiplikator. Geht nichts mehr, ist der Einsatz weg.', 'From 128 on you can cash out any time; the biggest tile sets the multiplier. If no move is left, the stake is lost.')}</p>
     {:else}

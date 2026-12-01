@@ -1,7 +1,7 @@
 // One runnable check for the game math: node --experimental-strip-types tests/engine.test.ts
 import assert from 'node:assert/strict';
 import { spotAt, payout, OUTSIDE, ANNOUNCED } from '../src/games/roulette.ts';
-import { MACHINES as BASE_MACHINES, ARMORY, CARDS, CROSSY, SNAKE, strips, spinGrid, evaluate } from '../src/games/slots.ts';
+import { MACHINES as BASE_MACHINES, ARMORY, CARDS, CROSSY, SNAKE, strips, spinGrid, evaluate, rtp as exactRtp } from '../src/games/slots.ts';
 const MACHINES = [...BASE_MACHINES, CARDS, CROSSY, SNAKE, ...ARMORY];
 import { newTable, start, dealOrder, afterDeal, act, settle, total, dealerNeedsCard, PRESETS } from '../src/games/blackjack.ts';
 
@@ -54,21 +54,26 @@ while (s2.phase === 'play') act(s2, 'stand');
 settle(s2);
 assert.equal(s2.phase, 'done');
 
-// Slots: RTP within a sane band
-for (const m of MACHINES) {
-  const reels = strips(m);
-  let bet = 0, won = 0, free = 0;
-  const N = 400_000;
-  for (let i = 0; i < N; i++) {
-    const isFree = free > 0;
-    if (isFree) free--; else bet += m.lines.length;
-    const r = evaluate(m, spinGrid(m, reels), 1);
-    won += r.total * (isFree ? m.scatter!.mult : 1);
-    free += r.free;
+// Slots: every machine pays back 95.5-96.0 % (exact), and a seeded simulation agrees with the exact figure
+{
+  const seeded = (seed: number) => () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  for (const m of MACHINES) {
+    const exact = exactRtp(m);
+    assert.ok(exact >= 0.955 && exact <= 0.96, `${m.name} exact RTP ${(exact * 100).toFixed(3)} % not in 95.5-96.0`);
+    const reels = strips(m), rand = seeded(m.id.length * 31 + 7);
+    let bet = 0, won = 0, free = 0;
+    const N = 400_000;
+    for (let i = 0; i < N; i++) {
+      const isFree = free > 0;
+      if (isFree) free--; else bet += m.lines.length;
+      const r = evaluate(m, spinGrid(m, reels, rand), 1);
+      won += r.total * (isFree ? m.scatter!.mult : 1);
+      free += r.free;
+    }
+    // one standard error of 400k spins is about 0.4 %, so 1.6 % is four sigma; the seed is fixed anyway
+    assert.ok(Math.abs(won / bet - exact) < 0.016, `${m.name} simulated ${(won / bet * 100).toFixed(2)} % vs exact ${(exact * 100).toFixed(2)} %`);
+    console.log(`${m.name}: RTP exact ${(exact * 100).toFixed(2)} %, simulated ${(won / bet * 100).toFixed(2)} %`);
   }
-  const rtp = won / bet;
-  console.log(`${m.name}: RTP ${(rtp * 100).toFixed(2)} %`);
-  assert.ok(rtp > 0.9 && rtp < 0.99, m.name + ' RTP out of band');
 }
 console.log('all engine checks passed');
 
@@ -140,7 +145,8 @@ import { CASES, caseRtp, RARITIES } from '../src/games/arcade.ts';
   console.log('cases RTP', caseRtp(CASES[0]).toFixed(4));
 }
 
-import { newGame, open, flag, chord, neighbours, detect, scan, solvable, tick, hunt, smartAfterFlag } from '../src/games/minesweeper.ts';
+import { newGame, open, flag, chord, neighbours, detect, scan, solvable, tick, hunt, smartAfterFlag, MS_PAYS, customPay, LEVELS as MS_LEVELS } from '../src/games/minesweeper.ts';
+import { rng as rngMs } from '../src/lib/daily.ts';
 {
   for (let n = 0; n < 200; n++) {
     const ms = newGame(9, 9, 10);
@@ -194,6 +200,24 @@ import { newGame, open, flag, chord, neighbours, detect, scan, solvable, tick, h
   const mines0 = () => v.cells.findIndex((c) => c.mine && !c.open);
   assert.equal(hunt(v, 0, 'p1') === 'none', false);
   const mi = mines0(); assert.equal(hunt(v, mi, 'p1'), 'mine'); assert.equal(v.cells[mi].by, 'p1');
+  // seeded: same seed and first click → same mines (replays), different seed → different layout
+  const lay = (seed: number) => { const g = newGame(16, 16, 40); open(g, 0, undefined, rngMs(seed)); return g.cells.map((c) => c.mine).join(''); };
+  assert.equal(lay(42), lay(42));
+  assert.notEqual(lay(42), lay(43));
+  const hs = (seed: number) => { const g = newGame(9, 9, 11); hunt(g, 0, 'p1', rngMs(seed)); return g.cells.map((c) => c.mine).join(''); };
+  assert.equal(hs(7), hs(7));
+  // stake pays: win rate of the solver (deduce, then the likeliest-safe cell; 4000 games each, scratchpad ms.mts) times the pay stays near 100 %
+  const solverWin = { easy: 0.961, medium: 0.803, hard: 0.273 }, proWin = { easy: 0.975, medium: 0.87, hard: 0.38 }; // pro: a perfect odds player, estimated
+  for (const k of ['easy', 'medium', 'hard'] as const) {
+    assert(solverWin[k] * MS_PAYS[k] <= 1, `${k}: solver returns ${solverWin[k] * MS_PAYS[k]}`);
+    assert(proWin[k] * MS_PAYS[k] <= 1.01 && proWin[k] * MS_PAYS[k] >= 0.93, `${k}: perfect play returns ${proWin[k] * MS_PAYS[k]}`);
+    const [w, h, m] = MS_LEVELS[k];
+    assert(Math.abs(customPay(w, h, m) - MS_PAYS[k]) <= 0.03, `${k}: custom formula matches the preset (${customPay(w, h, m)})`);
+  }
+  assert(customPay(30, 24, 700) === 50 && customPay(9, 9, 1) === 1, 'custom pay is clamped to 1 … 50');
+  // thin boards: pay 1.0 at most, so win chance x pay <= 1 (measured P: 9x9x6 0.995, 12x12x12 0.992)
+  assert(customPay(30, 24, 5) <= 1 && customPay(9, 9, 5) <= 1 && 0.995 * customPay(9, 9, 6) <= 1 && 0.992 * customPay(12, 12, 12) <= 1, 'thin boards never pay above the stake');
+  assert(customPay(16, 16, 60) > customPay(16, 16, 50) && customPay(20, 20, 80) > customPay(10, 10, 20), 'more mines and bigger boards pay more');
   console.log('minesweeper checks passed');
 }
 
@@ -320,7 +344,23 @@ import { rng, dailyGame } from '../src/lib/daily.ts';
   assert.deepEqual(dailyMods(rng(20261109)), dailyMods(rng(20261109)), 'daily is deterministic');
   assert.equal(dailyGame(20261109), dailyGame(20261109));
   s.points = 10;
-  assert.equal(multiplier({ ...s, mods: DEFAULT_MODS }), 1, '10 points = 1x on default settings');
+  assert.equal(multiplier({ ...s, mods: DEFAULT_MODS }), 0.4, '10 points = 0.4x on default settings');
+  // a BFS bot (apple first, tail as escape) survives with these measured chances to reach k points (100 games each, seed 5,
+  // scratchpad snake2.mts); cashing out at the best moment must not beat the stake on default settings
+  const bot = { ks: [10, 20, 30, 50, 75, 100, 150, 200, 300], base: [0.99, 0.98, 0.98, 0.95, 0.86, 0.73, 0.5, 0.12, 0.01], hard: [1, 1, 0.99, 0.96, 0.9, 0.82, 0.59, 0.35, 0.02] };
+  const best = (mods: typeof DEFAULT_MODS, pr: number[]) => Math.max(...bot.ks.map((k, i) => pr[i] * multiplier({ ...s, points: k, mods })));
+  assert.ok(best(DEFAULT_MODS, bot.base) <= 1, 'snake bot RTP on default: ' + best(DEFAULT_MODS, bot.base));
+  assert.ok(best({ ...DEFAULT_MODS, walls: true, poison: true, hunger: true, runner: true }, bot.hard) <= 1, 'snake bot RTP with four hard switches');
+  // every switch combination incl. mirror/dark/portals (allMid measured: 0.93 0.87 0.78 0.6 0.4 0.16 0.01 0 0) and daily mode, bot must stay <= 1.0
+  const allMid = [0.93, 0.87, 0.78, 0.6, 0.4, 0.16, 0.01, 0, 0];
+  const everything = { ...DEFAULT_MODS, size: 12 as const, speed: 'turbo' as const, walls: true, poison: true, hunger: true, runner: true, portals: true, mirror: true, dark: true };
+  for (const daily of [false, true]) for (const [m, pr] of [[everything, allMid], [{ ...DEFAULT_MODS, walls: true, poison: true, hunger: true, runner: true, mirror: true, dark: true, portals: true }, allMid], [{ ...DEFAULT_MODS, walls: true, poison: true, hunger: true, runner: true }, bot.hard]] as const) {
+    const b = Math.max(...bot.ks.map((k, i) => pr[i] * multiplier({ ...s, points: k, mods: m }, daily)));
+    assert.ok(b <= 1, 'snake bot RTP full combination, daily=' + daily + ': ' + b);
+  }
+  // worst case: the best survival profile of any config times the maximal boost
+  assert.ok(Math.max(...bot.ks.map((k, i) => Math.max(bot.hard[i], bot.base[i], allMid[i]) * multiplier({ ...s, points: k, mods: everything }, true))) <= 1, 'snake envelope');
+  assert.ok(multiplier({ ...s, points: 1000, mods: DEFAULT_MODS }) <= 2 && multiplier({ ...s, points: 60, mods: DEFAULT_MODS }) > multiplier({ ...s, points: 40, mods: DEFAULT_MODS }), 'capped, still rising');
   // wrap: leaving on the right comes back on the left
   const wr = newSnake({ ...DEFAULT_MODS, wrap: true, rare: false }, rng(2));
   wr.apples = []; wr.body = [{ x: wr.n - 1, y: 3 }, { x: wr.n - 2, y: 3 }]; wr.dir = 'right';
@@ -531,6 +571,12 @@ import { field as hField, simulate as hSim, odds as hOdds, payout as hPay, timel
   let back = 0; const M = 6000;
   for (let k = 0; k < M; k++) { const { order: ord } = hSim(h, 9e6 + k, false); back += o.win[ord[0]]; }
   assert(back / M / 6 > 0.85 && back / M / 6 < 1.02, 'win RTP near 95 %: ' + (back / M / 6).toFixed(3));
+  // two seeds: the field (and so the odds) comes from fieldSeed alone, the winner from the later raceSeed
+  const winners = new Set(Array.from({ length: 60 }, (_, k) => hSim(h, 5000 + k, false).order[0]));
+  assert(winners.size > 1, 'same field, different raceSeeds: different winners');
+  assert(JSON.stringify(hField(77)) === JSON.stringify(h), 'field depends on fieldSeed only');
+  const o2 = hOdds(h, 4000);
+  assert(o2.win.every((x, i) => Math.abs(x - o.win[i]) / o.win[i] < 0.35 || o.win[i] > 30), 'odds do not depend on any raceSeed');
   console.log('horse racing checks passed');
 }
 
@@ -628,7 +674,18 @@ import { slide as s2048, multFor, canMove as can2048, type Tile as T2048 } from 
   assert.equal(s2048(row([2, 2, 0, 0]), 'left').gained, 4);
   const full = [0, 1, 2, 3].flatMap((y) => row(y % 2 ? [4, 2, 4, 2] : [2, 4, 2, 4], y));
   assert.equal(can2048(full), false, 'checkerboard is stuck');
-  assert(multFor(64) === 0 && multFor(128) === 1.1 && multFor(3000) === 10, 'tiers');
+  assert(multFor(64) === 0 && multFor(128) === 0.1 && multFor(3000) === 1, 'tiers');
+  // bots, final top tile -> number of games (scratchpad g2.mjs, seeds 7/5/6): greedy 1-ply (1000 games), expectimax depth 1 (150), depth 2 (24)
+  const bots: [string, Record<number, number>, number][] = [
+    ['1-ply', { 64: 4, 128: 31, 256: 215, 512: 547, 1024: 199, 2048: 4 }, 0.6],
+    ['expectimax 1', { 256: 1, 512: 10, 1024: 45, 2048: 73, 4096: 21 }, 1],
+    ['expectimax 2', { 512: 1, 1024: 3, 2048: 15, 4096: 5 }, 0.97],
+  ];
+  for (const [name, dist, max] of bots) {
+    const n = Object.values(dist).reduce((a, b) => a + b, 0);
+    const ev = Object.entries(dist).reduce((a, [t, c]) => a + multFor(+t) * c, 0) / n;
+    assert(ev <= max && ev > max - 0.2, `2048 ${name} RTP ${ev.toFixed(3)} (limit ${max})`);
+  }
   console.log('2048 checks passed');
 }
 
@@ -651,7 +708,7 @@ import * as TT from '../src/games/tetris.ts';
   TT.hardDrop(h);
   assert(h.board.slice((R - 3) * TT.W).filter((v) => v === TT.GARBAGE).length === 27, 'three garbage rows with one gap each');
   // a bot plays: it should clear plenty of lines before topping out
-  let total = 0;
+  let total = 0, coins = 0, pieces = 0;
   for (let s = 0; s < 3; s++) {
     const q = TT.newGame(100 + s);
     for (let i = 0; i < 400 && !q.over; i++) {
@@ -659,10 +716,15 @@ import * as TT from '../src/games/tetris.ts';
       for (let k = 0; k < 4 && q.cur.r !== t.r; k++) TT.rotate(q, 1);
       for (let k = 0; k < 12 && q.cur.x !== t.x; k++) TT.move(q, Math.sign(t.x - q.cur.x));
       TT.hardDrop(q);
+      pieces++;
+      if (q.cleared.length) coins += TT.coinsFor(q.cleared.length, q.level);
     }
     total += q.lines;
   }
   assert(total > 300, 'bot clears lines: ' + total);
+  // free coins are throttled: the bot (perfect stacking, 120 pieces a minute) earns at most 150 coins a minute; measured ~120
+  assert(coins / pieces * 120 <= 150, 'bot coins per minute: ' + Math.round(coins / pieces * 120));
+  assert.equal(TT.coinsFor(4, 5), TT.coinsFor(4, 15), 'the level factor stops at 5');
   assert(TT.speed(1) === 800 && TT.speed(30) === 60, 'gravity');
   console.log('tetris checks passed, bot lines', total);
 }
@@ -680,8 +742,18 @@ import { readFileSync } from 'node:fs';
   const rows = [{ w: 'CRANE', m: judge('CRANE', 'CAIRN') }];
   assert.equal(hardRule('CRIMN'.replace('M', 'A'), rows), '', 'keeps C and uses R, A, N');
   assert.notEqual(hardRule('BLOOD', rows), '', 'must keep the green C');
-  assert.equal(wordMult(1, 0), 0.6);
+  assert.equal(wordMult(1, 0), 0.45);
   assert(wordMult(4, 2) > wordMult(4, 1) && wordMult(8, 0) > wordMult(1, 0));
+  // a strong solver (scratchpad words.mts: picks the consistent word that splits the candidates best): guesses left when solved,
+  // games, per mode; unsolved games pay 0. Its return must stay near 100 %, never above.
+  const solver: [number, number, Record<number, number>][] = [
+    [1, 150, { 1: 9, 2: 57, 3: 73, 4: 11 }], [2, 150, { 0: 6, 1: 16, 2: 66, 3: 52, 4: 5 }],
+    [4, 150, { 0: 12, 1: 35, 2: 68, 3: 31, 4: 2 }], [8, 100, { 0: 5, 1: 12, 2: 44, 3: 34, 4: 3 }],
+  ];
+  for (const [b, games, left] of solver) {
+    const ev = Object.entries(left).reduce((a, [l, c]) => a + wordMult(b, +l) * c, 0) / games;
+    assert(ev <= 1.02 && ev >= 0.9, `words ${b} board(s): solver RTP ${ev.toFixed(3)}`);
+  }
   for (const lang of ['de', 'en']) {
     const d = JSON.parse(readFileSync(new URL(`../src/assets/words/${lang}.json`, import.meta.url), 'utf8'));
     assert(d.sol.length % 5 === 0 && d.valid.length % 5 === 0, 'lists are 5-letter blocks');
@@ -715,7 +787,7 @@ import { sidePots, ranks as potRanks } from '../src/games/pot.ts';
 }
 
 // Memory: deals pairs, a perfect brain clears the board quickly, a forgetful one takes longer
-import { deal as memDeal, Brain, soloMult, FACES } from '../src/games/memory.ts';
+import { deal as memDeal, Brain, soloMult, FACES, BOT_STAKE, RAKE, FORGET } from '../src/games/memory.ts';
 {
   for (const th of ['symbols', 'cards'] as const) {
     assert(FACES[th] >= 18, th + ' has enough faces for 36 cards');
@@ -743,6 +815,40 @@ import { deal as memDeal, Brain, soloMult, FACES } from '../src/games/memory.ts'
   const good = play(0), bad = play(0.6);
   assert(good < 14 && bad > good, `perfect memory ${good.toFixed(1)} turns, forgetful ${bad.toFixed(1)}`);
   assert(soloMult(8, 8, 16, 'normal') > soloMult(14, 8, 16, 'normal') && soloMult(30, 8, 16, 'normal') === 0);
+  // duel against a bot: return = 1 + f * (2 P (1 - rake) - 1). P(win) of a player with perfect memory / 15 % forgetting, per board of
+  // 6, 8, 12, 18 pairs, from 8000 duels each (scratchpad mem.mts, ties count half)
+  const P: Record<string, [number[], number[]]> = {
+    easy: [[0.857, 0.9, 0.957, 0.989], [0.79, 0.839, 0.91, 0.957]],
+    normal: [[0.706, 0.756, 0.829, 0.884], [0.613, 0.629, 0.679, 0.736]],
+    hard: [[0.526, 0.574, 0.591, 0.635], [0.442, 0.423, 0.42, 0.395]],
+  };
+  assert.deepEqual(RAKE, { easy: 0.5, normal: 0.45, hard: 0.25 });
+  for (const d of ['easy', 'normal', 'hard'] as const) {
+    const back = (p: number) => 1 + BOT_STAKE[d] * (2 * p * (1 - RAKE[d]) - 1);
+    assert(Math.max(...P[d][0].map(back)) <= 1, `${d}: perfect memory returns ${Math.max(...P[d][0].map(back)).toFixed(3)}`);
+    assert(Math.max(...P[d][1].map(back)) <= 1 && Math.max(...P[d][1].map(back)) < Math.max(...P[d][0].map(back)), `${d}: 15 % forgetting is lower`);
+  }
+  assert(BOT_STAKE.easy < BOT_STAKE.normal && BOT_STAKE.normal < BOT_STAKE.hard && BOT_STAKE.hard <= 1);
+  // and a live duel with a fixed seed: perfect memory against the hard bot on 18 pairs wins about 63 %
+  let sd = 12345;
+  const rnd = () => { sd = (sd + 0x6d2b79f5) | 0; let t = Math.imul(sd ^ (sd >>> 15), 1 | sd); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  let won = 0;
+  const N = 2000;
+  for (let g = 0; g < N; g++) {
+    const faces = Array.from({ length: 36 }, (_, i) => i >> 1);
+    for (let i = 35; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [faces[i], faces[j]] = [faces[j], faces[i]]; }
+    let open = faces.map((_, i) => i), turn = 0;
+    const brains = [new Brain(0, rnd), new Brain(FORGET.hard, rnd)], sc = [0, 0];
+    while (open.length) {
+      const b = brains[turn], a = b.first(open);
+      brains.forEach((x) => x.see(a, faces[a]));
+      const c = b.second(open, a, faces[a]);
+      brains.forEach((x) => x.see(c, faces[c]));
+      if (faces[a] === faces[c]) { sc[turn]++; open = open.filter((p) => p !== a && p !== c); brains.forEach((x) => { x.drop(a); x.drop(c); }); } else turn = 1 - turn;
+    }
+    won += sc[0] > sc[1] ? 1 : sc[0] === sc[1] ? 0.5 : 0;
+  }
+  assert(Math.abs(won / N - 0.635) < 0.05, 'live duel P(win) ' + won / N);
   console.log('memory checks passed', good.toFixed(1), bad.toFixed(1));
 }
 
@@ -2036,4 +2142,23 @@ import * as TK from '../src/games/tanks.ts';
     assert.deepEqual([sort, timed === 'true', +minSecs, +minScore, +perSec, +maxScore, daily === 'true'], [BOARDS[id].sort, l.timed, l.minSecs, l.minScore, l.maxPerSec, l.maxScore, l.daily], 'seed ' + id);
   }
   console.log('ranks checks passed: week/day keys, board settings, limits and seeds');
+}
+
+// replay: Roundtrip, Grössenlimit, kaputte Daten, Recorder
+{
+  const RP = await import('../src/games/replay.ts');
+  const rec = RP.recorder('1.0.0', 'tetris', 42);
+  rec.push(1, 3); rec.push(1, 4); rec.push(9, 7);
+  const r = rec.done(20);
+  assert.deepEqual(await RP.decode(await RP.encode(r)), r, 'roundtrip');
+  assert.throws(() => rec.push(5, 1), 'tick sinkt');
+  let t = 0;
+  const big = { ...r, ticks: 1e9, inputs: Array.from({ length: 200000 }, () => [(t += 1 + Math.floor(Math.random() * 1e3)), Math.floor(Math.random() * 1e6)] as [number, number]) };
+  await assert.rejects(RP.encode(big), 'zu gross');
+  await assert.rejects(RP.decode(new Uint8Array([1, 2, 3, 4, 5])), 'kaputt');
+  await assert.rejects(RP.decode(new Uint8Array(RP.MAX_REPLAY + 1)), 'Eingabe zu gross');
+  await assert.rejects(RP.decode(await RP.encode({ ...r, inputs: [[5, 1], [2, 1]] })), 'tick absteigend');
+  await assert.rejects(RP.decode(await RP.encode({ ...r, ticks: 3 })), 'tick > ticks');
+  await assert.rejects(RP.decode(await RP.encode({ ...r, seed: 1.5 })), 'seed');
+  console.log('replay checks passed');
 }

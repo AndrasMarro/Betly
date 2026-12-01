@@ -5,9 +5,9 @@
   import { fly } from 'svelte/transition';
   import ArcadeLayout from '../components/ArcadeLayout.svelte';
   import BetInput from '../components/BetInput.svelte';
-  import { newSnake, step, multiplier, factor, dailyMods, DEFAULT_MODS, MOD_FACTOR, HUNGER, TICK_MS, PER_POINT, OPPOSITE, type Snake, type Dir, type Mods, type Pt } from '../games/snake';
+  import { newSnake, step, multiplier, factor, dailyMods, DEFAULT_MODS, MOD_FACTOR, HUNGER, TICK_MS, PER_POINT, MAX_BOOST, OPPOSITE, type Snake, type Dir, type Mods, type Pt } from '../games/snake';
   import { rng, today } from '../lib/daily';
-  import { wallet, settle, stake as takeStake, fmt } from '../lib/state.svelte';
+  import { wallet, settle, stake as takeStake, fmt, settings, skillRoom } from '../lib/state.svelte';
   import { byId, gameName } from '../lib/games';
   import { sfx } from '../lib/sfx';
   import { pop } from '../lib/motion';
@@ -21,7 +21,10 @@
   const saved = (() => { try { return JSON.parse(localStorage.getItem('betly:snake') || '{}'); } catch { return {}; } })();
   let mods = $state<Mods>({ ...DEFAULT_MODS, ...saved.mods });
   let paid = $state<boolean>(saved.paid ?? true);
+  const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
   let bet = $state(10);
+  const MAX_STAKE = 500;
+  $effect(() => { if (bet > MAX_STAKE) bet = MAX_STAKE; });
   let mode = $state<'free' | 'daily'>(/[?&]daily/.test(location.hash) ? 'daily' : 'free'); // #/snake?daily opens the challenge
   const stored = { free: 0, day: 0, daily: 0, ...saved.best };
   let best = $state<{ free: number; day: number; daily: number }>(stored.day === today() ? stored : { ...stored, day: today(), daily: 0 });
@@ -30,7 +33,7 @@
   const DAY = today();
   const DAILY = dailyMods(rng(DAY * 13 + 1));
   const active = $derived(mode === 'daily' ? DAILY : mods);
-  const perPoint = $derived(Math.round(PER_POINT * factor(active, mode === 'daily') * 1000) / 1000);
+  const perPoint = $derived(Math.round(PER_POINT * Math.min(MAX_BOOST, factor(active, mode === 'daily') ** 0.3) * 1000) / 1000);
 
   // ---------- game state ----------
   let phase = $state<'idle' | 'play' | 'over' | 'cashed'>('idle');
@@ -76,7 +79,7 @@
   function cashOut() {
     if (phase !== 'play') return;
     result = Math.round(staked * mult * 100) / 100;
-    if (staked) settle(result, result);
+    if (staked) settle(result, result, true);
     record();
     phase = 'cashed';
     sfx(result > staked ? 'cash' : 'stop');
@@ -84,7 +87,7 @@
   function die() {
     phase = 'over';
     result = 0;
-    if (staked) settle(0, 0);
+    if (staked) settle(0, 0, true);
     record();
     sfx('boom');
   }
@@ -314,7 +317,7 @@
       <button class:on={mode === 'daily'} disabled={phase === 'play'} onclick={() => (mode = 'daily')}>{t('sn.daily')}</button>
     </div>
     <label class="switch"><span>{t('sn.stake')}</span><input type="checkbox" bind:checked={paid} disabled={phase === 'play'} /></label>
-    {#if paid}<BetInput bind:value={bet} disabled={phase === 'play'} />{/if}
+    {#if paid}<BetInput bind:value={bet} disabled={phase === 'play'} />{#if skillRoom() <= 0}<small class="muted">{L('Stundenlimit erreicht: nur Einsatz zurück', 'Hourly limit reached: stake back only')}</small>{/if}{/if}
 
     {#if mode === 'daily'}
       <div class="dailybox">

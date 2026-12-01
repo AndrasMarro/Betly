@@ -54,12 +54,12 @@ const keys = () => Object.keys(localStorage).filter((k) => k.startsWith('betly:'
 // wallet and settings live in $state, so they are read from and written to the state (the wallet's stored
 // form carries a per-browser seal that would not survive another device)
 function read(k: string) {
-  if (k === 'betly:wallet') { const { balance, lastBonus, biggestWin, rounds } = wallet; return JSON.stringify({ balance, lastBonus, biggestWin, rounds }); }
+  if (k === 'betly:wallet') { const { balance, lastBonus, biggestWin, rounds, day, dayPaid } = wallet; return JSON.stringify({ balance, lastBonus, biggestWin, rounds, day, dayPaid, skill: wallet.skill.map((e) => [e[0], e[1]]) }); }
   if (k === 'betly:settings') return JSON.stringify(settings);
   return localStorage.getItem(k);
 }
 function write(k: string, v: string) {
-  if (k === 'betly:wallet') Object.assign(wallet, JSON.parse(v));
+  if (k === 'betly:wallet') Object.assign(wallet, { day: 0, dayPaid: 0, skill: [] }, JSON.parse(v), { ver: wallet.ver + 1 }); // fields missing on the server get defaults
   else if (k === 'betly:settings') Object.assign(settings, JSON.parse(v));
   else localStorage.setItem(k, v);
 }

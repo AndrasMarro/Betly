@@ -4,7 +4,7 @@
   import BetInput from '../components/BetInput.svelte';
   import RoomBar from '../components/RoomBar.svelte';
   import HowTo from '../components/HowTo.svelte';
-  import { field, simulate, oddsAsync, payout, timeline, at, DIST, N, type Horse, type Odds, type BetKind } from '../games/horses';
+  import { field, simulate, oddsAsync, payout, timeline, at, DIST, N, DT, type Race, type Horse, type Odds, type BetKind } from '../games/horses';
   import { drawHorse, drawBackdrop, drawForeground, drawClods, drawLeadLine, drawTag, layout, SILKS } from '../games/horsesDraw';
   import { Room } from '../lib/net.svelte';
   import { settings, wallet, settle, stake, credit, fmt } from '../lib/state.svelte';
@@ -19,7 +19,7 @@
 
   // ---------- shared state (host authoritative, guests follow) ----------
   const share = $state({
-    phase: 'wait' as 'wait' | 'bet' | 'race' | 'result', round: 0, seed: 1, horses: [] as Horse[], odds: null as Odds | null,
+    phase: 'wait' as 'wait' | 'bet' | 'race' | 'result', round: 0, fieldSeed: 1, raceSeed: 0, horses: [] as Horse[], odds: null as Odds | null,
     players: [] as P[], history: [] as { n: number; name: string; silks: number }[], left: 0, elapsed: 0,
   });
   let betEnd = 0, raceStart = 0, timer: ReturnType<typeof setTimeout> | undefined;
@@ -69,8 +69,9 @@
   async function newRound() {
     clearTimeout(timer);
     share.round++;
-    share.seed = Math.floor(Math.random() * 2 ** 31);
-    share.horses = field(share.seed);
+    share.fieldSeed = Math.floor(Math.random() * 2 ** 31);
+    share.raceSeed = 0; // the result does not exist yet: drawn only when betting closes
+    share.horses = field(share.fieldSeed);
     share.odds = null;
     share.players = [];
     share.phase = 'bet';
@@ -94,6 +95,7 @@
   function startRace() {
     if (share.phase !== 'bet' || !share.odds) return;
     clearTimeout(timer);
+    share.raceSeed = 1 + Math.floor(Math.random() * (2 ** 31 - 1));
     share.phase = 'race';
     raceStart = performance.now();
     push();
@@ -119,8 +121,9 @@
   });
   onDestroy(() => { clearTimeout(timer); room.leave(); refundOpen(); });
 
-  // the race itself: every client simulates it from the shared seed
-  const race = $derived(simulate($state.snapshot(share.horses) as Horse[], share.seed));
+  // the race itself: every client simulates it from the shared raceSeed, which only exists once betting is closed
+  const noRace: Race = { frames: [new Float32Array(N), new Float32Array(N)], finish: Array(N).fill(0), order: [...Array(N).keys()], dt: DT };
+  const race = $derived(share.raceSeed ? simulate($state.snapshot(share.horses) as Horse[], share.raceSeed) : noRace);
   const tl = $derived(timeline(race));
 
   // ---------- my bets ----------

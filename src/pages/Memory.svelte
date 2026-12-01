@@ -11,9 +11,9 @@
   import MemoryFace from '../components/MemoryFace.svelte';
   import PotSeats from '../components/PotSeats.svelte';
   import { Room } from '../lib/net.svelte';
-  import { SIZES, FORGET, Brain, deal, soloMult, type Theme, type Diff } from '../games/memory';
+  import { SIZES, FORGET, Brain, deal, soloMult, BOT_STAKE, RAKE, type Theme, type Diff } from '../games/memory';
   import { sidePots, ranks } from '../games/pot';
-  import { wallet, settle, stake as takeStake, fmt, settings } from '../lib/state.svelte';
+  import { wallet, settle, stake as takeStake, fmt, settings, skillRoom } from '../lib/state.svelte';
   import { sfx } from '../lib/sfx';
   import RankBadge from '../components/RankBadge.svelte';
   import RankNote from '../components/RankNote.svelte';
@@ -28,10 +28,12 @@
   let diff = $state<Diff>(saved.diff ?? 'normal');
   let botCount = $state<number>(saved.bots ?? 1);
   let best = $state<Record<string, number>>(saved.best ?? {});
+  $effect(() => { if (bet > MAX_STAKE) bet = MAX_STAKE; });
   $effect(() => { const s = { theme, size, diff, bots: botCount, best }; untrack(() => { try { localStorage.setItem('betly:memory', JSON.stringify(s)); } catch {} }); });
 
   let mode = $state<'solo' | 'duel'>('solo');
   let paid = $state(false);
+  const MAX_STAKE = 500;
   let bet = $state(10); // solo stake, and my stake in the pot in a duel
   type P = { id: string; name: string; bot?: boolean; local?: boolean; stake: number; pairs: number };
   type C = { face: number | null; owner: string | null; pos: number };
@@ -65,7 +67,7 @@
       { id: room.myId, name: settings.name || L('Du', 'You'), stake: bet, pairs: 0 },
       ...locals.map((n, i) => ({ id: 'local' + i, name: n, local: true, stake: 0, pairs: 0 })),
       ...guests.map((g) => ({ ...g, pairs: 0 })),
-      ...Array.from({ length: botCount }, (_, i) => ({ id: 'bot' + i, name: BOT_NAMES[i], bot: true, stake: bet, pairs: 0 })),
+      ...Array.from({ length: botCount }, (_, i) => ({ id: 'bot' + i, name: BOT_NAMES[i], bot: true, stake: Math.round(bet * BOT_STAKE[diff] * 100) / 100, pairs: 0 })),
     ];
   const lobby = $derived(share.phase === 'lobby' && isHost ? roster() : share.players);
 
@@ -90,7 +92,7 @@
   }
   // guests tell the host their name and stake, again whenever the stake changes
   $effect(() => { if (room.role === 'guest' && room.status === 'open') room.send({ t: 'hello', name: settings.name, stake: bet }); });
-  $effect(() => { void [guests.length, botCount, locals.length, bet, settings.name, mode, paid]; untrack(() => { if (share.phase === 'lobby') { share.players = roster(); push(true); } }); });
+  $effect(() => { void [guests.length, botCount, diff, locals.length, bet, settings.name, mode, paid]; untrack(() => { if (share.phase === 'lobby') { share.players = roster(); push(true); } }); });
   let wasGuest = false;
   $effect(() => {
     if (room.role === 'guest') wasGuest = true;
@@ -108,6 +110,7 @@
     if (!isHost || starting || (share.phase === 'play' && locked)) return; // a free solo game can simply be dealt again
     run = null; rnd = Math.random; rres = null; rec = false;
     if (memBoard) { starting = true; run = await startRun(memBoard); starting = false; if (run) rnd = rng(run.seed); }
+    if (bet > MAX_STAKE) bet = MAX_STAKE;
     const players = roster();
     if (mode === 'solo' && paid && (bet <= 0 || bet > wallet.balance)) return;
     if (mode === 'duel' && (players.length < 2 || bet > wallet.balance)) return;
@@ -208,7 +211,16 @@
       submitRun(rn, share.turns, (o) => (rres = o));
     } else {
       const r = ranks(share.players.map((p) => ({ id: p.id, score: p.pairs })));
-      share.payouts = sidePots(share.players.map((p) => ({ id: p.id, stake: p.stake, rank: r[p.id] })));
+      const pay = sidePots(share.players.map((p) => ({ id: p.id, stake: p.stake, rank: r[p.id] })));
+      // bots put in only a share of my stake (the rest comes back automatically); the house keeps RAKE of the contested layer
+      const s = Math.min(...share.players.filter((p) => p.bot).map((p) => p.stake));
+      if (Number.isFinite(s) && s > 0) {
+        const rake = RAKE[diff] * s * share.players.filter((p) => p.stake >= s).length;
+        const gain = (id: string) => Math.max(0, pay[id] - (share.players.find((p) => p.id === id)?.stake ?? 0));
+        const total = share.players.reduce((a, p) => a + gain(p.id), 0);
+        if (total > 0) for (const p of share.players) pay[p.id] = Math.round((pay[p.id] - (rake * gain(p.id)) / total) * 100) / 100;
+      }
+      share.payouts = pay;
     }
     afterState();
   }
@@ -219,14 +231,14 @@
     const me = share.players.find((p) => p.id === room.myId);
     if (paidRound === share.round || !me) return;
     paidRound = share.round;
-    if (me.stake > 0) takeStake(me.stake);
+    if (me.stake > 0) takeStake(Math.min(me.stake, MAX_STAKE));
   }
   function afterState() {
     if (share.phase === 'play') payStake();
     if (share.phase === 'end' && share.payouts && settledRound !== share.round && paidRound === share.round) {
       settledRound = share.round;
       const back = share.payouts[room.myId] ?? 0;
-      settle(back, back);
+      settle(back, back, true);
       const me = share.players.find((p) => p.id === room.myId);
       sfx(back > (me?.stake ?? 0) ? 'win' : back > 0 ? 'cash' : 'lose');
     }
@@ -284,9 +296,12 @@
         {#if mode === 'solo'}
           <label class="switch"><span>{L('Mit Einsatz', 'With stake')}</span><input type="checkbox" bind:checked={paid} /></label>
           {#if paid}<BetInput bind:value={bet} /><small class="muted">{L('Wenige Züge pro Paar zahlen: bis ×', 'Few turns per pair pay: up to ×')}{soloMult(size / 2, size / 2, size, diff)}</small>{/if}
+          {#if paid && skillRoom() <= 0}<small class="muted">{L('Stundenlimit erreicht: nur Einsatz zurück', 'Hourly limit reached: stake back only')}</small>{/if}
           <button class="btn primary big" disabled={(paid && bet > wallet.balance) || starting} aria-busy={starting} onclick={start}>{starting ? '…' : share.phase === 'end' ? L('Nochmal', 'Again') : L('Mischen & los', 'Shuffle & go')}</button>
         {:else}
-          <div class="field">{L('Dein Einsatz im Topf', 'Your stake in the pot')}<BetInput bind:value={bet} /></div>
+          <div class="field">{L('Dein Einsatz im Topf', 'Your stake in the pot')}<BetInput bind:value={bet} />
+            {#if botCount > 0}<small class="muted">{L(`Jeder Bot setzt ${Math.round(BOT_STAKE[diff] * 100)} % davon (${fmt(Math.round(bet * BOT_STAKE[diff] * 100) / 100)}); der Rest deines Einsatzes kommt zurück, vom Topf behält das Haus ${Math.round(RAKE[diff] * 100)} %.`, `Each bot puts in ${Math.round(BOT_STAKE[diff] * 100)} % of it (${fmt(Math.round(bet * BOT_STAKE[diff] * 100) / 100)}); the rest of your stake comes back, the house keeps ${Math.round(RAKE[diff] * 100)} % of the pot.`)}</small>{/if}
+            {#if skillRoom() <= 0}<small class="muted">{L('Stundenlimit erreicht: nur Einsatz zurück', 'Hourly limit reached: stake back only')}</small>{/if}</div>
           {#if isHost}
             <div class="field">Bots<div class="seg">{#each [0, 1, 2, 3] as k}<button class:on={botCount === k} onclick={() => (botCount = k)}>{k}</button>{/each}</div></div>
             <div class="row2">

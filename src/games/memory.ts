@@ -59,3 +59,12 @@ export class Brain {
   }
 }
 export const FORGET: Record<Diff, number> = { easy: 0.55, normal: 0.3, hard: 0.08 };
+
+/**
+ * Duel against a bot: the bot puts in only this share of the player's stake (the rest of the player's stake comes back),
+ * and the house keeps RAKE of the contested pot. Player return = 1 + f · (2 · P(win) · (1 − RAKE) − 1), so what a
+ * player can win is small. RAKE is per difficulty so that even perfect memory (P up to 0.64 / 0.88 / 0.99 on hard / normal / easy)
+ * needs 2 · P · (1 − RAKE) <= 1 and stays at 100 % or less; 15 % forgetting is below that.
+ */
+export const BOT_STAKE: Record<Diff, number> = { easy: 0.05, normal: 0.06, hard: 0.2 };
+export const RAKE: Record<Diff, number> = { easy: 0.5, normal: 0.45, hard: 0.25 };
