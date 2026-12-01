@@ -1060,7 +1060,7 @@ import * as TK from '../src/games/tanks.ts';
       w.tanks.find((t) => t.pid === 'me')!.y = 12 * TK.T;
       w.mines.push({ id: w.seq++, x: z.x + 5, y: z.y, owner: w.tanks.find((t) => t.pid === 'me')!.id, team: 'p', t: 2 });
       w.mines.push({ id: w.seq++, x: z.x - 5, y: z.y, owner: z.id, team: 'e', t: 0.1 });
-      run(w, 3);
+      run(w, Math.ceil(TK.DOZER_DEFUSE_T * 60) + 5); // 2.47: defusing takes DOZER_DEFUSE_T s now (was instant, 3 ticks)
       assert(w.mines.length === 0 && w.events.filter((e) => e === 'defuse').length === 2 && !w.events.includes('boom') && w.booms.every((b) => !b.big) && z.alive && z.hp === 3, 'both mines defused without a bang');
       // control: a normal enemy on the same spot sets it off
       const c = mkw({ 6: '..P.......g.........', 12: '..................P.' }); const g = c.tanks.find((t) => t.kind === 'patrol')!; quiet(g);
@@ -1804,4 +1804,179 @@ import * as TK from '../src/games/tanks.ts';
     assert(w.tanks.find((t) => t.pid === 'a')!.as === 'scout' && w.tanks.find((t) => t.pid === 'b')!.as === undefined && TK.newLobbyWorld(['a']).tanks.every((t) => !t.as), 'lobby: skins for humans');
   }
   console.log('campaign, sizes, test arena and skin checks passed');
+}
+
+// Pappkameraden 2.47: phantom skin, rounder dozer (stun, timed defusing), fairer scout, blast-your-way mission, boss against crates and blocks
+{
+  const grid = (m: Record<number, string> = {}) => Array.from({ length: TK.ROWS }, (_, y) => (m[y] ?? '').padEnd(TK.COLS, '.').slice(0, TK.COLS));
+  const mid = () => 0.5, quiet = (t: TK.Tank) => { t.cool = 1e9; t.mineCool = 1e9; };
+  const me = (w: TK.World) => w.tanks.find((t) => t.pid === 'me')!, find = (w: TK.World, k: TK.Kind) => w.tanks.find((t) => t.kind === k)!;
+  const mk = (m: Record<number, string>, skin?: TK.Kind) => TK.newWorld(0, ['me'], [], mid, grid(m), undefined, skin ? { skins: { me: skin } } : {});
+  const run = (w: TK.World, n: number, inp: Record<string, TK.Input> = {}, r = mid) => { for (let i = 0; i < n; i++) TK.step(w, 1 / 60, inp, r); };
+  const count = (w: TK.World, e: string) => w.events.filter((x) => x === e).length;
+  const idle: TK.Input = { mx: 0, my: 0, aim: 0, fire: false, mine: false };
+  const shell = (w: TK.World, x: number, y: number, vx: number, vy: number, heavy = false): TK.Shell => { const s: TK.Shell = { id: w.seq++, x, y, vx, vy, b: 0, owner: -99, team: 'p', rocket: false, age: 1, heavy, hp: heavy ? TK.HEAVY_HP : undefined }; w.shells.push(s); return s; };
+  const flood = (g: string[][] | string[], openCrates: boolean, x0: number, y0: number) => { // tiles a tank walks to
+    const rows = g.map((r) => [...r]), seen = new Set<number>([y0 * rows[0].length + x0]), q = [[x0, y0]];
+    while (q.length) { const [x, y] = q.pop()!; for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const nx = x + dx, ny = y + dy, c = rows[ny]?.[nx]; if (c !== undefined && !seen.has(ny * rows[0].length + nx) && c !== '#' && c !== 'o' && (openCrates || c !== 'c')) { seen.add(ny * rows[0].length + nx); q.push([nx, ny]); } } }
+    return seen;
+  };
+
+  { // 1. a human with the phantom skin is cloaked like the AI phantom; the AI has trouble aiming at what it cannot see
+    const w = mk({ 6: '..P' }, 'phantom'), c = mk({ 6: '..P' }), h = mk({ 6: '..P' }, 'hunter');
+    assert(me(w).as === 'phantom' && me(w).kind === 'player');
+    run(w, 260, {}); run(c, 260, {}); run(h, 260, {});
+    assert(me(w).seen === 0 && me(c).seen === 1 && me(h).seen === 1, 'the phantom skin fades out after 2.5 s; control: no skin / another skin stays visible (' + me(w).seen + ')');
+    run(w, 1, { me: { ...idle, fire: true } });
+    assert(me(w).seen === 1, 'firing shows it for a moment');
+    run(w, 80, { me: idle }); assert(me(w).seen === 0, 'and it fades again');
+    const aimed = (skin: TK.Kind | undefined, seen: number) => { // fraction of ticks a hunter has a shot at a still foe
+      const g = mk({ 6: '..P..........r' }, skin), h2 = find(g, 'hunter'), m = me(g); g.t = 3; m.hp = 1e9; m.hpMax = 1e9; quiet(h2); h2.cool = 0;
+      const r = rng(5); let ok = 0, n = 0;
+      for (let i = 0; i < 600; i++) { m.seen = seen; TK.step(g, 1 / 60, {}, r); m.hp = 1e9; if (h2.alive) { n++; if (h2.aimOk) ok++; } }
+      return ok / n;
+    };
+    const vis = aimed('phantom', 1), hid = aimed('phantom', 0), plain = aimed(undefined, 0);
+    assert(vis > 0.6 && hid < vis * 0.4, `a hunter rarely has a shot at a cloaked phantom skin (visible ${vis.toFixed(2)}, cloaked ${hid.toFixed(2)})`);
+    assert(plain > 0.6, `control: a foe without the skin is aimed at even with seen 0 (${plain.toFixed(2)})`);
+  }
+
+  { // 2a. dozer stun: 3 shield hits in DOZER_STUN_WINDOW s, or a defused mine
+    const pull = (w: TK.World, z: TK.Tank) => shell(w, z.x + 30, z.y, -200, 0);
+    const hold = (w: TK.World, z: TK.Tank, n: number) => { for (let i = 0; i < n; i++) { z.x = 400; z.y = 200; z.body = 0; z.vx = z.vy = 0; TK.step(w, 1 / 60, {}, mid); } };
+    const setup = () => { const w = mk({ 6: '..P.......z.........' }), z = find(w, 'dozer'); quiet(z); me(w).x = 40; me(w).y = 520; z.x = 400; z.y = 200; z.lungeCd = 99; return { w, z }; };
+    const a = setup(); pull(a.w, a.z); hold(a.w, a.z, 20); pull(a.w, a.z); hold(a.w, a.z, 20);
+    assert(count(a.w, 'clang') === 2 && !a.w.events.includes('stun') && !a.z.stun, 'control: two clangs do not stun');
+    pull(a.w, a.z); hold(a.w, a.z, 5);
+    assert(count(a.w, 'stun') === 1 && a.z.stun! > 0 && a.z.hp === 3 && a.z.lungeCd! >= TK.DOZER_STUN + TK.DOZER_POST_STUN_CD - 0.2, 'the third clang stuns it (no damage, sprint pause)');
+    const b = setup(); pull(b.w, b.z); hold(b.w, b.z, 20); pull(b.w, b.z); hold(b.w, b.z, 20); hold(b.w, b.z, Math.ceil(TK.DOZER_STUN_WINDOW * 60)); pull(b.w, b.z); hold(b.w, b.z, 5);
+    assert(!b.w.events.includes('stun'), 'control: clangs spread over more than the window do not add up');
+    // what stun does: crawl, no shot, no ram, no run-up; control: the same dozer unstunned
+    const speed = (stun: number) => { const { w, z } = setup(); z.stun = stun; me(w).x = 40; me(w).y = 200; z.x = 400; z.y = 200; z.lungeCd = 99; run(w, 3); return Math.hypot(z.vx, z.vy); };
+    assert(Math.abs(speed(1) - TK.SPEC.dozer.speed * TK.DOZER_STUN_SLOW) < 1 && Math.abs(speed(0) - TK.SPEC.dozer.speed) < 1, 'stunned: speed x DOZER_STUN_SLOW');
+    const shots = (stun: number) => { const { w, z } = setup(); z.stun = stun; z.cool = 0; me(w).hp = 99; let n = 0; for (let i = 0; i < 50; i++) { me(w).x = 100; me(w).y = 200; z.stun = stun ? 1 : 0; TK.step(w, 1 / 60, {}, mid); n += count(w, 'fire'); w.events = []; } return n; };
+    assert(shots(0) > 0 && shots(1) === 0, 'stunned: no shot (control: it does shoot)');
+    const ram = (stun: number) => { const { w, z } = setup(); z.stun = stun; me(w).hp = 9; for (let i = 0; i < 5; i++) { me(w).x = z.x - 30; me(w).y = z.y; z.stun = stun; TK.step(w, 1 / 60, {}, mid); } return count(w, 'ram'); };
+    assert(ram(0) === 1 && ram(1) === 0, 'stunned: no ram (control: it rams)');
+    const lunge = (stun: number) => { const { w, z } = setup(); z.lungeCd = 0; z.stun = stun; let n = 0; for (let i = 0; i < 30; i++) { me(w).x = 250; me(w).y = 200; z.x = 400; z.y = 200; z.stun = stun; TK.step(w, 1 / 60, {}, mid); if (z.sprint || (z.lunge ?? 0) > 0) n++; } return n; };
+    assert(lunge(0) > 5 && lunge(1) === 0, 'stunned: no sprint run (control: it sprints)');
+    const { w: ew, z: ez } = setup(); ez.stun = 0.1; run(ew, 10); assert(!ez.stun, 'stun wears off');
+  }
+  { // 2b. mines: defusing takes DOZER_DEFUSE_T s in reach; shoot the mine meanwhile and the blast hurts the plough (the shield only stops shells); defusing stuns
+    const setup = () => { const w = mk({ 6: '..P.......z.........' }), z = find(w, 'dozer'); quiet(z); me(w).x = 40; me(w).y = 520; z.x = 400; z.y = 200; z.body = 0; z.lungeCd = 99;
+      w.mines.push({ id: w.seq++, x: z.x - 28, y: z.y, owner: me(w).id, team: 'p', t: 2 }); return { w, z }; };
+    const tick = (w: TK.World, z: TK.Tank) => { z.x = 400; z.y = 200; z.body = 0; TK.step(w, 1 / 60, {}, mid); };
+    const { w, z } = setup(); for (let i = 0; i < Math.floor(TK.DOZER_DEFUSE_T * 60) - 6; i++) tick(w, z);
+    assert(w.mines.length === 1 && z.hp === 3 && !w.events.includes('defuse'), 'the mine is still armed before DOZER_DEFUSE_T');
+    assert(Math.hypot(z.vx, z.vy) <= TK.SPEC.dozer.speed * TK.DOZER_DEFUSE_SLOW + 1, 'the dozer slows down while defusing');
+    for (let i = 0; i < 12; i++) tick(w, z);
+    assert(w.mines.length === 0 && count(w, 'defuse') === 1 && count(w, 'stun') === 1 && z.stun! > 0 && z.hp === 3 && !w.events.includes('boom'), 'left alone: defused, no damage, but stunned');
+    const s = setup(); for (let i = 0; i < 20; i++) tick(s.w, s.z);
+    shell(s.w, s.z.x - 28 - 30, s.z.y, 200, 0); for (let i = 0; i < 12; i++) tick(s.w, s.z);
+    assert(s.w.events.includes('boom') && s.w.mines.length === 0 && s.z.alive && s.z.hp === 1 && !s.w.events.includes('defuse'), 'shot during the defusing: boom, the plough loses hp (hp ' + s.z.hp + ')');
+    const late = setup(); for (let i = 0; i < 60; i++) tick(late.w, late.z); shell(late.w, late.z.x - 58, late.z.y + 30, 200, 0); for (let i = 0; i < 12; i++) tick(late.w, late.z);
+    assert(!late.w.events.includes('boom') && late.z.hp === 3, 'control: too late, the mine is gone already');
+  }
+
+  { // 2c. two dozers: a far one must not reset the progress of the near one; skin dozers stun and slow like AI ones
+    const two = (second: 'z' | 'skin') => {
+      const w = mk({ 6: second === 'z' ? '..P.......z.......z.' : '..P.......z.........' }, second === 'skin' ? 'dozer' : undefined);
+      const zs = w.tanks.filter((t) => t.kind === 'dozer'); for (const z of zs) { quiet(z); z.lungeCd = 99; }
+      const [a, far] = second === 'z' ? [zs[0], zs[1]] : [zs[0], me(w)];
+      a.x = 400; a.y = 200; a.body = 0; far.x = 40; far.y = 500; if (far.kind === 'player') far.body = 0;
+      w.mines.push({ id: w.seq++, x: a.x - 28, y: a.y, owner: far.kind === 'player' ? far.id : -9, team: 'p', t: 2 });
+      for (let i = 0; i < 90; i++) { a.x = 400; a.y = 200; far.x = 40; far.y = 500; TK.step(w, 1 / 60, {}, mid); }
+      return { w, a, far };
+    };
+    const t2 = two('z'); assert(count(t2.w, 'defuse') === 1 && t2.a.stun! > 0 && t2.w.mines.length === 0, 'two plough tanks: the near one defuses the mine and is stunned');
+    const t3 = two('skin'); assert(count(t3.w, 'defuse') === 1 && t3.a.stun! > 0, 'an AI plough near the mine with a plough-skin player far away defuses it as well');
+    // skin: a human plough is stunned by defusing and by shield hits, and slowed
+    const sk = () => { const w = mk({ 6: '..P.......r' }, 'dozer'), m = me(w); find(w, 'hunter').cool = 1e9; m.x = 400; m.y = 200; m.body = 0; return { w, m }; };
+    const go = (w: TK.World, m: TK.Tank, n: number, inp: TK.Input = idle) => { for (let i = 0; i < n; i++) { m.x = 400; m.y = 200; m.body = 0; TK.step(w, 1 / 60, { me: inp }, mid); } };
+    const d = sk(); for (let k = 0; k < TK.DOZER_STUN_HITS; k++) { shell(d.w, 430, 200, -200, 0); go(d.w, d.m, 15); }
+    assert(count(d.w, 'clang') === TK.DOZER_STUN_HITS && count(d.w, 'stun') === 1 && d.m.stun! > 0, 'plough skin: stunned by shield hits');
+    go(d.w, d.m, 2, { ...idle, mx: 1 }); assert(Math.abs(Math.hypot(d.m.vx, d.m.vy) - Math.max(TK.SPEC.dozer.speed, TK.SKIN_MIN_SPEED) * TK.DOZER_STUN_SLOW) < 1, 'plough skin: stunned means slow (' + Math.hypot(d.m.vx, d.m.vy) + ')');
+    const e = sk(); e.w.mines.push({ id: e.w.seq++, x: 372, y: 200, owner: -9, team: 'e', t: 2 }); e.w.tanks.find((t) => t.kind === 'hunter')!.x = 600; go(e.w, e.m, 50, { ...idle, mx: 1 });
+    assert(count(e.w, 'defuse') === 1 && e.m.stun! > 0, 'plough skin: stunned after defusing');
+    const f = sk(); go(f.w, f.m, 5, { ...idle, mx: 1 }); assert(Math.abs(Math.hypot(f.m.vx, f.m.vy) - TK.SPEC.dozer.speed) < 1, 'control: not stunned, normal speed');
+  }
+  { // 3. scout: announces its shot, stands still meanwhile, turns its turret slowly, keeps its distance
+    const w = mk({ 6: '..P.........f' }), f = find(w, 'scout'), m = me(w); f.cool = 0; f.mineCool = 1e9;
+    let aimAt = -1, shotAt = -1, still = true;
+    for (let i = 0; i < 240 && shotAt < 0; i++) {
+      m.x = 300; m.y = 260; if (f.windup === undefined) { f.x = 500; f.y = 260; } TK.step(w, 1 / 60, {}, mid);
+      if (aimAt < 0 && w.events.includes('aim')) aimAt = w.t;
+      if (aimAt >= 0 && f.windup !== undefined && (f.vx || f.vy)) still = false;
+      if (w.shells.some((s) => s.owner === f.id)) shotAt = w.t;
+      w.events = w.events.filter((e) => e !== 'aim' || aimAt < 0);
+    }
+    assert(aimAt > 0 && shotAt - aimAt >= TK.SCOUT_AIM_T - 0.03 && shotAt - aimAt < TK.SCOUT_AIM_T + 0.15 && still, `the shot is announced ${(shotAt - aimAt).toFixed(2)} s ahead (SCOUT_AIM_T ${TK.SCOUT_AIM_T}) and the scout holds still`);
+    assert(TK.SPEC.scout.turn === TK.SCOUT_TURN && TK.SCOUT_TURN < 2.6, 'slow turret');
+    const close = (d0: number, seed: number) => { // it never closes in: distance after the first second, over 25 s
+      const g = mk({ 6: '..P........f' }), s = find(g, 'scout'), pl = me(g), r = rng(seed); quiet(s); s.x = 100 + d0; s.y = 260; pl.x = 100; pl.y = 260; let minD = 1e9, d1 = 0;
+      for (let i = 0; i < 25 * 60; i++) { pl.x = 100; pl.y = 260; TK.step(g, 1 / 60, {}, r); const d = Math.hypot(s.x - pl.x, s.y - pl.y); if (i === 60) d1 = d; if (i >= 60) minD = Math.min(minD, d); }
+      return { minD, d1 };
+    };
+    const near = close(90, 1);
+    assert(near.d1 > TK.SCOUT_KEEP - 25, 'too close: it backs off (' + near.d1.toFixed(0) + ' px after 1 s)');
+    for (let seed = 1; seed <= 4; seed++) { const c = close(250, seed); assert(c.minD > TK.SCOUT_KEEP - 60, `seed ${seed}: it never rushes the foe (closest ${c.minD.toFixed(0)} px, keep ${TK.SCOUT_KEEP})`); }
+  }
+
+  { // 4. the blast-your-way mission (level 26): chambers behind crates
+    const n = 25, m = TK.missionMap(n), p = m.join('').indexOf('P');
+    assert(TK.BREAKOUT_AT === TK.normalOf(n) && TK.missionMap(n) === TK.BREAKOUT && TK.missionSize(n) === 'normal' && TK.CAMPAIGN_LEN === 30 && !TK.isBossMission(n), 'level 26 is the hand-built mission');
+    assert(m.length === TK.ROWS && m.every((r) => r.length === TK.COLS) && m.join('').split('P').length === 2 && m.join('').split('Q').length === 2 && TK.enemyCount(m) >= 6, 'rectangle, one P and Q, at least 6 foes');
+    const seenClosed = flood(m, false, p % TK.COLS, Math.floor(p / TK.COLS)), seenOpen = flood(m, true, p % TK.COLS, Math.floor(p / TK.COLS));
+    const foes = [...m.join('')].map((c, i) => [c, i] as const).filter(([c]) => TK.KIND_OF[c]);
+    assert(foes.length === TK.enemyCount(m) && foes.every(([, i]) => !seenClosed.has(i)), 'no foe can be reached on foot while the crates stand');
+    assert(foes.every(([, i]) => seenOpen.has(i)), 'control: with the crates open every foe can be reached');
+    assert(m.join('').split('c').length > 8 && m.join('').split('#').length > 20, 'crate plugs and unbreakable chamber walls');
+    const w = TK.newWorld(n, ['me']), mid1 = flood(w.grid, false, 2, 6);
+    assert(w.tanks.filter((t) => t.team === 'e').length === foes.length && !mid1.has(3 * TK.COLS + 9), 'the world matches');
+    // one mine on the first crate plug opens the way to the middle chamber, not to the right one
+    w.mines.push({ id: w.seq++, x: 5 * TK.T + 20, y: 6 * TK.T + 20, owner: me(w).id, team: 'p', t: 11 }); for (const t of w.tanks) quiet(t); run(w, 2);
+    const after = flood(w.grid, false, 2, 6);
+    assert(after.has(3 * TK.COLS + 9) && !after.has(2 * TK.COLS + 17), 'a mine opens the middle chamber, the right one stays shut');
+    assert.notDeepEqual(TK.missionMap(26), TK.missionMap(25), 'the neighbours are still generated');
+  }
+
+  { // 5. boss against walls (the garage boss skin follows the same rules: it is decided by skinOf)
+    const push = (rows: Record<number, string>, skin: TK.Kind | undefined, mx: number, secs: number, x: number, y = 260) => {
+      const w = mk(rows, skin), t = me(w); t.x = x; t.y = y; const log: Record<string, number> = {}; let at = -1;
+      for (let i = 0; i < secs * 60; i++) { t.x = Math.min(t.x, x + 40) ; TK.step(w, 1 / 60, { me: { ...idle, mx } }, mid); for (const e of w.events) log[e] = (log[e] ?? 0) + 1; w.events = []; if (at < 0 && (log.crush || log.blockbreak)) at = w.t; }
+      return { w, log, at };
+    };
+    const crate = push({ 6: '..P.c' }, 'boss', 1, 3, 160 - TK.BOSS_R - 0.5);
+    assert(crate.log.crush === 1 && crate.w.grid[6][4] === '.' && crate.at >= TK.CRATE_HP - 0.1 && crate.at < TK.CRATE_HP + 0.35, `a crate gives way after ~${TK.CRATE_HP} s of pushing (${crate.at.toFixed(2)} s)`);
+    const half = push({ 6: '..P.c' }, 'boss', 1, 0.8, 160 - TK.BOSS_R - 0.5);
+    assert(half.w.grid[6][4] === 'c' && !half.log.crush && TK.wallWear(half.w, 4, 6) > 0.4 && TK.wallWear(half.w, 4, 6) < 0.9, 'control: not through yet after 0.8 s, but worn (' + TK.wallWear(half.w, 4, 6).toFixed(2) + ')');
+    assert(push({ 6: '..P.c' }, undefined, 1, 3, 160 - TK.TANK_R - 0.5).w.grid[6][4] === 'c', 'control: a normal tank pushing does nothing');
+    assert(push({ 6: '..P.c' }, 'boss', 0, 3, 160 - TK.BOSS_R - 0.5).w.grid[6][4] === 'c', 'control: a boss standing next to it does nothing');
+    const blk = push({ 6: '..P.#' }, 'boss', 1, 20, 160 - TK.BOSS_R - 0.5);
+    const full = TK.BLOCK_HP / TK.BOSS_PUSH_BLOCK;
+    assert(blk.log.crack === Math.floor(TK.BLOCK_HP / TK.BLOCK_STAGE) - 1 && blk.log.blockbreak === 1 && blk.w.grid[6][4] === '.' && blk.at > full - 0.3 && blk.at < full + 0.5, `a tin block cracks ${blk.log.crack}x and breaks after ~${full} s (${blk.at.toFixed(1)} s)`);
+    const part = push({ 6: '..P.#' }, 'boss', 1, 5, 160 - TK.BOSS_R - 0.5);
+    assert(part.w.grid[6][4] === '#' && part.log.crack === 1 && !part.log.blockbreak && TK.wallWear(part.w, 4, 6) > 0.25, 'control: after 5 s: one crack, still standing');
+    assert(push({ 6: '..P.#' }, undefined, 1, 20, 160 - TK.TANK_R - 0.5).w.grid[6][4] === '#', 'control: nobody else wears blocks down');
+    const frame = push({ 6: '#.P' }, 'boss', -1, 25, 40 + TK.BOSS_R + 0.5);
+    assert(frame.w.grid[6][0] === '#' && !frame.log.crack && !frame.log.blockbreak, 'the outer frame stays unbreakable');
+    // heavy shells
+    const hv = (heavy: boolean, ch: string) => { const w = mk({ 6: '..P.......' + ch }); const s = shell(w, 380, 260, 200, 0, heavy); s.b = 0; run(w, 6); return w; };
+    const wc = hv(true, 'c');
+    assert(wc.grid[6][10] === '.' && wc.shells.length === 0 && wc.events.includes('crush'), 'a heavy shell breaks a crate on impact');
+    const wn = hv(false, 'c'); assert(wn.grid[6][10] === 'c' && wn.shells.length === 0, 'control: a normal shell does not');
+    const wb = mk({ 6: '..P.......#' }), cracks: number[] = []; let broke = -1;
+    for (let k = 1; k <= TK.BLOCK_HP / TK.BOSS_SHELL_BLOCK; k++) { shell(wb, 380, 260, 200, 0, true); run(wb, 6); cracks.push(count(wb, 'crack')); if (broke < 0 && wb.events.includes('blockbreak')) broke = k; if (k === 7) assert(wb.grid[6][10] === '#', 'still standing after 7 shells'); }
+    assert(broke === TK.BLOCK_HP / TK.BOSS_SHELL_BLOCK && wb.grid[6][10] === '.' && cracks[cracks.length - 1] === 3 && cracks[0] === 0 && cracks[1] === 1, 'heavy shells crack a block and break it at the last one (cracks ' + cracks + ')');
+    assert(wb.debris.some((d) => d.k === 'wood') && !wb.debris.some((d) => d.k === 'crate') && wc.debris.some((d) => d.k === 'crate') && !wc.debris.some((d) => d.k === 'wood'), 'a broken block leaves wood splinters, a crate cardboard scraps');
+    const wl = mk({ 6: '..P.......#' }); for (let k = 0; k < 12; k++) { shell(wl, 380, 260, 200, 0, false); run(wl, 6); } assert(wl.grid[6][10] === '#' && !wl.events.includes('crack'), 'control: normal shells leave blocks alone');
+    const wf = mk({ 6: '#.P' }); for (let k = 0; k < 14; k++) { shell(wf, 60, 260, -200, 0, true); run(wf, 6); } assert(wf.grid[6][0] === '#' && !wf.events.includes('blockbreak'), 'the frame survives heavy shells');
+    // the AI boss, walled off from its foe, grinds through
+    const ai = (ch: string) => { const rows: Record<number, string> = {}; for (let y = 0; y < TK.ROWS; y++) rows[y] = '....' + ch + '..............'; rows[6] = '.B..' + ch + '.P'; const w = mk(rows), b = find(w, 'boss'); b.cool = 1e9; b.mineCool = 1e9; b.hp = 99; me(w).x = 300; me(w).y = 260; let log: Record<string, number> = {};
+      for (let i = 0; i < 16 * 60; i++) { me(w).x = 300; me(w).y = 260; TK.step(w, 1 / 60, {}, mid); for (const e of w.events) log[e] = (log[e] ?? 0) + 1; w.events = []; } return { w, log }; };
+    const ac = ai('c'), ab = ai('#');
+    assert(ac.log.crush >= 1 && ac.w.grid.flat().filter((c) => c === 'c').length < TK.ROWS, 'the AI boss crushes its way through a crate wall');
+    assert(ab.log.crack >= 1 && !ab.log.blockbreak && ab.w.grid.flat().filter((c) => c === '#').length === TK.ROWS, 'a block wall: cracks, but 16 s are not enough to break through');
+  }
+  console.log('2.47 checks passed: phantom skin, dozer stun and defusing, scout, blast-your-way mission, boss against walls');
 }

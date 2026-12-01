@@ -3,9 +3,9 @@
 // Arena pixels (cols × rows tiles of 40 px, 800 × 560 by default; small and large worlds are bigger or smaller) map to scene units of one tile: x → X, y → Z, height is Y.
 // Effects (muzzle flash, sparks, explosions, smoke) come from what changes between two frames.
 import type * as THREE_NS from 'three';
-import { T, COLS, ROWS, SIZES, TANK_R, BOSS_R, SCOUT_R, SPEC, KIND_OF, FLARE_R, newWorld, shellPath, radiusOf, skinOf, type World, type Kind } from '../games/tanks';
+import { T, COLS, ROWS, SIZES, TANK_R, BOSS_R, SCOUT_R, SPEC, KIND_OF, FLARE_R, BLOCK_HP, BLOCK_STAGE, SCOUT_AIM_T, newWorld, shellPath, radiusOf, skinOf, wallWear, type World, type Kind } from '../games/tanks';
 import { buildArena, type Arena } from './tanks3d/arena';
-import { ARENA, HOLES, TANK, TANK_PAINT, IDLE_BREATH, WOOD, BLOCK, BLOCK_SHAPES, CARTON, CARTON_MARKS, SHELL, TRACKS, FX, GLOW, POST, AIM, MARKS, DECALS, SCUFF, BOSS, PICTURE, CARTON_DAMAGE, LOBBY, SCOUT, FLARE, RAM, WOUND, QUALITY, DOZER } from './tanks3d/theme';
+import { ARENA, HOLES, TANK, TANK_PAINT, IDLE_BREATH, WOOD, BLOCK, BLOCK_SHAPES, CARTON, CARTON_MARKS, SHELL, TRACKS, FX, GLOW, POST, AIM, MARKS, DECALS, SCUFF, BOSS, PICTURE, CARTON_DAMAGE, LOBBY, SCOUT, FLARE, RAM, WOUND, QUALITY, DOZER, GHOST, STUN, WINDUP, WALLS } from './tanks3d/theme';
 import { treadPrint, maskByHoles, paintDecals } from './tanks3d/materials';
 import { loadAssets, BLOCK_PIECES } from './tanks3d/assets';
 import { tankKit, gunGeometry, kindSize, type TankModel } from './tanks3d/tank';
@@ -22,6 +22,8 @@ export type RenderOpts = {
   idle?: boolean;
   /** Stand still: effects, animations and the internal clock stop (particles, fire, shock waves, pieces, gun recoil, reticle, flag, pulses, blinking), no camera shake and no idle breath. The scene is still drawn (and resized). */
   freeze?: boolean;
+  /** Id of the tank the local player drives. A phantom (skin) is never fully invisible to its own driver (theme.ts: GHOST.own). Without it the tank at the origin of `aim.from` counts as yours. */
+  meId?: number;
 };
 export type View3D = {
   render(w: World, o?: RenderOpts): void;
@@ -145,10 +147,43 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
     const t = BLOCK.tints[n.slice(6)] ?? { color: WOOD.blockTint, rough: 1, normal: WOOD.blockNormal };
     return keep(new THREE.MeshStandardMaterial({ vertexColors: true, color: t.color, map: wood.map, roughnessMap: wood.rough, normalMap: wood.normal, normalScale: new THREE.Vector2(t.normal, t.normal), roughness: t.rough, shadowSide: THREE.FrontSide })); // FrontSide in the shadow pass: the shafts of the pillars are thin shells, drawn from behind they only cast a hollow outline of a shadow
   });
+  // cracks: the block material draws them itself (a 3D cell pattern in object space, so every shape gets them) where the instance's `aWear` stage (0 = intact, 1..3) says so
+  const CRK = WALLS.crack, crkCol = new THREE.Color(CRK.color), crkRim = new THREE.Color(CRK.rim), f3 = (n: number) => n.toFixed(4);
+  const crackShader = (sh: { vertexShader: string; fragmentShader: string }) => {
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aWear; varying float vWear; varying vec3 vCr;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>\nvWear = aWear; vCr = position * ${f3(CRK.scale)} + instanceMatrix[3].xyz * 5.1;`);
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
+varying float vWear; varying vec3 vCr;
+vec3 crHash(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.xxy + p.yxx) * p.zyx); }`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+if (vWear > 0.5) {
+  vec3 q = vCr + 0.14 * sin(vCr.zxy * 6.3 + vCr.yzx * 2.1);
+  vec3 ip = floor(q), fp = q - ip;
+  float f1 = 9.0, f2 = 9.0, g1 = 0.0, g2 = 0.0;
+  for (int k = -1; k <= 1; k++) for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+    vec3 b = vec3(float(i), float(j), float(k)), h = crHash(ip + b), r = b + h - fp;
+    float d = dot(r, r);
+    if (d < f1) { f2 = f1; g2 = g1; f1 = d; g1 = h.x; } else if (d < f2) { f2 = d; g2 = h.x; }
+  }
+  float edge = sqrt(f2) - sqrt(f1);
+  float lim = vWear < 1.5 ? ${f3(CRK.edge[0])} : vWear < 2.5 ? ${f3(CRK.edge[1])} : ${f3(CRK.edge[2])};
+  float on = step(fract((g1 + g2) * 9.173), lim);
+  float line = (1.0 - smoothstep(${f3(CRK.width * 0.35)}, ${f3(CRK.width)}, edge)) * on;
+  float rim = (1.0 - smoothstep(${f3(CRK.width)}, ${f3(CRK.width * 2.8)}, edge)) * on * step(1.5, vWear);
+  diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 1.3 + vec3(${[crkRim.r, crkRim.g, crkRim.b].map((c) => f3(c * 0.12)).join(',')}), rim * ${f3(CRK.rimK)});
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(${[crkCol.r, crkCol.g, crkCol.b].map(f3).join(',')}), line * ${f3(CRK.strength)});
+}`);
+  };
+  for (const m of wallMats) m.onBeforeCompile = crackShader;
   const cartonMats = assets.carton.materials.map((m) => { const c = keep(m.clone()); c.normalScale.set(CARTON.normal, CARTON.normal); return c; });
   const mSide = cartonMats[0];
-  const blockMesh = (g: THREE_NS.BufferGeometry, i: number) => { const m = new THREE.InstancedMesh(g, wallMats[i], MAXN); m.castShadow = m.receiveShadow = true; return m; };
-  const blocks = assets.blocks.block.map(blockMesh); // one instanced mesh per shape, in the order of BLOCK_PIECES (a b c round arch tri low step cross)
+  // (a geometry of our own per block mesh: it carries the per-instance crack stage `aWear`)
+  const blockMesh = (g: THREE_NS.BufferGeometry, i: number) => {
+    const gc = keep(g.clone()); gc.setAttribute('aWear', new THREE.InstancedBufferAttribute(new Float32Array(MAXN), 1).setUsage(THREE.DynamicDrawUsage));
+    const m = new THREE.InstancedMesh(gc, wallMats[i], MAXN); m.castShadow = m.receiveShadow = true; return m;
+  };
+  const blocks = assets.blocks.block.map(blockMesh);
+  const wearA = blocks.map((m) => m.geometry.getAttribute('aWear') as THREE_NS.InstancedBufferAttribute); // one instanced mesh per shape, in the order of BLOCK_PIECES (a b c round arch tri low step cross)
   const [B_A, , , B_ROUND, B_ARCH, B_TRI, B_LOW, B_STEP, B_CROSS] = blocks.map((_, i) => i); // (a b c are picked as B_A + 0..2)
   // the cardboard boxes: one instanced mesh per variant the GLB has (1×1 a, b, stained, stack, dented, torn and the optional small, tall, flat; 2×1 long, pair; 2×2 big), all with the same two materials (groups: carton, tape)
   const boxMesh = (g: THREE_NS.BufferGeometry, n: number) => { const m = new THREE.InstancedMesh(g, cartonMats, n); m.castShadow = m.receiveShadow = true; return m; };
@@ -207,6 +242,12 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
   const taken = new Uint8Array(MAXN), prevBox = new Uint8Array(MAXN), goneAt = new Map<number, number>(); // boxes of the last grid; cells whose box just burst (and until when)
   // damage is only drawn (the game still sees every crate alike): per cell 0 whole, 1 dented, 2 torn; `split`: this crate may no longer be part of a long / big box; `dmgAt`: when it was last hurt
   const dmg = new Uint8Array(MAXN), split = new Uint8Array(MAXN), dmgAt = new Float32Array(MAXN).fill(-9);
+  // the boss's wear on walls (World.blockHp), see watchWalls: per cell the level drawn (block: crack stage 0..3, crate: 0 intact, 1 pressed, 2 torn), the wear (0..1) of the last frame, and the walls of the last grid
+  const wearSeen = new Uint8Array(MAXN), wearLast = new Float32Array(MAXN), prevWall = new Uint8Array(MAXN), goneWood = new Map<number, number>();
+  let anyWear = false, wallsKnown = false, frozen = false, pressAt = -9;
+  // crates under pressure squash while the boss pushes: where their instance is (mesh, index) and how it was placed (SQ_MAX at once; more just do not squash)
+  const SQ_MAX = 32, sqCell = new Int32Array(SQ_MAX), sqMesh = new Int32Array(SQ_MAX), sqInst = new Int32Array(SQ_MAX), sqPos = new Float32Array(SQ_MAX * 4), sqLast = new Float32Array(SQ_MAX), sqShake = new Uint8Array(SQ_MAX);
+  let sqN = 0;
   function buildGrid(w: World) {
     let same = !gridDirty && gridMission === w.mission;
     for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) { const c = w.grid[y][x].charCodeAt(0); if (gridSeen[y * cols + x] !== c) { same = false; gridSeen[y * cols + x] = c; } }
@@ -217,12 +258,16 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
       const isBox = w.grid[Math.floor(i / cols)][i % cols] === 'c' ? 1 : 0;
       if (prevBox[i] && !isBox) { leaveMarks(i % cols, Math.floor(i / cols)); goneAt.set(i, clock + 1.5); }
       prevBox[i] = isBox;
+      const isWall = w.grid[Math.floor(i / cols)][i % cols] === '#' ? 1 : 0;
+      if (prevWall[i] && !isWall && !frozen) { woodBurst(i % cols, Math.floor(i / cols)); goneWood.set(i, clock + 1.5); } // a tin block that was there and is gone has broken
+      prevWall[i] = isWall;
     }
+    sqN = 0;
     // cartons (CARTON): a free 2×2 area gets one of the layouts (a big box, long boxes, long + singles, four singles), a free pair of cells may become one long piece, the rest are singles;
     // everything is picked by a hash of the mission and the cell, so it looks the same every time. The cells themselves never change: only the look.
     const hash = (x: number, y: number, k: number) => (Math.imul(x + 1, 73856093) ^ Math.imul(y + 1, 19349663) ^ Math.imul(w.mission + 1, 83492791) ^ Math.imul(k + 1, 2654435761)) >>> 0, pick = (x: number, y: number, k: number) => (hash(x, y, k) % 1000) / 1000;
     const isBox = (x: number, y: number) => x < cols && y < rows && w.grid[y][x] === 'c' && !taken[y * cols + x];
-    const isC = (x: number, y: number) => isBox(x, y) && !dmg[y * cols + x] && !split[y * cols + x]; // may be part of a group
+    const isC = (x: number, y: number) => isBox(x, y) && !dmg[y * cols + x] && !split[y * cols + x] && !wearSeen[y * cols + x]; // may be part of a group
     taken.fill(0);
     const cnt = new Array(boxes.length).fill(0); // per box mesh, in the order of `boxes`
     /** One piece covering the given cells (absolute [x, y]): in the middle of them, turned along them, a hair off. */
@@ -236,9 +281,11 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
       const bx = cx + (pick(x, y, 6) - 0.5) * 2 * shift, bz = cz + (pick(x, y, 7) - 0.5) * 2 * shift, sy = 1 + (pick(x, y, 18) - 0.5) * 2 * CARTON.heightVar;
       boxes[k].setMatrixAt(n, M.compose(V.set(bx, 0, bz), Q.setFromAxisAngle(UP, yaw), S2.set(1, sy, 1)));
       boxes[k].setColorAt(n, C.setRGB(1, 1, 1).offsetHSL(((x + 2 * y) % 3 - 1) * 0.008, 0, ((x * 3 + y * 7) % 5 - 2) * (CARTON.tint / 4)));
+      const pressed = cn === 1 && wearSeen[y * cols + x] > 0;
+      if (pressed && sqN < SQ_MAX) { sqCell[sqN] = y * cols + x; sqMesh[sqN] = k; sqInst[sqN] = n; sqPos[sqN * 4] = bx; sqPos[sqN * 4 + 1] = bz; sqPos[sqN * 4 + 2] = yaw; sqPos[sqN * 4 + 3] = sy; sqLast[sqN] = -1; sqShake[sqN++] = 0; }
       // a small box on the lid (CARTON.topper): a hurt box counts as the box it was (the same hash as its draw), so a blast never adds a top
       const was = name === 'dented' || name === 'torn' ? draw(CARTON.singles, pick(x, y, 9)) : name, chance = CARTON.topper.chance[was];
-      if (topWeights && chance && pick(x, y, 21) < chance) {
+      if (topWeights && chance && !pressed && pick(x, y, 21) < chance) { // (a crate the boss presses on has shaken its top off)
         const tn = draw(CARTON.topper.pieces, pick(x, y, 22)), tk = boxAt[tn], bb = boxBox[k], tb = boxBox[tk], th = Math.max(tb.max.x, tb.max.z);
         let ta = (pick(x, y, 23) - 0.5) * 2 * CARTON.topper.yaw;
         const ext = (a: number) => th * (Math.abs(Math.cos(a)) + Math.abs(Math.sin(a))), lim = Math.min(bb.max.x, bb.max.z) + CARTON.topper.overhang;
@@ -253,7 +300,7 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
     for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
       if (!isBox(x, y)) continue;
       const i = y * cols + x;
-      if (dmg[i]) place(dmg[i] > 1 ? 'torn' : 'dented', [[x, y]]); // hurt: always a single box, dented or torn
+      if (dmg[i] || wearSeen[i]) place(Math.max(dmg[i], wearSeen[i]) > 1 ? 'torn' : 'dented', [[x, y]]); // hurt (blast or the boss's pressure): always a single box, dented or torn
       else if (split[i]) place(draw(CARTON.singles, pick(x, y, 9)), [[x, y]]);
       else if (isC(x + 1, y) && isC(x, y + 1) && isC(x + 1, y + 1) && pick(x, y, 2) < CARTON.block) {
         let r = pick(x, y, 14) * blockW, lay = CARTON.blocks[0];
@@ -297,8 +344,10 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
           }
         }
         blocks[v].setMatrixAt(nb[v], M.compose(V.set(px, 0, pz), Q.setFromAxisAngle(UP, turn), S1));
-        // a whisper of colour variation so rows of blocks do not look like one slab
-        blocks[v].setColorAt(nb[v]++, C.setRGB(1, 1, 1).offsetHSL(0, 0, h * -BLOCK.shade / 4));
+        // a whisper of colour variation so rows of blocks do not look like one slab; a worn block is darker and carries its crack stage
+        const st = wearSeen[y * cols + x];
+        wearA[v].array[nb[v]] = st;
+        blocks[v].setColorAt(nb[v]++, C.setRGB(1, 1, 1).offsetHSL(0, 0, h * -BLOCK.shade / 4 - st * WALLS.crack.dark));
       } else if (c === 'o') {
         cutter.setMatrixAt(nh, M.compose(V.set(px, 0.01, pz), Q.identity(), S1));
         shaftWall.setMatrixAt(nh, M.compose(V.set(px, 0, pz), Q.identity(), S1));
@@ -307,7 +356,7 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
         holeRing.setMatrixAt(nh++, M.compose(V.set(px, 0.005, pz), Q.setFromAxisAngle(UP, h * 1.3 + x), S1));
       }
     }
-    blocks.forEach((m, i) => { m.count = nb[i]; m.visible = nb[i] > 0; }); // (an empty instanced mesh is not drawn at all)
+    blocks.forEach((m, i) => { m.count = nb[i]; m.visible = nb[i] > 0; wearA[i].needsUpdate = true; }); // (an empty instanced mesh is not drawn at all)
     boxes.forEach((m, i) => { m.count = cnt[i]; m.visible = cnt[i] > 0; });
     cutter.count = shaftWall.count = shaftGround.count = holeRims.count = holeRing.count = nh;
     for (const m of [...blocks, ...boxes, cutter, shaftWall, shaftGround, holeRims, holeRing]) { m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; }
@@ -325,6 +374,66 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
       for (let k = 0; k < CARTON_DAMAGE.dust; k++) smoke.spawn(px + spread(0.6), 0.5 + R() * 0.6, pz + spread(0.6), spread(0.5), 0.3 + R() * 0.4, spread(0.5), 0.5 + R() * 0.3, 0.2, 0.5, '#8a7860', '#d8cdbd', 0.4, -0.2, 2);
     }
     if (any) gridDirty = true;
+  }
+
+  /** The boss's wear on walls (World.blockHp, filled by the game; a guest gets it with the snapshots): follows the level of every worn cell (a block's crack stage, a crate's pressed / torn),
+   *  asks for a new grid when one changes, and shows what happens: a new crack stage = splinters (`fx` only: not for what was already there when the world appeared), a wall that gets worse = the camera jolts a little
+   *  and dust puffs out of it. Does nothing (no per-cell work) while no wall is worn. */
+  function watchWalls(w: World, fx: boolean) {
+    const bh = w.blockHp;
+    if (!bh && !anyWear) return;
+    anyWear = false;
+    let pushed = false, pi = 0;
+    for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
+      const i = y * cols + x, c = w.grid[y][x], hp = bh && (c === '#' || c === 'c') ? bh[i] : undefined;
+      let lvl = 0, wear = 0;
+      if (hp !== undefined) {
+        wear = wallWear(w, x, y); anyWear = true;
+        lvl = c === '#' ? Math.min(3, Math.floor((wear * BLOCK_HP) / BLOCK_STAGE + 1e-6)) : wear >= WALLS.carton.torn ? 2 : 1;
+      }
+      if (wear > wearLast[i] + 1e-6) { pushed = true; pi = i; }
+      wearLast[i] = wear;
+      if (lvl === wearSeen[i]) continue;
+      if (fx && c === '#' && lvl > wearSeen[i]) crackPuff(x, y);
+      wearSeen[i] = lvl; gridDirty = true;
+      if (c === 'c' && lvl) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (x + dx >= 0 && y + dy >= 0 && x + dx < cols && y + dy < rows) split[(y + dy) * cols + x + dx] = 1; // it is a box of its own now
+    }
+    if (!pushed || !fx) return;
+    kick = Math.max(kick, WALLS.press.kick);
+    if (clock - pressAt < WALLS.press.gap) return;
+    pressAt = clock;
+    const px = (pi % cols) - cols / 2 + 0.5, pz = Math.floor(pi / cols) - rows / 2 + 0.5, B = WALLS.break;
+    for (let k = 0; k < WALLS.press.dust; k++) smoke.spawn(px + spread(0.8), 0.3 + R() * 0.6, pz + spread(0.8), spread(0.5), 0.2 + R() * 0.3, spread(0.5), 0.5 + R() * 0.3, 0.15, 0.45, B.dustColors[0], B.dustColors[1], B.dustAlpha * 0.7, -0.1, 2);
+  }
+  /** A tin block gets a new crack: a few dark splinters fly off it, a puff of dust, a short flash and a small jolt. (gx, gy) = the cell. */
+  function crackPuff(gx: number, gy: number) {
+    const px = gx - cols / 2 + 0.5, pz = gy - rows / 2 + 0.5, CH = WALLS.chip, B = WALLS.break;
+    flash(px, 0.6, pz, F.small, 0.5);
+    for (let i = 0, n = many(CH.chips); i < n; i++) { const a = R() * 6.28, s = 0.8 + R() * 1.4, c = WALLS.wood[i % WALLS.wood.length]; smoke.spawn(px + Math.cos(a) * 0.45, 0.5 + R() * 0.7, pz + Math.sin(a) * 0.45, Math.cos(a) * s, 1 + R() * 1.6, Math.sin(a) * s, 0.35 + R() * 0.3, 0.09, 0.05, c, c, 0.95, 9, 0.5); }
+    for (let i = 0; i < CH.dust; i++) smoke.spawn(px + spread(0.8), 0.4 + R() * 0.7, pz + spread(0.8), spread(0.6), 0.2 + R() * 0.4, spread(0.6), 0.6 + R() * 0.3, 0.2, 0.65, B.dustColors[0], B.dustColors[1], B.dustAlpha, -0.1, 2);
+    kick = Math.max(kick, CH.kick);
+  }
+  /** A tin block gives way (it was '#' and is '.' now; the game also leaves wood scraps): flat chunks of wood, splinters, a cloud of dust, a flash and a jolt. (gx, gy) = the cell. */
+  function woodBurst(gx: number, gy: number) {
+    const x = gx - cols / 2 + 0.5, z = gy - rows / 2 + 0.5, B = WALLS.break;
+    flash(x, 0.5, z, F.small, B.flash);
+    throwChunks(x, z, many(B.chunks), B.speed, woodCol);
+    for (let i = 0, n = many(B.splinters); i < n; i++) { const a = R() * 6.28, s = 1.4 + R() * 3, c = WALLS.wood[i % WALLS.wood.length]; smoke.spawn(x, 0.5, z, Math.cos(a) * s, 2 + R() * 3.5, Math.sin(a) * s, 0.7 + R() * 0.5, 0.07 + R() * 0.05, 0.05, c, c, 1, 9.5, 0.5); }
+    for (let i = 0, n = many(B.dust); i < n; i++) smoke.spawn(x + spread(0.7), 0.3 + R() * 0.6, z + spread(0.7), spread(1), 0.6 + R() * 1, spread(1), 1 + R() * 0.8, B.dustSize[0], between(B.dustSize), B.dustColors[0], B.dustColors[1], B.dustAlpha, -0.2, 1.5);
+    kick = Math.max(kick, B.kick);
+  }
+  /** Crates the boss presses on squash (lower and a bit wider) and shake while the wear grows: only their own instance is rewritten, and only while something changes. */
+  function squashCrates(w: World) {
+    for (let i = 0; i < sqN; i++) {
+      const cell = sqCell[i], gx = cell % cols, gy = (cell - gx) / cols;
+      if (w.grid[gy][gx] !== 'c') continue;
+      const wear = wallWear(w, gx, gy);
+      if (wear === sqLast[i] && !sqShake[i]) continue;
+      const pushing = wear > sqLast[i], k = Math.min(1, wear), sh = pushing && !frozen ? Math.sin(clock * 70 + i * 2.3) * WALLS.carton.shake * k : 0, f = 1 + WALLS.carton.bulge * k, m = boxes[sqMesh[i]];
+      sqLast[i] = wear; sqShake[i] = pushing ? 1 : 0;
+      m.setMatrixAt(sqInst[i], M.compose(V.set(sqPos[i * 4] + sh, 0, sqPos[i * 4 + 1] + sh * 0.7), Q.setFromAxisAngle(UP, sqPos[i * 4 + 2]), S2.set(f, sqPos[i * 4 + 3] * (1 - WALLS.carton.press * k), f)));
+      m.instanceMatrix.needsUpdate = true;
+    }
   }
 
   // ---------- floor marks: tread marks, scorch marks, scraps ----------
@@ -358,13 +467,13 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
   const scraps = new THREE.InstancedMesh(keep(new THREE.BoxGeometry(1, 0.35, 0.7)), keep(new THREE.MeshStandardMaterial({ roughness: 0.6 })), 520);
   scraps.count = 0; scraps.castShadow = true;
   scene.add(tracks, scorch, scraps);
-  const scrapColor = (k: string) => (k === 'crate' ? CARTON.chunks[0] : TANK_PAINT[k]?.body ?? '#888');
+  const scrapColor = (k: string) => (k === 'crate' ? CARTON.chunks[0] : k === 'wood' ? WALLS.scrap : TANK_PAINT[k]?.body ?? '#888');
 
   // ---------- tanks (tanks3d/tank.ts) ----------
   const kit = tankKit(THREE, RoundedBoxGeometry, mergeGeometries, lite);
   const gun = gunGeometry();
   // armor/max: boss plates last seen; pend: plates were lost this frame (hit side = nearest shell that vanished: hx, hz, hd); smoke: seconds to the next puff of the bare hull; shot: clock of the last heavy shot
-  type Obj = { model: TankModel; kind: string; paint: string; puff: number; alpha: number; hp?: number; big: boolean; k: number; born: number; sx: number; sy: number; armor?: number; max: number; pend: boolean; hx: number; hz: number; hd: number; smoke: number; shot: number; flare: number; flareUntil: number; wound: boolean };
+  type Obj = { model: TankModel; kind: string; paint: string; puff: number; alpha: number; hp?: number; big: boolean; k: number; born: number; sx: number; sy: number; armor?: number; max: number; pend: boolean; hx: number; hz: number; hd: number; smoke: number; shot: number; flare: number; flareUntil: number; wound: boolean; stunK: number; stunned: boolean; pitch: number; lit: number };
   const tanks = new Map<number, Obj>();
   let nPend = 0; // bosses with `pend` this frame
   function dropTank(id: number) {
@@ -558,7 +667,7 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
     }
   }
   // chunks of cardboard: a small pool of tumbling flat pieces (renderer only, no collisions with the game)
-  const CK = FX.chunks, CKN = lite ? FX.lite.chunks : CK.pool, ckCol = CK.colors.map((c) => new THREE.Color(c));
+  const CK = FX.chunks, CKN = lite ? FX.lite.chunks : CK.pool, ckCol = CK.colors.map((c) => new THREE.Color(c)), woodCol = WALLS.wood.map((c) => new THREE.Color(c));
   const chunkMesh = new THREE.InstancedMesh(keep(new RoundedBoxGeometry(1, 0.28, 0.8, 1, 0.08)), keep(new THREE.MeshStandardMaterial({ roughness: 0.85 })), CKN);
   chunkMesh.castShadow = chunkMesh.receiveShadow = true; chunkMesh.frustumCulled = false;
   const chunks = Array.from({ length: CKN }, () => ({ life: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, rx: 0, ry: 0, rz: 0, wx: 0, wy: 0, wz: 0, s: 0 }));
@@ -566,7 +675,7 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
   for (let i = 0; i < CKN; i++) { chunkMesh.setMatrixAt(i, hide); chunkMesh.setColorAt(i, C.setRGB(1, 1, 1)); }
   scene.add(chunkMesh);
   let nextChunk = 0, chunksLive = 0;
-  function throwChunks(x: number, z: number, n: number, speed: number) {
+  function throwChunks(x: number, z: number, n: number, speed: number, pal = ckCol) {
     for (let k = 0; k < n; k++) {
       const i = nextChunk; nextChunk = (nextChunk + 1) % CKN;
       const c = chunks[i], a = R() * 6.283, v = (0.5 + R()) * speed;
@@ -574,7 +683,7 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
       c.x = x + spread(0.3); c.y = 0.3 + R() * 0.3; c.z = z + spread(0.3);
       c.vx = Math.cos(a) * v; c.vy = 2 + R() * 3.5; c.vz = Math.sin(a) * v;
       c.rx = R() * 6; c.ry = R() * 6; c.rz = R() * 6; c.wx = spread(16); c.wy = spread(16); c.wz = spread(16);
-      chunkMesh.setColorAt(i, C.copy(ckCol[Math.floor(R() * ckCol.length)]).multiplyScalar(0.8 + R() * 0.3));
+      chunkMesh.setColorAt(i, C.copy(pal[Math.floor(R() * pal.length)]).multiplyScalar(0.8 + R() * 0.3));
       chunksLive++;
     }
     if (chunkMesh.instanceColor) chunkMesh.instanceColor.needsUpdate = true;
@@ -1216,6 +1325,57 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
     crosses.count = Math.min(crossN, XM.max) * 2; crosses.instanceMatrix.needsUpdate = true; crosses.instanceColor!.needsUpdate = true;
   }
 
+  // ---------- the stunned plough (STUN): yellow stars circle above its turret, and the scout's announced shot (WINDUP): a laser line on the floor along the barrel to the first wall ----------
+  const starTex = keep(canvasTex(THREE, 64, 64, (c) => { c.fillStyle = '#fff'; c.beginPath(); for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + (i * Math.PI) / 5, r = i % 2 ? 12 : 29; c.lineTo(32 + Math.cos(a) * r, 34 + Math.sin(a) * r); } c.closePath(); c.fill(); }));
+  const stars = pointSet(STUN.pool, starTex, false, 9), starFill = new THREE.Color(STUN.color), starLine = new THREE.Color(STUN.outline); // two sprites per star: a dark, bigger one under the yellow one
+  let nStar = 0, shownStars = 0;
+  function starAt(x: number, y: number, z: number, size: number, a: number) {
+    if (nStar + 2 > STUN.pool) return;
+    halos.add(x, y, z, STUN.halo * size / STUN.size, starFill, 0.55 * a);
+    for (let h = 0; h < 2; h++) {
+      const i = nStar++, c = h ? starFill : starLine;
+      stars.pos[i * 3] = x; stars.pos[i * 3 + 1] = y; stars.pos[i * 3 + 2] = z; stars.col[i * 3] = c.r; stars.col[i * 3 + 1] = c.g; stars.col[i * 3 + 2] = c.b; stars.size[i] = size * (h ? 1 : 1.22); stars.alpha[i] = h ? a : a * 0.85;
+    }
+  }
+  /** The plough has just been stunned (game: Tank.stun goes from 0 up): a ringing flash, spark lines, a ring of floor dust and a small jolt. (x, z) = its place, `sc` = its model's scale. */
+  function stunHit(x: number, z: number, sc: number) {
+    const H = STUN.hit, y = 0.6 * sc;
+    flash(x, y, z, F.bounce, H.flash);
+    for (let i = 0, n = many(H.sparks); i < n; i++) { const a = R() * 6.283, s = between(SP.speed) * 0.9; sparkEmit(x + Math.cos(a) * 0.3, y + R() * 0.3, z + Math.sin(a) * 0.3, Math.cos(a) * s, between(SP.lift) + 0.6, Math.sin(a) * s); }
+    for (let i = 0; i < H.dust; i++) { const a = (i / H.dust) * 6.283 + R() * 0.5, s = 0.6 + R() * 0.9; smoke.spawn(x + Math.cos(a) * 0.4, 0.1, z + Math.sin(a) * 0.4, Math.cos(a) * s, 0.2 + R() * 0.4, Math.sin(a) * s, 0.5 + R() * 0.4, H.dustSize[0], between(H.dustSize), H.dustColors[0], H.dustColors[1], 0.5, -0.1, 2.4); }
+    kick = Math.max(kick, H.kick);
+  }
+  /** While stunned: the stars on their orbit and now and then a spark off the deck. `k` = how much of the effect is in (0..1), `sc` = the model's scale. */
+  function stunStars(x: number, z: number, sc: number, k: number, dt: number) {
+    for (let j = 0; j < STUN.stars; j++) {
+      const a = clock * STUN.speed + (j * 6.2832) / STUN.stars;
+      starAt(x + Math.cos(a) * STUN.radius * sc, STUN.height * sc + Math.sin(clock * STUN.speed * 1.7 + j * 2.1) * STUN.bob, z + Math.sin(a) * STUN.radius * sc, STUN.size * (0.8 + 0.2 * k), k);
+    }
+    if (dt > 0 && R() < STUN.sparks * dt * k) { const a = R() * 6.283, s = 0.8 + R() * 1.4; glow.spawn(x + Math.cos(a) * 0.3 * sc, 0.7 * sc, z + Math.sin(a) * 0.3 * sc, Math.cos(a) * s, 1 + R() * 1.4, Math.sin(a) * s, 0.3 + R() * 0.25, 0.07, 0.02, STUN.sparkColors[0], STUN.sparkColors[1], 1, 6, 1.2, 0.7); }
+  }
+  const beamTex = keep(canvasTex(THREE, 128, 32, (c) => {
+    const g = c.createLinearGradient(0, 0, 0, 32); g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(0.38, 'rgba(255,255,255,.55)'); g.addColorStop(0.5, 'rgba(255,255,255,1)'); g.addColorStop(0.62, 'rgba(255,255,255,.55)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+    c.fillStyle = g; c.fillRect(0, 0, 128, 32);
+  }));
+  const beams = keep(new THREE.InstancedMesh(keep(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2).translate(0.5, 0, 0)), keep(maskByHoles(THREE, new THREE.MeshBasicMaterial({ map: beamTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }))), WINDUP.pool));
+  beams.frustumCulled = false; beams.renderOrder = 3; beams.count = 0; beams.setColorAt(0, C.setRGB(0, 0, 0)); scene.add(beams);
+  const beamCol = new THREE.Color(WINDUP.color);
+  let nBeam = 0, shownBeams = 0;
+  const mixR = (r: readonly [number, number], u: number) => r[0] + (r[1] - r[0]) * u;
+  /** A scout that announces its shot (Tank.windup left, of SCOUT_AIM_T): the line from its muzzle along the barrel to the first wall or crate (the ray walks the grid, nothing is allocated), a glow at the muzzle and a spot where it ends. */
+  function windupBeam(w: World, t: World['tanks'][number], k: number, mx: number, mz: number, u: number) {
+    if (nBeam >= WINDUP.pool) return;
+    const ca = Math.cos(t.turret), sa = Math.sin(t.turret), far = Math.hypot(w.cols, w.rows) * T;
+    let d = 0;
+    for (; d < far; d += WINDUP.step) { const c = w.grid[Math.floor((t.y + sa * d) / T)]?.[Math.floor((t.x + ca * d) / T)]; if (c === undefined || c === '#' || c === 'c') break; }
+    const len = Math.max(0, d / T - Math.hypot(mx - SX(t.x), mz - SZ(t.y)));
+    const a = mixR(WINDUP.alpha, u) * (0.7 + 0.3 * Math.sin(clock * mixR(WINDUP.blink, u) * 6.283)), ex = mx + ca * len, ez = mz + sa * len;
+    beams.setMatrixAt(nBeam, M.compose(V.set(mx, WINDUP.height, mz), Q.setFromAxisAngle(UP, -t.turret), S2.set(len, 1, mixR(WINDUP.width, u))));
+    beams.setColorAt(nBeam++, C.setRGB(beamCol.r * a, beamCol.g * a, beamCol.b * a));
+    halos.add(mx, gun.height * k, mz, mixR(WINDUP.halo, u), beamCol, WINDUP.haloAlpha * (0.5 + 0.5 * u));
+    spot(ex, ez, WINDUP.spot * (0.6 + 0.6 * u), beamCol, WINDUP.spotStrength * a);
+  }
+
   // ---------- floor decals: worn stickers, stencil arrows and a ruler, painted once per mission (not in the tank pictures) ----------
   let decalsDirty = true;
   const makeDecals = () => {
@@ -1236,7 +1396,8 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
     nFlame = 0; flames.count = 0;
     resetMarks(); scorch.count = 0; scraps.count = 0; tracks.count = 0; spins.length = 0; spinAt.clear();
     crossN = 0; crosses.count = 0; seenT.clear();
-    seenBooms.clear(); goneAt.clear(); nPrevMine = 0; gridDirty = true; prevBox.fill(0); dmg.fill(0); split.fill(0); dmgAt.fill(-9);
+    seenBooms.clear(); goneAt.clear(); goneWood.clear(); nPrevMine = 0; gridDirty = true; prevBox.fill(0); prevWall.fill(0); dmg.fill(0); split.fill(0); dmgAt.fill(-9);
+    wearSeen.fill(0); wearLast.fill(0); anyWear = false; wallsKnown = false; sqN = 0; nStar = 0; nBeam = 0;
     for (const o2 of shells.values()) { scene.remove(o2.m); if (o2.trail) dropTrail(o2.trail); }
     shells.clear();
     decalsDirty = true;
@@ -1409,7 +1570,10 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
     if (!started || w.mission !== lastMission || w.t < lastT - 0.25) { started = true; wipe(); }
     lastMission = w.mission; lastT = w.t;
     if (decalsDirty) { decalsDirty = false; decals?.paint(w); }
+    frozen = !!o.freeze;
+    watchWalls(w, wallsKnown && !frozen && dt > 0); wallsKnown = true;
     buildGrid(w);
+    squashCrates(w);
     // tanks
     alive.clear(); anyFlare = false;
     const p2 = o.p2Id ?? -1;
@@ -1420,7 +1584,7 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
       const key = paintKeyOf(t, p2), sk = skinOf(t); // the model depends on the kind (a secret skin shows the model of its kind, see skinOf) and the paint
       let obj = tanks.get(t.id);
       if (obj && (obj.kind !== sk || obj.paint !== key)) { dropTank(t.id); obj = undefined; }
-      if (!obj) { obj = { model: kit.make(sk, key, !!t.as), kind: sk, paint: key, puff: 0, alpha: 1, big: sk === 'boss', k: sizeOf(sk), born: w.lobby ? 0 : 1, sx: 1, sy: 1, max: 0, pend: false, hx: 0, hz: 0, hd: 9, smoke: 0, shot: -9, flare: 0, flareUntil: -9, wound: false }; tanks.set(t.id, obj); scene.add(obj.model.root); obj.sx = obj.model.root.scale.x; obj.sy = obj.model.root.scale.y; if (!obj.born) lobbyPop(SX(t.x), SZ(t.y), obj.k); }
+      if (!obj) { obj = { model: kit.make(sk, key, !!t.as), kind: sk, paint: key, puff: 0, alpha: 1, big: sk === 'boss', k: sizeOf(sk), born: w.lobby ? 0 : 1, sx: 1, sy: 1, max: 0, pend: false, hx: 0, hz: 0, hd: 9, smoke: 0, shot: -9, flare: 0, flareUntil: -9, wound: false, stunK: 0, stunned: false, pitch: 0, lit: 1 }; tanks.set(t.id, obj); scene.add(obj.model.root); obj.sx = obj.model.root.scale.x; obj.sy = obj.model.root.scale.y; if (!obj.born) lobbyPop(SX(t.x), SZ(t.y), obj.k); }
       if (obj.born < 1) { // lobby target that is back: it pops up out of a puff of dust (grows from LOBBY.from with a small overshoot)
         obj.born = dt > 0 ? Math.min(1, obj.born + dt / LOBBY.pop) : obj.born;
         const e = obj.born - 1, f = obj.born >= 1 ? 1 : LOBBY.from + (1 - LOBBY.from) * (1 + 2.2 * e * e * e + 1.2 * e * e);
@@ -1483,11 +1647,28 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
       if (t.pid) humans++;
       if (t.side !== undefined) versus = true;
       obj.model.root.position.set(SX(t.x), 0, SZ(t.y));
-      obj.model.pose(t.body, t.turret, t.key / 3.2, dt); // key grows by 0.08 per arena pixel = 3.2 per tile
-      // the phantom fades away; only its tread marks give it away (not in the tank pictures: there it stands solid)
-      const a = !opts.picture && t.team === 'e' && SPEC[sk]?.stealth ? Math.max(0.03, t.seen * 0.92) : 1;
+      // stunned (the plough): a short impulse when it starts, then it sways and shakes, its lights are out (now and then they flicker) and stars circle over the turret
+      const stunNow = (t.stun ?? 0) > 0, sc = obj.model.root.scale.x;
+      if (stunNow && !obj.stunned && !o.freeze) stunHit(sn.x, sn.z, sc);
+      obj.stunned = stunNow;
+      obj.stunK = dt > 0 ? Math.max(0, Math.min(1, obj.stunK + ((stunNow ? 1 : -1) * dt) / STUN.fade)) : stunNow ? 1 : 0;
+      const shake = obj.stunK > 0 ? obj.stunK * Math.sin(clock * STUN.shakeSpeed + t.id) * STUN.shake : 0, pitch = obj.stunK > 0 ? obj.stunK * Math.sin(clock * STUN.wobbleSpeed + t.id) * STUN.wobble : 0;
+      obj.model.pose(t.body + shake, t.turret + shake, t.key / 3.2, dt); // key grows by 0.08 per arena pixel = 3.2 per tile
+      if (pitch !== obj.pitch) { obj.model.root.rotation.z = obj.pitch = pitch; }
+      if (obj.stunK > 0) stunStars(sn.x, sn.z, sc, obj.stunK, dt);
+      if (sk === 'dozer') { const lk = stunNow ? (Math.sin(clock * STUN.flicker + t.id) > STUN.flickerAt ? STUN.flickerK : 0) : 1; if (lk !== obj.lit) { obj.lit = lk; obj.model.lamp(lk); } }
+      // the scout announces its shot: a laser line along the barrel to the wall (it stands still meanwhile)
+      if (t.windup !== undefined) {
+        const m = gun.muzzle * obj.k, ca = Math.cos(t.turret), sa = Math.sin(t.turret);
+        windupBeam(w, t, obj.k, sn.x + ca * m, sn.z + sa * m, Math.max(0, Math.min(1, 1 - t.windup / SCOUT_AIM_T)));
+      }
+      // the phantom (the AI's, or a human's skin) fades with `seen`; only its tread marks give it away (not in the tank pictures: there it stands solid). Your own never goes fully out.
+      const mine = o.meId === t.id || (!!t.pid && !!o.aim?.from && Math.abs(t.x - o.aim.from.x) < 4 && Math.abs(t.y - o.aim.from.y) < 4);
+      const a = !opts.picture && SPEC[sk]?.stealth ? Math.max(mine ? GHOST.own : GHOST.min, t.seen * 0.92) : 1;
       if (a !== obj.alpha) { obj.model.setOpacity(a); obj.alpha = a; }
     }
+    beams.count = nBeam; if (nBeam || shownBeams) { beams.instanceMatrix.needsUpdate = true; beams.instanceColor!.needsUpdate = true; } shownBeams = nBeam; nBeam = 0;
+    if (nStar || shownStars) stars.flush(nStar); shownStars = nStar; nStar = 0;
     for (const id of tanks.keys()) if (!alive.has(id)) dropTank(id); // (deleting while walking a Map is fine)
     for (const [id, sn] of seenT) if (!alive.has(id)) { if (!w.lobby) crossAt(sn.x, sn.z, sn.paint, id, sn.k); seenT.delete(id); } // destroyed (host: alive = false, guest: gone from the snapshot)
     // human tanks: a contrast ring in their paint (pulsing), in co-op and versus also a chevron above
@@ -1605,13 +1786,15 @@ export async function createView(host: HTMLElement, opts: { post?: boolean; lite
       const k = `${Math.round(b.x)}:${Math.round(b.y)}:${b.big ? 1 : 0}`;
       if (seenBooms.has(k)) continue;
       seenBooms.set(k, clock + 1);
-      const cartonBurst = !b.big && goneAt.has(Math.floor(b.y / T) * cols + Math.floor(b.x / T));
+      const cell = Math.floor(b.y / T) * cols + Math.floor(b.x / T), cartonBurst = !b.big && goneAt.has(cell);
+      if (!b.big && goneWood.has(cell)) continue; // a broken tin block: woodBurst did it
       if (!b.big && !cartonBurst && !o.freeze && dozerClang(w, b.x, b.y)) continue; // a shell swallowed by a dozer's shield: sparks, not a pop
       burst(SX(b.x), SZ(b.y), b.big, cartonBurst);
       if (b.big) hurtBoxes(w, b.x / T, b.y / T, CARTON_DAMAGE.blast); else if (cartonBurst) hurtBoxes(w, b.x / T, b.y / T, CARTON_DAMAGE.neighbour);
     }
     for (const [k, until] of seenBooms) if (until < clock) seenBooms.delete(k);
     for (const [k, until] of goneAt) if (until < clock) goneAt.delete(k);
+    for (const [k, until] of goneWood) if (until < clock) goneWood.delete(k);
 
     // tread prints fade into the wood. The marks of one drive (same tank: the nearest unclaimed earlier mark within `link`) are joined belt by belt: every print is the strip
     // between two neighbouring belt points, so it follows the real path, and strips never overlap or leave gaps (the dark print is not stacked up in curves)

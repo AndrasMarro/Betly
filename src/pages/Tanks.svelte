@@ -77,7 +77,8 @@
         prevSnap = snap; snapDt = prevSnap ? Math.max(SNAP_DT[0], Math.min(SNAP_DT[1], now - snapAt)) : SNAP_MS; snapAt = now;
         w.u = w.tanks.map(unpack); w.byId = new Map(w.u.map((t: any) => [t.id, t])); // unpacked once here, not in every frame
         snap = w;
-        if (w.grid) gridCopy = w.grid;
+        if (w.grid) { gridCopy = w.grid; gBlockHp = undefined; }
+        if (w.bhp) gBlockHp = Object.fromEntries(w.bhp.map((b: number[]) => [b[0], b[1]]));
         if (w.debris) gDebris = w.debris.map((d: any[]) => ({ x: d[0], y: d[1], a: d[2], s: d[3], k: d[4] }));
         if (w.scorch) gScorch = w.scorch.map((s: any[]) => ({ x: s[0], y: s[1], r: s[2] }));
         for (const e of w.ev ?? []) sound(e);
@@ -442,6 +443,7 @@
   }
 
   // ---------- the loop: the game ticks at 60 Hz, then one picture ----------
+  let gBlockHp: Record<number, number> | undefined, sentBhp = '';
   let raf = 0, last = 0, acc = 0, lastSend = 0, sentGrid = -1, gridCopy: string[] | null = null, frames = 0;
   let hum: ReturnType<typeof treads> | null = null, still = 0;
   const stopHum = () => { hum?.stop(); hum = null; still = 0; };
@@ -454,7 +456,7 @@
   });
   let armFlash = $state(false), armFlashT: ReturnType<typeof setTimeout> | undefined;
   function sound(e: string) {
-    const map: Record<string, string> = { fire: 'pop', rocket: 'pump', bounce: 'bounce', pop: 'tick', boom: 'boom', kill: 'boom', mine: 'chip', hurt: 'bounce', armor: 'armor', shellhit: 'shellhit', clang: 'clang', defuse: 'defuse', armorbreak: 'armorbreak', armorup: 'armorup', salvo: 'salvo', ram: 'ram', flare: 'flare', dent: 'dent' };
+    const map: Record<string, string> = { fire: 'pop', rocket: 'pump', bounce: 'bounce', pop: 'tick', boom: 'boom', kill: 'boom', mine: 'chip', hurt: 'bounce', armor: 'armor', shellhit: 'shellhit', clang: 'clang', defuse: 'defuse', armorbreak: 'armorbreak', armorup: 'armorup', salvo: 'salvo', ram: 'ram', flare: 'flare', dent: 'dent', stun: 'stun', aim: 'aim', crush: 'crush', crack: 'crack', blockbreak: 'blockbreak' };
     if (map[e]) sfx(map[e] as any);
     if (e === 'armorbreak') { armFlash = true; clearTimeout(armFlashT); armFlashT = setTimeout(() => (armFlash = false), 1800); dipBgm(); }
     if (e === 'fire' || e === 'rocket' || e === 'boom' || e === 'kill' || e === 'mine') dipBgm();
@@ -512,19 +514,22 @@
   function pack(w: World, ev: string[]) {
     frames++;
     const r = (v: number) => Math.round(v * 10) / 10, i0 = Math.round;
-    const DEF: unknown[] = [-1, -1, -1, -1, 0, 0, '']; // defaults of the optional tank fields (hp, armor, armorMax, hpMax, flare, flareCd, skin): trailing ones are left out
+    const DEF: unknown[] = [-1, -1, -1, -1, 0, 0, '', 0, -1]; // defaults of the optional tank fields (hp, armor, armorMax, hpMax, flare, flareCd, skin, stun, windup): trailing ones are left out
     const out: any = {
       t: r(w.t), sh: r(w.shake), tanks: w.tanks.filter((t) => t.alive).map((t) => {
         // pid: 'h' = the host, 'g' = the guest (the only two humans; the ids themselves are long)
-        const a: unknown[] = [t.id, t.kind, t.team, r(t.x), r(t.y), r(t.body * 100) / 100, r(t.turret * 100) / 100, r(t.key), Math.round(t.seen * 10) / 10, t.pid ? (t.pid === room.myId ? 'h' : 'g') : '', t.paint ?? '', t.side ?? -1, t.hp ?? -1, t.armor ?? -1, t.armorMax ?? -1, t.hpMax ?? -1, r(t.flare ?? 0), r(t.flareCd ?? 0), t.as ?? ''];
+        const a: unknown[] = [t.id, t.kind, t.team, r(t.x), r(t.y), r(t.body * 100) / 100, r(t.turret * 100) / 100, r(t.key), Math.round(t.seen * 10) / 10, t.pid ? (t.pid === room.myId ? 'h' : 'g') : '', t.paint ?? '', t.side ?? -1, t.hp ?? -1, t.armor ?? -1, t.armorMax ?? -1, t.hpMax ?? -1, r(t.flare ?? 0), r(t.flareCd ?? 0), t.as ?? '', r(t.stun ?? 0), t.windup === undefined ? -1 : r(t.windup)];
         while (a.length > 12 && a[a.length - 1] === DEF[a.length - 13]) a.pop();
         return a;
       }),
       shells: w.shells.map((s) => [r(s.x), r(s.y), i0(s.vx), i0(s.vy), s.rocket ? 1 : 0, s.team, s.heavy ? 1 : 0, s.hp ?? (s.heavy ? HEAVY_HP : 1)]), mines: w.mines.map((m) => [i0(m.x), i0(m.y), r(m.t)]),
       booms: w.booms.map((b) => [i0(b.x), i0(b.y), r(b.t), b.big ? 1 : 0]), ev,
     };
-    const gid = w.mission * 1000 + w.grid.flat().filter((c) => c === 'c').length, full = gid !== sentGrid || frames % GRID_EVERY === 0;
+    const gid = w.mission * 1e6 + w.grid.flat().reduce((n, c) => n + (c === 'c' ? 1 : c === '#' ? 1000 : 0), 0), full = gid !== sentGrid || frames % GRID_EVERY === 0;
     if (full) { out.grid = w.grid.map((row) => row.join('')); sentGrid = gid; }
+    // block damage: a small [cell, hp] list, only when it changes (and with every full snapshot)
+    const bhp = Object.entries(w.blockHp ?? {}).map(([k, v]) => [+k, v]), bs = JSON.stringify(bhp);
+    if (full || bs !== sentBhp) { out.bhp = bhp; sentBhp = bs; }
     // scorch marks and scrap never move once they lie: only their set changes (a new mark, a new scrap, one dropped)
     const lastDeb = w.debris[w.debris.length - 1];
     if (full || lastDeb !== sentDeb || w.debris.length !== sentDebN) { out.debris = w.debris.slice(-160).map((d) => [i0(d.x), i0(d.y), r(d.a), r(d.s), d.k]); sentDeb = lastDeb; sentDebN = w.debris.length; }
@@ -532,7 +537,7 @@
     if (full || lastSc !== sentSc || w.scorch.length !== sentScN) { out.scorch = w.scorch.slice(-30).map((s) => [i0(s.x), i0(s.y), i0(s.r)]); sentSc = lastSc; sentScN = w.scorch.length; }
     return out;
   }
-  const unpack = (a: any[]) => ({ id: a[0], kind: a[1], team: a[2], x: a[3], y: a[4], body: a[5], turret: a[6], key: a[7], seen: a[8], pid: a[9] === 'h' ? share.hostPid : a[9] === 'g' ? room.myId : '', paint: a[10] || undefined, side: a[11] >= 0 ? a[11] : undefined, hp: a[12] >= 0 ? a[12] : undefined, armor: a[13] >= 0 ? a[13] : undefined, armorMax: a[14] >= 0 ? a[14] : undefined, hpMax: a[15] >= 0 ? a[15] : undefined, flare: a[16] || 0, flareCd: a[17] || 0, as: a[18] || undefined, alive: true, odo: 0, vx: 0, vy: 0 });
+  const unpack = (a: any[]) => ({ id: a[0], kind: a[1], team: a[2], x: a[3], y: a[4], body: a[5], turret: a[6], key: a[7], seen: a[8], pid: a[9] === 'h' ? share.hostPid : a[9] === 'g' ? room.myId : '', paint: a[10] || undefined, side: a[11] >= 0 ? a[11] : undefined, hp: a[12] >= 0 ? a[12] : undefined, armor: a[13] >= 0 ? a[13] : undefined, armorMax: a[14] >= 0 ? a[14] : undefined, hpMax: a[15] >= 0 ? a[15] : undefined, flare: a[16] || 0, flareCd: a[17] || 0, as: a[18] || undefined, stun: a[19] || undefined, windup: a[20] >= 0 ? a[20] : undefined, alive: true, odo: 0, vx: 0, vy: 0 });
   const gTracks: { x: number; y: number; a: number; t: number }[] = [];
   const lastMark = new Map<number, { x: number; y: number }>();
   let guestW: World | null = null;
@@ -550,7 +555,7 @@
     myMoving = !!tanks.find((t: any) => t.pid === room.myId && (Math.abs(t.vx) > 0.2 || Math.abs(t.vy) > 0.2));
     if (gTracks.length > 900) gTracks.splice(0, gTracks.length - 900);
     return (guestW = {
-      mission: share.mission, cols: gridCopy[0].length, rows: gridCopy.length, grid: gridCopy.map((r) => r.split('')), tanks, events: [], dirty: false, seq: 0, t: snap.t, tracks: gTracks, shake: snap.sh ?? 0, flag: null,
+      mission: share.mission, cols: gridCopy[0].length, rows: gridCopy.length, grid: gridCopy.map((r) => r.split('')), tanks, blockHp: gBlockHp, events: [], dirty: false, seq: 0, t: snap.t, tracks: gTracks, shake: snap.sh ?? 0, flag: null,
       shells: snap.shells.map((s: any[], i: number) => ({ id: i, x: s[0] + s[2] * (k * snapDt / 1000), y: s[1] + s[3] * (k * snapDt / 1000), vx: s[2], vy: s[3], rocket: !!s[4], team: s[5], heavy: !!s[6], hp: s[7] ?? (s[6] ? HEAVY_HP : 1), b: 0, owner: 0, age: 1 })),
       mines: snap.mines.map((m: any[], i: number) => ({ id: i, x: m[0], y: m[1], t: m[2], owner: 0, team: 'e' })),
       booms: snap.booms.map((b: any[]) => ({ x: b[0], y: b[1], t: b[2], big: !!b[3] })), scorch: gScorch,
@@ -625,7 +630,7 @@
     const me = (w ?? lw)?.tanks.find((t) => t.pid === room.myId && t.alive);
     const ph = share.phase, freeze = ph === 'between' || ph === 'over' || ((ph === 'clear' || ph === 'boom') && performance.now() - phaseAt > 350) || paused; // the round is decided: the scene holds still
     const aiming = !!me && (share.phase === 'play' || !!lw) && !touchUi && !menu;
-    if (view) { view.render(shown, { p2Id: orange?.id ?? -1, aim: aiming ? { x: aimPt.x, y: aimPt.y, from: me } : null, idle: !w && !lw, freeze }); return; }
+    if (view) { view.render(shown, { meId: me?.id, p2Id: orange?.id ?? -1, aim: aiming ? { x: aimPt.x, y: aimPt.y, from: me } : null, idle: !w && !lw, freeze }); return; }
     if (!ctx) return;
     ctx.setTransform(scaleK, 0, 0, scaleK, 0, 0);
     ensureStatic(shown, w ? (isHost ? w : JSON.stringify(w.grid)) : lw ? lw : 'preview' + previewKey);
@@ -667,20 +672,20 @@
     { k: 'sapper', at: 5, de: ['Fährt umher und legt fleissig Minen. Hält 2 Treffer aus.', 'Schau auf den Boden, bevor du abbiegst. Minen kannst du aus der Ferne anschiessen.', ], en: ['Roams around and lays mines everywhere. Takes 2 hits.', 'Watch the floor before you turn. You can shoot mines from afar.'] },
     { k: 'sniper', at: 6, de: ['Rührt sich nicht, trifft aber über zwei Banden.', 'Meide lange freie Linien, auch um die Ecke. Eine Bande ist keine Deckung.'], en: ['Never moves, but hits off two walls.', 'Avoid long open lines, even around corners. A wall is no cover.'] },
     { k: 'hunter', at: 7, de: ['Jagt dich, zielt voraus und schiesst mehrmals hintereinander.', 'Bleib in Bewegung und wechsle oft die Richtung, dann geht sein Vorhalt daneben.'], en: ['Hunts you, leads its aim and fires several shells in a row.', 'Keep moving and change direction often: its lead aim then misses.'] },
-    { k: 'scout', at: SCOUT_AT, de: ['Klein, flach und flink: flitzt kreuz und quer und schiesst schnelle Geschosse, die nicht abprallen.', 'Sein Schuss prallt nicht ab: bleib hinter Wänden. Warte, bis er geradeaus fährt, und schiess voraus.'], en: ['Small, low and quick: darts about and fires fast shells that do not bounce.', 'Its shots do not bounce, so wait behind walls. Wait until it runs straight and fire ahead of it.'] },
+    { k: 'scout', at: SCOUT_AT, de: ['Klein, flach und flink: flitzt kreuz und quer und schiesst schnelle Geschosse, die nicht abprallen.', 'Er kündigt jeden Schuss kurz an (Warnton) und hält Abstand. Sein Schuss prallt nicht ab: bleib hinter Wänden und nutze die Pause nach dem Warnton zum Ausweichen.'], en: ['Small, low and quick: darts about and fires fast shells that do not bounce.', 'It announces every shot with a short beep and keeps its distance. Its shots do not bounce: stay behind walls and dodge during the pause after the beep.'] },
     { k: 'commander', at: 10, de: ['Schneller und klüger als der Jäger und legt Minen.', 'Lock ihn über deine eigenen Minen, statt ihn zu umkreisen.'], en: ['Faster and smarter than the hunter, and lays mines.', 'Lure it over your own mines instead of circling it.'] },
     { k: 'phantom', at: 11, de: ['Wird unsichtbar und zeigt sich nur kurz, wenn er schiesst.', 'Achte auf seine Kettenspuren am Boden: sie verraten, wo er fährt.'], en: ['Turns invisible and shows itself only when it fires.', 'Watch the tread marks on the floor: they show where it drives.'] },
     { k: 'shadow', at: 13, de: ['Der Schnellste: Raketen, Minen und Ausweichen.', 'Nicht weglaufen. Schiess mehrere Geschosse gleichzeitig, dann hat er kaum Platz zum Ausweichen.'], en: ['The fastest: rockets, mines and dodging.', 'Do not run. Fire several shells at once and it has little room to dodge.'] },
-    { k: 'dozer', at: DOZER_AT, de: ['Pflugpanzer mit Rammschild vorn: frontal ist er kugelfest. Er rammt dich, räumt Minen einfach weg und hält 3 Treffer aus.', 'Schiess von der Seite oder von hinten, vorn prallt alles ab. Lege keine Minen: er rollt drüber und entschärft sie. Warte, bis er an dir vorbeigezogen ist.'], en: ['A plough tank with a ram shield in front: head-on it is bulletproof. It rams you, simply clears mines and takes 3 hits.', 'Shoot it from the side or from behind, everything bounces off the front. Do not lay mines: it rolls over and defuses them. Wait until it has passed you.'] },
+    { k: 'dozer', at: DOZER_AT, de: ['Pflugpanzer mit Rammschild vorn: frontal ist er kugelfest. Er rammt dich, entschärft Minen und hält 3 Treffer aus. Nach mehreren Schildtreffern oder einer entschärften Mine ist er kurz betäubt.', 'Schiess von der Seite oder von hinten. Schiess eine Mine an, während er sie entschärft: sie explodiert und verletzt ihn. Betäubt ist er langsam und rammt nicht.'], en: ['A plough tank with a ram shield in front: head-on it is bulletproof. It rams you, defuses mines and takes 3 hits. After several shield hits or a defused mine it is briefly stunned.', 'Shoot it from the side or from behind. Shoot a mine while it is defusing it: the mine blows up and hurts it. Stunned, it is slow and cannot ram.'] },
   ];
-  const BOSS_ENTRY = { k: 'boss' as Kind, at: 5, de: ['Gross, langsam und gepanzert. Hält mehrere Treffer aus, rammt dich, feuert Salven, legt Minen und wehrt mit einem Schutzimpuls Geschosse ab. Kommt jede 5. Mission mit Eskorte.', 'Halt Abstand zum Rammen. Schalte zuerst die Eskorte aus, dann beschiess den Boss, wenn sein Schutzimpuls ruht. Eine Mine zählt doppelt.'] as [string, string], en: ['Big, slow and armoured. Takes several hits, rams you, fires bursts, lays mines and swats shells away with a flare. Comes every 5th mission with an escort.', 'Take out the escort first, keep your distance so it cannot ram you, then shoot the boss while its flare recharges. A mine counts double.'] as [string, string] };
+  const BOSS_ENTRY = { k: 'boss' as Kind, at: 5, de: ['Gross, langsam und gepanzert. Hält mehrere Treffer aus, rammt dich, feuert Salven, legt Minen und wehrt mit einem Schutzimpuls Geschosse ab. Er zerstört Kartons und knackt mit der Zeit sogar Holzblöcke. Kommt jede 5. Mission mit Eskorte.', 'Deckung aus Karton und Holz hält gegen ihn nicht ewig. Halt Abstand zum Rammen. Schalte zuerst die Eskorte aus, dann beschiess den Boss, wenn sein Schutzimpuls ruht. Eine Mine zählt doppelt.'] as [string, string], en: ['Big, slow and armoured. Takes several hits, rams you, fires bursts, lays mines and swats shells away with a flare. It smashes cardboard crates and, given time, even cracks wooden blocks. Comes every 5th mission with an escort.', 'Cover of cardboard and wood will not last against it. Take out the escort first, keep your distance so it cannot ram you, then shoot the boss while its flare recharges. A mine counts double.'] as [string, string] };
   /** Entries with their numbers: the mission it first shows up in, how far you got (locked until reached), the stat bars and chips */
   const roster = $derived([...ENTRIES.map((e) => ({ ...e, from: missionOfNormal(e.at - 1) + 1 })), { ...BOSS_ENTRY, from: BOSS_ENTRY.at }].map((e) => {
     const sp = SPEC[e.k], rate = 2 / (sp.cd[0] + sp.cd[1]), hits = e.k === 'boss' ? `${bossHp(0)}-${FINAL_BOSS_HP}` : String(KIND_HP[e.k] ?? 1);
     return {
       ...e, boss: e.k === 'boss', open: best + 1 >= e.from,
       speed: sp.speed / 130, fire: Math.min(1, rate / 1.6), hits,
-      chips: [['bounce', L('Abpraller', 'Bounces'), sp.bounce ? '×' + sp.bounce : '0'], ['hit', L('Treffer', 'Hits'), hits], sp.mines ? ['mine', L('Minen', 'Mines'), '×' + sp.mines] : null, sp.rocket ? ['rocket', L('Rakete', 'Rocket'), '✓'] : null, sp.stealth ? ['stealth', L('Tarnung', 'Stealth'), '✓'] : null].filter(Boolean) as string[][],
+      chips: [['bounce', sp.bounce ? L(`${sp.bounce}× Abpraller`, `${sp.bounce}× bounce`) : L('Kein Abpraller', 'No bounce'), sp.bounce ? L(`Geschosse prallen ${sp.bounce}× von Wänden ab.`, `Shells bounce off walls ${sp.bounce}×.`) : L('Geschosse platzen an der ersten Wand.', 'Shells burst on the first wall.')], ['hit', L(`${hits} Treffer`, `${hits} ${hits === '1' ? 'hit' : 'hits'}`), L(`Hält ${hits} Treffer aus, bevor er explodiert.`, `Takes ${hits} hits before it blows up.`)], sp.mines ? ['mine', L('Minen', 'Mines'), L(`Legt bis zu ${sp.mines} Minen.`, `Lays up to ${sp.mines} mines.`)] : null, sp.rocket ? ['rocket', L('Rakete', 'Rocket'), L('Feuert schnelle Raketen, die nicht abprallen.', 'Fires fast rockets that do not bounce.')] : null, sp.stealth ? ['stealth', L('Tarnung', 'Stealth'), L('Wird unsichtbar und zeigt sich nur beim Schuss.', 'Turns invisible and shows only when firing.')] : null, e.k === 'dozer' ? ['shield', L('Schild', 'Shield'), L('Frontal kugelfest: Geschosse prallen am Rammschild ab.', 'Bulletproof from the front: shells bounce off the ram shield.')] : null, e.k === 'boss' ? ['flare', L('Flare', 'Flare'), L('Schutzimpuls: wehrt Geschosse in der Nähe ab, dann lädt er nach.', 'Protective pulse: swats nearby shells away, then recharges.')] : null, e.k === 'boss' ? ['plates', L('Panzerplatten', 'Armour plates'), L('Platten schützen den Boss: zuerst abschiessen, sie wachsen nach.', 'Plates shield the boss: shoot them off first, they grow back.')] : null].filter(Boolean) as string[][],
     };
   }));
   const skinChoices = $derived(roster.filter((e) => e.open).map((e) => e.k));
@@ -1105,8 +1110,8 @@
                 <span>{L('Tempo', 'Speed')}<i class="bar" style="--v:{e.speed}"></i></span>
                 <span>{L('Feuerrate', 'Fire rate')}<i class="bar" style="--v:{e.fire}"></i></span>
               </div>
-              {#if isHost}<button class="btn test" onclick={() => startTest(e.k)}><TankIcon name="target" size={15} /> {L('Testen', 'Test')}</button>{/if}
-              <div class="chips">{#each e.chips as [k, a, b]}<span class="stat" class:hp={k === 'hit'} title="{a}: {b}" aria-label="{a}: {b}"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">{#if k === 'bounce'}<path d="M2 3l5 8 2-4 5 6" /><circle cx="7" cy="12.5" r="1" fill="currentColor" stroke="none" />{:else if k === 'hit'}<circle cx="8" cy="8" r="5.5" /><circle cx="8" cy="8" r="2" fill="currentColor" />{:else if k === 'mine'}<circle cx="8" cy="9" r="3.6" fill="currentColor" /><path d="M8 3.5V2M3.5 4.5l1 1M12.5 4.5l-1 1M2 9h1.5M12.5 9H14" />{:else if k === 'rocket'}<path d="M3 13l3-1M8 2c3 1.5 4 5 3 8l-3 2-3-3c-1-3 0-6 3-7z" /><circle cx="8.4" cy="6.4" r="1" fill="currentColor" stroke="none" />{:else}<path d="M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z" stroke-dasharray="2 1.6" /><circle cx="8" cy="8" r="1.6" />{/if}</svg><b>{b}</b></span>{/each}</div>
+              <div class="foot"><div class="chips">{#each e.chips as [k, a, b]}<span class="stat" class:hp={k === 'hit'} title={b} aria-label="{a}: {b}"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">{#if k === 'bounce'}<path d="M2 3l5 8 2-4 5 6" /><circle cx="7" cy="12.5" r="1" fill="currentColor" stroke="none" />{:else if k === 'hit'}<circle cx="8" cy="8" r="5.5" /><circle cx="8" cy="8" r="2" fill="currentColor" />{:else if k === 'mine'}<circle cx="8" cy="9" r="3.6" fill="currentColor" /><path d="M8 3.5V2M3.5 4.5l1 1M12.5 4.5l-1 1M2 9h1.5M12.5 9H14" />{:else if k === 'shield'}<path d="M8 1.8l5 1.8v4c0 3-2.2 5-5 6.4C5.2 12.6 3 10.600 3 7.600v-4z" />{:else if k === 'flare'}<circle cx="8" cy="8" r="2.2" fill="currentColor" /><path d="M8 1.5v2M8 12.5v2M1.500 8h2M12.500 8h2M3.400 3.400l1.400 1.400M11.200 11.200l1.400 1.400M12.600 3.400l-1.400 1.400M4.800 11.200l-1.400 1.400" />{:else if k === 'plates'}<path d="M2 5.500l6-3 6 3M2 8.500l6-3 6 3M2 11.500l6-3 6 3" />{:else if k === 'rocket'}<path d="M3 13l3-1M8 2c3 1.5 4 5 3 8l-3 2-3-3c-1-3 0-6 3-7z" /><circle cx="8.4" cy="6.4" r="1" fill="currentColor" stroke="none" />{:else}<path d="M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z" stroke-dasharray="2 1.6" /><circle cx="8" cy="8" r="1.6" />{/if}</svg><b>{a}</b></span>{/each}</div>
+              {#if isHost}<button class="btn test" onclick={() => startTest(e.k)}><TankIcon name="target" size={15} /> {L('Testen', 'Test')}</button>{/if}</div>
             {:else}<p class="muted2">{L(`Noch nicht getroffen. Erreiche Mission ${e.from}.`, `Not met yet. Reach mission ${e.from}.`)}</p>{/if}
           </div>
         </article>
@@ -1345,7 +1350,8 @@
   .ec .skel { width: 52%; aspect-ratio: 1; border-radius: 18px; background: rgba(42,24,11,.1); animation: pulse 1.4s ease-in-out infinite; }
   .ec .q { position: absolute; right: 10px; top: 10px; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: #2a180b; color: #f6e3bd; font-weight: 800; font-size: 0.9rem; }
   .ec .body { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px 14px; }
-  .ec .chips { margin-top: auto; }
+  .ec .foot { margin-top: auto; display: grid; gap: 8px; }
+  .ec .foot .btn.test { min-height: 34px; }
   .stat { display: inline-flex; align-items: center; gap: 4px; }
   .stat svg { flex: none; }
   .ec h3 { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; font-size: 1.05rem; letter-spacing: -0.02em; }

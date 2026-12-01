@@ -210,7 +210,7 @@ export function buildArena(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGe
       const parts = assets.props[it.name];
       if (!parts) return;
       const edge = it.side === 'n' || it.side === 's' ? trayD / 2 : trayW / 2, sign = it.side === 'n' || it.side === 'w' ? -1 : 1, alongX = it.side === 'n' || it.side === 's';
-      const at = it.at * (alongX ? kx : kz), yaw = (it.yaw * Math.PI) / 180, shade = 1 + (rnd(i, 1) - 0.5) * 2 * P.shade, off = rnd(i, 2) * 8;
+      const at = it.at * P.spread * (alongX ? kx : kz), gap = it.gap + P.push, yaw = (it.yaw * Math.PI) / 180, shade = 1 + (rnd(i, 1) - 0.5) * 2 * P.shade, off = rnd(i, 2) * 8;
       const place = (d: number) => M.compose(alongX ? V.set(at, tableY, sign * (edge + d)) : V.set(sign * (edge + d), tableY, at), Q.setFromAxisAngle(UP, yaw), Sc.setScalar(it.s));
       const baked = parts.map((pt) => {
         const g = pt.geo.clone(), cls = P.byName[pt.mat.name] ?? (pt.mat.metalness > P.classes.metal ? 'steel' : pt.mat.roughness < P.classes.gloss ? 'lacquer' : 'matt');
@@ -223,10 +223,10 @@ export function buildArena(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGe
         return { g, cls };
       });
       // keep clear of the tray: if the baked parts reach closer than `clearance` to its edge (a long pencil turned towards it), the item moves out
-      place(it.gap); box.makeEmpty();
+      place(gap); box.makeEmpty();
       for (const b of baked) { b.g.computeBoundingBox(); box.union(b.g.boundingBox!.clone().applyMatrix4(M)); }
       const near = alongX ? (sign < 0 ? -box.max.z : box.min.z) : sign < 0 ? -box.max.x : box.min.x; // distance of the nearest point from the middle of the field, along the side's axis
-      place(Math.max(it.gap, it.gap + edge + P.clearance - near));
+      place(Math.max(gap, gap + edge + P.clearance - near));
       for (const b of baked) classes[b.cls].push(b.g.applyMatrix4(M));
     });
     const mm = P.marble, ms = assets.marble, rep = mm.around / mm.circ; // texels square: the same repeat along the shaft

@@ -31,6 +31,10 @@ export const SAPPER_HP = 2, ARROW_HP = 2, SNIPER_HP = 2;
 export const HUNTER = { cd: [0.8, 1.5] as [number, number], max: 2, turn: 2.6, lead: 0.7, noise: 0.08 };
 /** Scout: after the foe came into its line of fire it needs SCOUT_REACT s of steady sight before it shoots, and it never shoots from closer than SCOUT_MIN_FIRE px. */
 export const SCOUT_REACT = 0.6, SCOUT_MIN_FIRE = 110;
+/** Scout, fair: it announces every shot (event 'aim', `windup` s of standing still, then it fires), turns its turret slowly (rad/s), and keeps SCOUT_KEEP px from the foe (flees when closer, never rushes at it). */
+export const SCOUT_AIM_T = 0.35, SCOUT_TURN = 2.2, SCOUT_KEEP = 150;
+/** Stealth (phantom, also as a skin): an AI tank cannot see a foe whose `seen` is at most STEALTH_SEEN: its aim gets STEALTH_NOISE rad of extra scatter and it finds no bank shots. */
+export const STEALTH_SEEN = 0.3, STEALTH_NOISE = 0.6;
 /** Shadow: after this many seconds without a shot it stops standing still and pushes in (flanks the foe at 60 % of its keep distance). */
 export const SHADOW_PRESS = 2.5;
 /** Sapper mines: pause (s) between two, minimum distance (px) to its own other mines, mines out at a time; it steers clear of its own mines within OWN_MINE_AVOID px. */
@@ -45,6 +49,14 @@ export const SKIN_MIN_SPEED = 45, TEST_RESPAWN = 2;
 /** The plough tank (dozer): hits it takes, first normal mission it shows up in (1-based), half angle (rad) of its front shield (shells from inside the cone clang off),
  *  reach (px, centre distance) in which it defuses mines, sprint speed / time / pause of its ramming run, and how close a player mine must be to be sought out. */
 export const DOZER_HP = 3, DOZER_AT = 15, DOZER_SHIELD = 0.96, DOZER_DEFUSE_R = 30, DOZER_SPRINT = 112, DOZER_RUN = 1.2, DOZER_RUN_CD = 3.5, DOZER_MINE_SEEK = 120;
+/** Dozer, rounder: DOZER_STUN_HITS shield hits within DOZER_STUN_WINDOW s, and every mine it defuses, stun it for DOZER_STUN s (speed x DOZER_STUN_SLOW, no ram, no shot, no sprint; DOZER_POST_STUN_CD s more
+ *  before the next run-up). Defusing takes DOZER_DEFUSE_T s inside DOZER_DEFUSE_R (speed x DOZER_DEFUSE_SLOW meanwhile): a mine shot in that time blows up and hurts the dozer (the shield only covers shells). */
+export const DOZER_STUN = 1.2, DOZER_STUN_HITS = 3, DOZER_STUN_WINDOW = 3, DOZER_STUN_SLOW = 0.2, DOZER_DEFUSE_T = 0.7, DOZER_DEFUSE_SLOW = 0.3, DOZER_POST_STUN_CD = 2;
+/** Boss against walls: a crate breaks after CRATE_HP s of pushing (BOSS_PUSH_CRATE per s) or at once from a heavy shell; a tin block ('#', not the outer frame) has BLOCK_HP, loses BOSS_PUSH_BLOCK per s of pushing
+ *  and BOSS_SHELL_BLOCK per heavy shell, shows a crack every BLOCK_STAGE lost and breaks at 0. */
+export const CRATE_HP = 1.2, BLOCK_HP = 8, BLOCK_STAGE = 2, BOSS_PUSH_CRATE = 1, BOSS_PUSH_BLOCK = 0.5, BOSS_SHELL_BLOCK = 1;
+/** An AI boss with no route to its foe waits this long (s), then drives straight at it through crates and blocks. */
+export const BOSS_SHOVE_WAIT = 3;
 /** A human-driven boss (2vs1): quicker than the AI boss, a steadier gun, a little more armour. Overrides SPEC.boss while `pid` is set. */
 export const BOSS_PLAYER = { speed: 62, cd: [0.45, 0.45] as [number, number], max: 3, hp: 6 };
 
@@ -74,7 +86,7 @@ export const SPEC: Record<Kind, Spec> = {
   /** Armoured plough: slow, shield in front, rams the nearest foe and clears mines; fires rarely, lays none. */
   dozer: { speed: 70, turn: 1.8, cd: [4, 6], max: 1, bounce: 0, shell: 160, aim: 'direct', move: 'chase', noise: 0.1 },
   /** Small, fast and dim: darts about, sprays quick unaimed-ish shots, no mines, no dodging, no bank shots. */
-  scout: { speed: 125, turn: 3.2, cd: [0.5, 1], max: 2, bounce: 0, shell: 200, aim: 'direct', move: 'wander', noise: 0.2 },
+  scout: { speed: 125, turn: SCOUT_TURN, cd: [0.5, 1], max: 2, bounce: 0, shell: 200, aim: 'direct', move: 'wander', noise: 0.2 },
   /** Boss of every fifth mission: big, slow, heavily armoured (BOSS_HP hits), fires bursts of shells and lays mines. */
   boss: { speed: 38, turn: 1.4, cd: [0.35, 1.6], max: 5, bounce: 1, shell: 160, mines: 3, mineCd: 7, aim: 'lead', move: 'chase', noise: 0.08 },
   /** Versus opponent (not in the campaign): a quick, dodging hunter that also lays a few mines. */
@@ -117,6 +129,10 @@ export type Tank = {
   as?: Kind;
   /** AI boss fire mode ('salvo' or 'rapid') and seconds until it may swap; world time of the last own shot; scout: seconds of steady line of fire. */
   mode?: 'salvo' | 'rapid'; modeT?: number; shotAt?: number; lock?: number;
+  /** Dozer: seconds of stun left, shield hits in the current window and seconds until that window closes. Scout: seconds of its announced shot left (unset = not aiming). */
+  stun?: number; clangs?: number; clangT?: number; windup?: number;
+  /** AI boss: seconds without a route to its goal (unset = it has one); after BOSS_SHOVE_WAIT s it pushes straight at the foe through crates and blocks. */
+  shove?: number;
   /** AI: waypoints out of the blast of the mine it just laid. */
   flee?: { x: number; y: number }[];
 };
@@ -130,11 +146,13 @@ export const bossHp = (bossNo: number) => Math.min(8, BOSS_HP + Math.max(0, boss
 export type Shell = { id: number; x: number; y: number; vx: number; vy: number; b: number; owner: number; team: Team; rocket: boolean; age: number; side?: number; heavy?: boolean;
   /** Hits left of a heavy shell (HEAVY_HP at the start); unset = 1. */
   hp?: number };
-export type Mine = { id: number; x: number; y: number; owner: number; team: Team; t: number; side?: number };
+/** `def`: seconds a dozer has been defusing it (DOZER_DEFUSE_T). */
+export type Mine = { id: number; x: number; y: number; owner: number; team: Team; t: number; side?: number; def?: number };
 export type Boom = { x: number; y: number; t: number; big: boolean };
 export type Mark = { x: number; y: number; a: number; t: number };
-/** What stays on the floor: scraps of a crate or a tank (k: 'crate' or the tank kind). */
-export type Scrap = { x: number; y: number; a: number; s: number; k: string };
+/** What stays on the floor: scraps of a crate, a broken tin block or a tank (k: 'crate', 'wood' = splinters of a broken '#' block, or the tank kind). */
+export type ScrapKind = 'crate' | 'wood' | (string & {});
+export type Scrap = { x: number; y: number; a: number; s: number; k: ScrapKind };
 export type World = {
   /** Arena size in tiles (the grid is rows x cols). */
   cols: number; rows: number;
@@ -148,6 +166,8 @@ export type World = {
   lobby?: boolean;
   /** Test arena (newTestWorld): a killed enemy is back after TEST_RESPAWN s at full health and cleared() is never true; wiped() still works. */
   test?: boolean;
+  /** Boss wear on walls, per cell (row * cols + col): hp left of a crate (CRATE_HP) or tin block (BLOCK_HP); a cell without an entry is intact. See wallWear(). */
+  blockHp?: Record<number, number>;
 };
 /** Arena size in px of a world. */
 export const arenaW = (w: { cols: number }) => w.cols * T;
@@ -180,6 +200,13 @@ export const MISSIONS: string[][] = [
   ['.........#..........', '..s......#......s...', '.........#..........', '...ccc...#...ccc....', '...c.c.......c.c....', '...ccc..k.k..ccc....', '..P......#.....z....', '...ccc..p.p..ccc....', '...c.c.......c.c....', '...ccc...#...ccc....', '.........#..........', '..w......#......w...', '.........#..........', '..Q......#..........'],
   ['....................', '..#######..#######..', '..#..k.........k.#..', '..#..............#..', '..#..##cccccc##..#..', '.....#........#.....', '..P..#..kppk..#.....', '.....#........#.....', '..#..##cccccc##..#..', '..#..............#..', '..#..w.........w.#..', '..#######..#######..', '....................', '..Q.................'],
 ];
+/** The hand-built "blast your way" mission (campaign level 26, normal mission BREAKOUT_AT, replacing the generated one): three chambers walled off by tin blocks ('#', unbreakable) with crate plugs ('c'):
+ *  you start on the left, the foes sit behind the crates; mines and shots have to clear the way. Every foe is only reachable once crates are gone. */
+export const BREAKOUT_AT = 20;
+export const BREAKOUT: string[] = [
+  '......#......#......', '......#......#......', '......#......#...r..', '......#..g...#......', '......#......c......', '......c......c...s..', '..P...c......#......',
+  '......c...w..#..p...', '......c......#......', '......#......#......', '......#..y...c......', '......#......c...r..', '......#......#......', '..Q...#......#......',
+];
 /** Boss arenas: 'B' the boss, '?' the places for its escort (filled from the first, as many as the mission has). Aisles at least 2 tiles wide. */
 export const BOSS_ARENAS: string[][] = [
   ['....................', '....................', '...##..........##...', '...#.....?......#...', '....................', '......c..?...?......', '..P...c.....B..?....', '......c..?...?......', '....................', '...#............#...', '...##..........##...', '....................', '....................', '..Q.................'],
@@ -207,7 +234,7 @@ export const FINAL_BOSS_HP = 11, FINAL_BOSS_ARMOR = 5, FINAL_ESCORT = 'pwkz';
 /** Hand-built missions (normal index k, 0-based) that play in another arena size from mission 8 on: the same foes and cover, the map stretched or trimmed (fitMap). */
 export const VARIANT_SIZE: Record<number, SizeKey> = { 6: 'small', 9: 'large', 11: 'small', 13: 'large', 15: 'small', 17: 'large' };
 /** Arena size of campaign mission n (0-based): boss arenas and missions 1-7 are normal, six hand-built ones are small or large (VARIANT_SIZE), the generated ones alternate large and small. */
-export const missionSize = (n: number): SizeKey => (isBossMission(n) ? 'normal' : normalOf(n) < MISSIONS.length ? VARIANT_SIZE[normalOf(n)] ?? 'normal' : (normalOf(n) - MISSIONS.length) % 2 === 0 ? 'large' : 'small');
+export const missionSize = (n: number): SizeKey => (isBossMission(n) || (normalOf(n) === BREAKOUT_AT) ? 'normal' : normalOf(n) < MISSIONS.length ? VARIANT_SIZE[normalOf(n)] ?? 'normal' : (normalOf(n) - MISSIONS.length) % 2 === 0 ? 'large' : 'small');
 /** Can the player (P) walk to every foe? Crates count as open (a mine clears them), blocks and holes do not. Maps without a P count as fine. */
 function foesReachable(g: string[][]): boolean {
   const cols = g[0].length, p = g.flat().indexOf('P');
@@ -270,6 +297,7 @@ const seeded = (k: number) => rng(k * 7919 + 4242);
 export const missionMap = (n: number, rnd?: () => number, size: SizeKey = missionSize(n)) => {
   if (isBossMission(n)) return bossMission(bossNo(n), isFinalBoss(n) ? FINAL_ESCORT : undefined);
   const k = normalOf(n);
+  if (k === BREAKOUT_AT) return BREAKOUT;
   if (k < MISSIONS.length && VARIANT_SIZE[k]) { if (!variants.has(k)) variants.set(k, fitMap(MISSIONS[k], VARIANT_SIZE[k])); return variants.get(k)!; }
   return k < MISSIONS.length ? MISSIONS[k] : genMission(k, rnd, size);
 };
@@ -381,7 +409,7 @@ const specOf = (t: Tank): Spec => {
 };
 function fire(w: World, t: Tank) {
   const s = specOf(t);
-  if (t.cool > 0 || w.shells.filter((x) => x.owner === t.id).length >= s.max) return false;
+  if (t.cool > 0 || (t.stun ?? 0) > 0 || w.shells.filter((x) => x.owner === t.id).length >= s.max) return false;
   const m = muzzle(t);
   if (hard(w, m.x, m.y)) return false; // barrel in a wall
   w.shells.push({ id: w.seq++, x: m.x, y: m.y, vx: Math.cos(t.turret) * s.shell, vy: Math.sin(t.turret) * s.shell, b: s.bounce, owner: t.id, team: t.team, rocket: !!s.rocket, age: 0, side: t.side, heavy: skinOf(t) === 'boss', hp: skinOf(t) === 'boss' ? HEAVY_HP : undefined });
@@ -432,12 +460,55 @@ function explode(w: World, x: number, y: number) {
   for (let gy = 0; gy < w.rows; gy++) for (let gx = 0; gx < w.cols; gx++) {
     if (w.grid[gy][gx] !== 'c') continue;
     const cx = Math.max(gx * T, Math.min(x, gx * T + T)), cy = Math.max(gy * T, Math.min(y, gy * T + T));
-    if ((cx - x) ** 2 + (cy - y) ** 2 < BLAST * BLAST * 0.8) { w.grid[gy][gx] = '.'; w.dirty = true; w.booms.push({ x: gx * T + T / 2, y: gy * T + T / 2, t: 0.1, big: false }); scraps(w, gx * T + T / 2, gy * T + T / 2, 'crate', 9, 22); }
+    if ((cx - x) ** 2 + (cy - y) ** 2 < BLAST * BLAST * 0.8) breakCell(w, gx, gy);
   }
   // other mines nearby go off too
   const chain = w.mines.filter((m) => (m.x - x) ** 2 + (m.y - y) ** 2 < BLAST * BLAST);
   w.mines = w.mines.filter((m) => !chain.includes(m));
   for (const m of chain) explode(w, m.x, m.y);
+}
+/** A crate or block cell is gone: floor, scraps, redraw. */
+function breakCell(w: World, gx: number, gy: number) {
+  const k: ScrapKind = w.grid[gy][gx] === '#' ? 'wood' : 'crate';
+  w.grid[gy][gx] = '.'; w.dirty = true; if (w.blockHp) delete w.blockHp[gy * w.cols + gx];
+  w.booms.push({ x: gx * T + T / 2, y: gy * T + T / 2, t: 0.1, big: false }); scraps(w, gx * T + T / 2, gy * T + T / 2, k, k === 'wood' ? 14 : 9, 22);
+}
+/** Boss damage `n` to a crate (CRATE_HP) or an inner tin block (BLOCK_HP; the outer frame never breaks). Events: 'crush' (crate gone), 'crack' (a new crack stage of a block), 'blockbreak'. True when the cell broke. */
+function wallDamage(w: World, gx: number, gy: number, n: number): boolean {
+  const c = w.grid[gy]?.[gx];
+  if (c !== 'c' && !(c === '#' && gx > 0 && gy > 0 && gx < w.cols - 1 && gy < w.rows - 1)) return false;
+  const full = c === 'c' ? CRATE_HP : BLOCK_HP, bh = (w.blockHp ??= {}), k = gy * w.cols + gx, before = bh[k] ?? full, after = before - n;
+  if (after <= 1e-9) {
+    breakCell(w, gx, gy); w.events.push(c === 'c' ? 'crush' : 'blockbreak'); w.shake = Math.max(w.shake, c === 'c' ? 0.25 : 0.5);
+    return true;
+  }
+  bh[k] = after;
+  if (c === '#' && Math.floor((full - after) / BLOCK_STAGE) > Math.floor((full - before) / BLOCK_STAGE)) { w.events.push('crack'); w.shake = Math.max(w.shake, 0.2); }
+  return false;
+}
+/** How worn the crate / block at (gx, gy) is: 0 intact ... 1 about to go (for the cracks of the renderer); for a block also the crack stage = floor(wear * BLOCK_HP / BLOCK_STAGE). */
+export function wallWear(w: World, gx: number, gy: number): number {
+  const full = w.grid[gy]?.[gx] === 'c' ? CRATE_HP : BLOCK_HP, hp = w.blockHp?.[gy * w.cols + gx];
+  return hp === undefined ? 0 : 1 - hp / full;
+}
+/** A boss pushing against a wall (it wanted to move along an axis but did not): its pressure wears down the crates and blocks in front of it. */
+function press(w: World, t: Tank, dt: number, ox: number, oy: number) {
+  const r = radiusOf(t) + 3, seen = new Map<string, [number, number]>();
+  for (const ax of ['x', 'y'] as const) {
+    const v = ax === 'x' ? t.vx : t.vy, d = ax === 'x' ? t.x - ox : t.y - oy;
+    if (Math.abs(v) < 1 || Math.abs(d) > Math.abs(v * dt) * 0.5) continue; // not held back
+    for (const o of [-0.6, 0, 0.6]) {
+      const px = ax === 'x' ? t.x + Math.sign(v) * r : t.x + o * BOSS_R, py = ax === 'x' ? t.y + o * BOSS_R : t.y + Math.sign(v) * r;
+      if (hard(w, px, py)) { const gx = Math.floor(px / T), gy = Math.floor(py / T); seen.set(gx + ',' + gy, [gx, gy]); }
+    }
+  }
+  for (const [gx, gy] of seen.values()) wallDamage(w, gx, gy, dt * (w.grid[gy]?.[gx] === 'c' ? BOSS_PUSH_CRATE : BOSS_PUSH_BLOCK));
+}
+/** A heavy (boss) shell at a wall: a crate breaks at once (true: the shell is spent); a tin block takes BOSS_SHELL_BLOCK (the shell bounces as ever). */
+function heavyHit(w: World, x: number, y: number): boolean {
+  const gx = Math.floor(x / T), gy = Math.floor(y / T);
+  if (w.grid[gy]?.[gx] === 'c') return wallDamage(w, gx, gy, CRATE_HP);
+  wallDamage(w, gx, gy, BOSS_SHELL_BLOCK); return false;
 }
 /** A hit of `n` points at (x, y). Ordinary tanks die at once; the boss (hp set) loses hp, flashes and is safe for a moment. Returns true when it was destroyed. */
 function hit(w: World, t: Tank, n: number, x: number, y: number) {
@@ -552,6 +623,13 @@ function incoming(w: World, t: Tank, sh: Shell, reach: number): { d: number; x: 
   }
   return null;
 }
+/** Scout: announces its shot ('aim' event), stands still for SCOUT_AIM_T s, then true = fire now. Only starts when the gun is loaded. */
+function scoutAim(w: World, t: Tank, dt: number): boolean {
+  if (t.windup === undefined) { if (t.cool > 0) return false; t.windup = SCOUT_AIM_T; w.events.push('aim'); return false; }
+  t.windup -= dt;
+  if (t.windup > 0) return false;
+  t.windup = undefined; return true;
+}
 function brain(w: World, t: Tank, dt: number, rnd: () => number) {
   const s = SPEC[t.kind];
   const foes = w.tanks.filter((x) => x.alive && hostile(w, t, x));
@@ -579,8 +657,10 @@ function brain(w: World, t: Tank, dt: number, rnd: () => number) {
       want = Math.atan2(foe.y + foe.vy * time * lead - t.y, foe.x + foe.vx * time * lead - t.x);
     }
     if (s.noise) want += (rnd() - 0.5) * s.noise * 2;
+    const hidden = !!SPEC[skinOf(foe)].stealth && foe.seen <= STEALTH_SEEN; // a cloaked foe: only a guess
+    if (hidden) want += (rnd() - 0.5) * STEALTH_NOISE * 2;
     let ok = hitsFoe(want);
-    if (!ok && (s.aim === 'bank' || s.bounce > 0)) {
+    if (!ok && !hidden && (s.aim === 'bank' || s.bounce > 0)) {
       // look for a bank shot around the walls
       const tries = s.aim === 'bank' ? 90 : 24;
       for (let i = 0; i < tries && !ok; i++) {
@@ -600,13 +680,14 @@ function brain(w: World, t: Tank, dt: number, rnd: () => number) {
   if (ready && t.aimOk && Math.abs(ang(t.turret - t.want)) < 0.06) {
     // never fire into a friend
     const m = muzzle(t), h = trace(w, m.x, m.y, t.turret, s.bounce, 1400, t.id);
-    if (h && hostile(w, t, h)) { if (t.kind !== 'boss') fire(w, t); else if (t.mode === 'rapid' && !t.burst) rapid(w, t, rnd); else salvo(w, t, rnd); }
-  }
+    if (h && hostile(w, t, h)) { if (t.kind === 'scout') { if (scoutAim(w, t, dt)) fire(w, t); } else if (t.kind !== 'boss') fire(w, t); else if (t.mode === 'rapid' && !t.burst) rapid(w, t, rnd); else salvo(w, t, rnd); }
+    else t.windup = undefined;
+  } else t.windup = undefined;
   // mines
   t.mineCool -= dt;
   if (s.mines && t.mineCool <= 0 && rnd() < dt * 0.6) layMine(w, t);
   // driving
-  if (!s.speed) { t.vx = t.vy = 0; return; }
+  if (!s.speed || t.windup !== undefined) { t.vx = t.vy = 0; return; } // a scout standing still while it announces its shot
   if (t.kind === 'boss') { // now and then a ramming run at a near foe it cannot shoot at
     t.lungeCd = (t.lungeCd ?? 0) - dt;
     if ((t.lunge ?? 0) > 0) { t.lunge! -= dt; const d = dist(foe) || 1; t.vx = ((foe.x - t.x) / d) * 62; t.vy = ((foe.y - t.y) / d) * 62; return; }
@@ -643,8 +724,9 @@ function brain(w: World, t: Tank, dt: number, rnd: () => number) {
     let sprint = false;
     if (t.kind === 'dozer') { // ram the nearest foe (run-up with a sprint, started at a distance and kept to its end: no dithering); a near player mine first if it is closer
       t.lungeCd = (t.lungeCd ?? 0) - dt;
+      if ((t.stun ?? 0) > 0) t.lunge = 0;
       if ((t.lunge ?? 0) > 0) { t.lunge! -= dt; sprint = true; }
-      else if (t.lungeCd <= 0 && dist(near) > 60 && dist(near) < 240) { t.lunge = DOZER_RUN; t.lungeCd = DOZER_RUN_CD; }
+      else if (t.lungeCd <= 0 && !(t.stun ?? 0) && dist(near) > 60 && dist(near) < 240) { t.lunge = DOZER_RUN; t.lungeCd = DOZER_RUN_CD; }
       let tx = near.x, ty = near.y, best = dist(near);
       for (const m of w.mines) { const d = Math.hypot(m.x - t.x, m.y - t.y); if (hostile(w, t, m) && d < DOZER_MINE_SEEK && d < best) { best = d; tx = m.x; ty = m.y; } }
       want = { x: tx, y: ty }; t.sprint = sprint;
@@ -666,14 +748,17 @@ function brain(w: World, t: Tank, dt: number, rnd: () => number) {
         const k = d > keep || (t.kind === 'boss' && !t.aimOk) ? 1 : -0.6;
         want = { x: t.x + (foe.x - t.x) * 0.6 * k + (rnd() - 0.5) * 80, y: t.y + (foe.y - t.y) * 0.6 * k + (rnd() - 0.5) * 80 };
       }
-    } else if (t.kind === 'scout' && rnd() < 0.35) want = { x: foe.x + (rnd() - 0.5) * 60, y: foe.y + (rnd() - 0.5) * 60 }; // now and then it rushes at you
+    } else if (t.kind === 'scout' && dist(foe) < SCOUT_KEEP) { want = { x: t.x + (t.x - foe.x) * 2, y: t.y + (t.y - foe.y) * 2 }; t.replan = Math.min(t.replan, 0.3); } // too close: away from the foe, never at it
     else want = { x: t.x + (rnd() - 0.5) * 320, y: t.y + (rnd() - 0.5) * 320 };
     if (want && t.replan <= 0) {
       t.goal = pathTo(w, t, Math.max(T, Math.min(arenaW(w) - T, want.x)), Math.max(T, Math.min(arenaH(w) - T, want.y)));
+      if (t.kind === 'boss') t.shove = t.goal.length ? undefined : t.shove ?? 0; // walled off: the boss drives straight at the foe and grinds through the crates / blocks in between
       t.replan = t.kind === 'dozer' ? 0.5 : press ? 1 : t.goal.length ? 2 + rnd() * 2 : 0.6; // no route: wait before trying again
     }
     const g = hold ? undefined : t.goal[0];
-    if (g) { const d = Math.hypot(g.x - t.x, g.y - t.y); if (d < 6) { t.goal.shift(); if (!t.goal.length) t.replan = Math.min(t.replan, 0.2); } else { mx += (g.x - t.x) / d; my += (g.y - t.y) / d; } }
+    if (t.shove !== undefined) t.shove += dt;
+    if (!g && !hold && (t.shove ?? 0) >= BOSS_SHOVE_WAIT) { const d = dist(foe) || 1; mx += (foe.x - t.x) / d; my += (foe.y - t.y) / d; }
+    else if (g) { const d = Math.hypot(g.x - t.x, g.y - t.y); if (d < 6) { t.goal.shift(); if (!t.goal.length) t.replan = Math.min(t.replan, 0.2); } else { mx += (g.x - t.x) / d; my += (g.y - t.y) / d; } }
   }
   const len = Math.hypot(mx, my);
   if (len < 0.15) { t.vx = t.vy = 0; return; } // dead zone: impulses cancel out, stand still
@@ -681,6 +766,12 @@ function brain(w: World, t: Tank, dt: number, rnd: () => number) {
   t.vx = (mx / len) * sp; t.vy = (my / len) * sp;
 }
 
+/** The dozer is dazed: DOZER_STUN s of crawling, no ram, no shot, no run-up; DOZER_POST_STUN_CD s more before it may sprint again. */
+function stunDozer(w: World, d: Tank) {
+  d.stun = DOZER_STUN; d.clangs = 0; d.clangT = 0; d.lunge = 0; d.sprint = false;
+  d.lungeCd = Math.max(d.lungeCd ?? 0, DOZER_STUN + DOZER_POST_STUN_CD);
+  w.events.push('stun');
+}
 /** Advances the world by dt seconds. inputs: per player id. */
 export function step(w: World, dt: number, inputs: Record<string, Input>, rnd = Math.random) {
   w.t += dt;
@@ -694,6 +785,8 @@ export function step(w: World, dt: number, inputs: Record<string, Input>, rnd = 
     if (t.inv) t.inv = Math.max(0, t.inv - dt);
     if (t.flare) t.flare = Math.max(0, t.flare - dt);
     if (t.flareCd) t.flareCd = Math.max(0, t.flareCd - dt);
+    if (t.stun) t.stun = Math.max(0, t.stun - dt);
+    if (t.clangT && (t.clangT -= dt) <= 0) { t.clangT = 0; t.clangs = 0; }
     if (t.ram) for (const k in t.ram) t.ram[k] = Math.max(0, t.ram[k] - dt);
     if (t.armorMax && t.armor! < t.armorMax && (t.armorT = (t.armorT ?? 0) + dt) >= ARMOR_REGEN) { t.armor!++; t.armorT = 0; w.events.push('armorup'); }
     if (t.team === 'p') {
@@ -709,6 +802,10 @@ export function step(w: World, dt: number, inputs: Record<string, Input>, rnd = 
         if (i.alt) flareOn(w, t);
       } else t.vx = t.vy = 0;
     } else brain(w, t, dt, rnd);
+    if (skinOf(t) === 'dozer') { // stunned or busy defusing: slow
+      const k = ((t.stun ?? 0) > 0 ? DOZER_STUN_SLOW : 1) * (w.mines.some((m) => m.def && (m.x - t.x) ** 2 + (m.y - t.y) ** 2 < DOZER_DEFUSE_R ** 2) ? DOZER_DEFUSE_SLOW : 1);
+      t.vx *= k; t.vy *= k;
+    }
     // drive: the body turns towards where it goes, the tread links roll along (key)
     if (t.vx || t.vy) {
       const a = Math.atan2(t.vy, t.vx);
@@ -724,13 +821,14 @@ export function step(w: World, dt: number, inputs: Record<string, Input>, rnd = 
       const moved = Math.hypot(t.x - ox, t.y - oy);
       t.odo += moved; t.key += moved * 0.08;
       if (t.odo > 9) { t.odo = 0; w.tracks.push({ x: t.x, y: t.y, a: t.body, t: w.t }); }
+      if (skinOf(t) === 'boss') press(w, t, dt, ox, oy);
       if (moved < 0.01 && t.team === 'e') { t.goal = []; t.replan = Math.min(t.replan ?? 0, 0.3); }
     }
-    t.seen = SPEC[t.kind].stealth && w.t > 2.5 ? Math.max(0, t.seen - dt) : 1;
+    t.seen = SPEC[skinOf(t)].stealth && w.t > 2.5 ? Math.max(0, t.seen - dt) : 1;
   }
   // a boss or dozer that touches a foe rams it: one hit for the foe; the boss pays one hp (never its last one), the dozer is shielded
   if (!w.lobby) for (const b of w.tanks) {
-    if (!b.alive || (skinOf(b) !== 'boss' && skinOf(b) !== 'dozer')) continue;
+    if (!b.alive || (b.stun ?? 0) > 0 || (skinOf(b) !== 'boss' && skinOf(b) !== 'dozer')) continue;
     for (const v of w.tanks) {
       if (v === b || !v.alive || !hostile(w, b, v) || (b.ram?.[v.id] ?? 0) > 0 || Math.hypot(v.x - b.x, v.y - b.y) > radiusOf(b) + radiusOf(v) + 2) continue;
       (b.ram ??= {})[v.id] = RAM_CD;
@@ -739,12 +837,15 @@ export function step(w: World, dt: number, inputs: Record<string, Input>, rnd = 
       if (skinOf(b) === 'boss' && b.hp! > 1) { b.hp!--; w.events.push('hurt'); }
     }
   }
-  // a dozer rolling over a mine defuses it: gone without a bang
-  for (const d of w.tanks) if (d.alive && skinOf(d) === 'dozer') {
-    const keep = w.mines.filter((m) => (m.x - d.x) ** 2 + (m.y - d.y) ** 2 >= DOZER_DEFUSE_R ** 2);
-    for (let i = keep.length; i < w.mines.length; i++) w.events.push('defuse');
-    w.mines = keep;
-  }
+  // a dozer within reach of a mine defuses it in DOZER_DEFUSE_T s (gone without a bang, the dozer is stunned); a mine shot meanwhile still blows up
+  w.mines = w.mines.filter((m) => {
+    const ds = w.tanks.filter((d) => d.alive && skinOf(d) === 'dozer' && (m.x - d.x) ** 2 + (m.y - d.y) ** 2 < DOZER_DEFUSE_R ** 2);
+    if (!ds.length) { m.def = 0; return true; } // progress only resets when no dozer at all is in reach
+    m.def = (m.def ?? 0) + dt;
+    if (m.def < DOZER_DEFUSE_T) return true;
+    w.events.push('defuse'); for (const d of ds) stunDozer(w, d);
+    return false;
+  });
   // tanks push each other apart
   for (const a of w.tanks) for (const b of w.tanks) {
     if (a.id >= b.id || !a.alive || !b.alive) continue;
@@ -766,8 +867,8 @@ export function step(w: World, dt: number, inputs: Record<string, Input>, rnd = 
     const n = Math.ceil((Math.hypot(s.vx, s.vy) * dt) / 3);
     for (let k = 0; k < n && !dead.has(s.id); k++) {
       const sx = (s.vx * dt) / n, sy = (s.vy * dt) / n;
-      if (hard(w, s.x + sx, s.y)) { if (s.b-- <= 0) { dead.add(s.id); w.booms.push({ x: s.x, y: s.y, t: 0, big: false }); w.events.push('pop'); break; } s.vx = -s.vx; w.events.push('bounce'); } else s.x += sx;
-      if (hard(w, s.x, s.y + sy)) { if (s.b-- <= 0) { dead.add(s.id); w.booms.push({ x: s.x, y: s.y, t: 0, big: false }); w.events.push('pop'); break; } s.vy = -s.vy; w.events.push('bounce'); } else s.y += sy;
+      if (hard(w, s.x + sx, s.y)) { if (s.heavy && heavyHit(w, s.x + sx, s.y)) { dead.add(s.id); w.booms.push({ x: s.x, y: s.y, t: 0, big: false }); w.events.push('pop'); break; } if (s.b-- <= 0) { dead.add(s.id); w.booms.push({ x: s.x, y: s.y, t: 0, big: false }); w.events.push('pop'); break; } s.vx = -s.vx; w.events.push('bounce'); } else s.x += sx;
+      if (hard(w, s.x, s.y + sy)) { if (s.heavy && heavyHit(w, s.x, s.y + sy)) { dead.add(s.id); w.booms.push({ x: s.x, y: s.y, t: 0, big: false }); w.events.push('pop'); break; } if (s.b-- <= 0) { dead.add(s.id); w.booms.push({ x: s.x, y: s.y, t: 0, big: false }); w.events.push('pop'); break; } s.vy = -s.vy; w.events.push('bounce'); } else s.y += sy;
       for (const t of w.tanks) {
         if (!t.alive || (t.id === s.owner && s.age < 0.25)) continue;
         if ((t.x - s.x) ** 2 + (t.y - s.y) ** 2 < (radiusOf(t) + shellR(s)) ** 2) {
@@ -778,7 +879,10 @@ export function step(w: World, dt: number, inputs: Record<string, Input>, rnd = 
             w.events.push('bounce'); break;
           }
           if (skinOf(t) === 'dozer' && Math.abs(ang(Math.atan2(s.y - t.y, s.x - t.x) - t.body)) < DOZER_SHIELD) { // front shield: the shell is swallowed
-            dead.add(s.id); w.booms.push({ x: s.x, y: s.y, t: 0, big: false }); w.events.push('clang'); break;
+            dead.add(s.id); w.booms.push({ x: s.x, y: s.y, t: 0, big: false }); w.events.push('clang');
+            t.clangs = (t.clangs ?? 0) + 1; t.clangT = DOZER_STUN_WINDOW;
+            if (t.clangs >= DOZER_STUN_HITS) stunDozer(w, t);
+            break;
           }
           if (t.kind !== 'boss' || s.team === 'p' || w.versus) hit(w, t, 1, s.x, s.y);
           dead.add(s.id); break;

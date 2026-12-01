@@ -32,7 +32,7 @@ export type TankModel = {
   lastPlate: { x: number; y: number; z: number; nx: number; nz: number };
   /** A heavy shot: the muzzle rings of the boss glow and cool down again. */
   heat(): void;
-  /** Boss flare lamp: 0 = dark, 1 = lit (ready); more than 1 = flaring up. Models without the lamp ignore it. */
+  /** Boss flare lamp: 0 = dark, 1 = lit (ready); more than 1 = flaring up. The plough's work lights and lens: 0 = off (stunned), 1 = on. Other models ignore it. */
   lamp(k: number): void;
   /** The shield shimmer flares up for a moment (the boss fired its flare). Models without a shield ignore it. */
   pulse(): void;
@@ -290,7 +290,11 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGeome
     if (!pal) { pal = palette(paint); if (!own) palettes.set(palKey, pal); }
     const mats: THREE_NS.Material[] = own ? [...pal.mats] : []; // what this tank owns (and fades)
     let lampMat: THREE_NS.MeshStandardMaterial | null = null; // the boss's flare lamp (own material, driven by lamp())
-    const { body, bodyFacets, shade, shadeFacets, trim, hazard, rubber, steel, gun, dark, lamp, lens } = pal, barrelMat = pal.barrel, skirtMat = pal.skirt;
+    const { body, bodyFacets, shade, shadeFacets, trim, hazard, rubber, steel, gun, dark } = pal, barrelMat = pal.barrel, skirtMat = pal.skirt;
+    // the plough's work lights and optic lens are its own materials, so lamp(0) can switch them off while it is stunned (everybody else shares the paint's set)
+    const lights: { m: THREE_NS.MeshStandardMaterial; i: number }[] = [];
+    const ownLight = (m: THREE_NS.Material) => { const c = (m as THREE_NS.MeshStandardMaterial).clone(); lights.push({ m: c, i: c.emissiveIntensity }); mats.push(c); return c; };
+    const lamp = dozer ? ownLight(pal.lamp) : pal.lamp, lens = dozer ? ownLight(pal.lens) : pal.lens;
     const tread = treadTex.clone(); tread.needsUpdate = true;
     const belt = new THREE.MeshStandardMaterial({ map: tread, roughness: K.rubber.roughness });
     mats.push(belt);
@@ -600,7 +604,7 @@ export function tankKit(THREE: THREE, RoundedBoxGeometry: RoundedBox, mergeGeome
         return changed;
       },
       heat() { heatK = 1; if (hot) hot.emissiveIntensity = AR.heat.strength; },
-      lamp(k) { if (lampMat) lampMat.emissiveIntensity = FLARE.lamp.strength * k; },
+      lamp(k) { if (lampMat) lampMat.emissiveIntensity = FLARE.lamp.strength * k; for (const l of lights) l.m.emissiveIntensity = l.i * k; },
       pulse() { flare = 1; },
       wound(on) {
         if (on && !woundBits.length) { // first damage: a scorch on the turret roof and on the rear deck, and a torn flap bent up from the deck (shared geometry and materials, nothing to dispose)

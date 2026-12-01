@@ -50,7 +50,7 @@ export const ARENA = {
     radius: 2.2, // blur of the shadow edge in texels at mapSize: hides the texel steps of the map on close-ups (the lower levels set their own, see QUALITY.levels)
     soft: true, // PCFSoftShadowMap (smooth, bilinear filtered edges) instead of plain PCF (QUALITY.levels can turn it off)
     margin: 1.4, // tiles of table beyond the tray that still get the tray's shadow; the shadow camera is fitted to tray + this, no more
-    propMargin: 3.2, // the same while the props cast shadows (QualityLevel.propShadows): wide enough for PROPS' farthest items (gap + their radius); a bit less density on the field, so it is only used then
+    propMargin: 4.2, // the same while the props cast shadows (QualityLevel.propShadows): wide enough for PROPS' farthest items (gap + push + their radius); a bit less density on the field, so it is only used then
     reach: 1.8, // how high above the field things that cast shadows can reach (blocks 1.3, boss shells 1.0, tanks, flag): the camera's top
   },
   /** Inner shadow of the frame on the field's rim, so the field looks sunk into the box: width (tiles) and darkness (0..1). */
@@ -156,9 +156,13 @@ export const BLOCK_SHAPES = {
 export type PropItem = { name: string; side: 'n' | 's' | 'w' | 'e'; at: number; gap: number; yaw: number; s: number };
 export const PROPS = {
   enabled: true,
-  maxGap: 2.7,
+  maxGap: 3.5,
+  /** Extra table (tiles) added to every item's `gap`: moves the whole ring of props outwards into the dark, more air around the tray (the camera still catches them at the edges). */
+  push: 0.8,
+  /** Factor on every item's `at`: the props spread out along their side a bit more loosely. */
+  spread: 1.1,
   /** Least table between the tray's edge and any part of a prop (tiles); an item that reaches closer (a long pencil turned towards the tray) is moved out. */
-  clearance: 0.35,
+  clearance: 0.7,
   /** Material classes, chosen from the GLB's own materials: metalness above `metal` = steel, roughness below `gloss` = lacquer / ceramic, the rest = matt. `rough` / `metalness` replace the GLB's values per class.
    *  `byName` overrides that per GLB material: `wood_column` = marble (see `marble`), the brass nut shares the steel mesh (its colour is the GLB's vertex colour, as is the top's paint), plastic handle and painted / varnished wood of the top = lacquer. */
   classes: { metal: 0.5, gloss: 0.4, steel: { rough: 0.32, metalness: 0.9 }, lacquer: { rough: 0.28, metalness: 0 }, matt: { rough: 0.62, metalness: 0 } },
@@ -408,6 +412,42 @@ export const WOUND = {
   flap: { size: [0.2, 0.014, 0.13] as const, at: [-0.3, 0.19] as const, lift: 0.03, turn: 0.5, lean: 0.35, tilt: 0.7, color: '#6a7079', roughness: 0.45, metalness: 0.7 },
   smoke: { gap: 0.12, size: [0.16, 0.75] as const, rise: 0.9, life: 1.4, alpha: 0.7, from: '#1e1c1b', to: '#7e776e' },
   embers: 0.3, sparks: 12, puffs: 5, flash: 1.3,
+};
+
+/** Phantom look (the AI phantom and a human with the phantom skin): it fades with Tank.seen. `min` = least opacity of any other phantom (only its tread marks give it away),
+ *  `own` = least opacity of the phantom you drive yourself (the view's `meId`, or the tank at the cross hair's origin), so you never lose sight of your own tank. */
+export const GHOST = { min: 0.03, own: 0.32 };
+
+/** A stunned plough (Tank.stun > 0, game event 'stun'): `stars` yellow stars circle above its turret (`radius` model units, `height` above the floor in model units, `speed` rad/s, `size` tiles, `halo` = glow around each star (tiles), `bob` = how far they bob,
+ *  `color` / `outline` = star and its dark outline, `pool` = most star sprites on screen), the model sways (`wobble` = pitch rad at `wobbleSpeed`, `shake` = yaw rad at `shakeSpeed`), the work lights and lens are off
+ *  (`flicker` rad/s: now and then they flicker back on at `flickerK` while the sine is above `flickerAt`) and `sparks` per second jump off its deck. The effect blends in and out over `fade` s.
+ *  The moment the stun starts: a light flash, `hit.sparks` spark lines, `hit.dust` puffs of floor dust and a small camera jolt `hit.kick` (tiles). */
+export const STUN = {
+  fade: 0.18, pool: 32, stars: 3, radius: 0.34, height: 1.0, speed: 5.2, size: 0.34, halo: 0.45, bob: 0.04, color: '#ffe14a', outline: '#3b2a00',
+  wobble: 0.05, wobbleSpeed: 15, shake: 0.045, shakeSpeed: 33, flicker: 23, flickerAt: 0.82, flickerK: 0.4, sparks: 8, sparkColors: ['#fffbe0', '#ffb22a'] as const,
+  hit: { flash: 1.3, sparks: 10, dust: 6, dustSize: [0.15, 0.5] as const, dustColors: ['#8a7860', '#d8cdbd'] as const, kick: 0.08 },
+};
+
+/** The scout announcing its shot (Tank.windup, game event 'aim', it stands still for SCOUT_AIM_T s): a laser line on the floor from the muzzle along the turret to the first wall, thin and weak at first and
+ *  growing to `width` tiles / full `alpha`, blinking faster and faster (`blink` Hz from .. to); `height` above the floor; a glow at the muzzle (`halo` tiles) and a spot where it ends (`spot` tiles); `pool` = most lines at once. */
+export const WINDUP = {
+  pool: 8, color: '#ff3a2c', height: 0.06, width: [0.12, 0.3] as const, alpha: [0.7, 1.6] as const, blink: [9, 26] as const, halo: [0.8, 1.9] as const, haloAlpha: 0.95, spot: 0.9, spotStrength: 0.9, step: 3,
+};
+
+/** Blocks and crates the boss wears down (World.blockHp, events 'crack', 'blockbreak', 'crush').
+ *  `crack` = cracks in the wood of a tin block ('#'), drawn by the block material itself (a cell pattern in object space, so every shape gets them): `scale` cells per tile, `width` of a line (share of a cell),
+ *  `edge` = how many of the cell edges are a crack at stage 1, 2 and 3 (the share grows), `color` of the gap, `strength` of its darkness, `rim` / `rimK` = pale splinters along the lines (from stage 2),
+ *  `dark` = how much darker (lightness) the whole block gets per stage.
+ *  `chip` = a new crack stage: `chips` dark splinters flung out, `dust` puffs, `kick` = camera jolt (tiles); `press` = the boss pressing on a wall: a jolt `kick` while the wear grows, a puff of `dust` at most every `gap` s.
+ *  `break` = the block gives way: flat `chunks` of wood (thrown at `speed`), `splinters` dots, `dust` puffs (size range, opacity, colours from/to; the dust of a crack stage and of pressing uses the same colours), a flash, a jolt `kick`; `wood` = colours of chunks and splinters, `scrap` = the colour of the wood scraps on the floor (debris kind 'wood').
+ *  `carton` = a crate under the boss's pressure: it squashes by `press` of its height and bulges by `bulge` (share) while the wear (0..1) grows, shakes by `shake` tiles while it is pressed, shows the torn box from `torn` wear on. */
+export const WALLS = {
+  crack: { scale: 1.7, width: 0.075, edge: [0.16, 0.36, 0.62] as const, color: '#150b05', strength: 0.92, rim: '#ffe3b0', rimK: 0.55, dark: 0.035 },
+  chip: { chips: 7, dust: 3, kick: 0.05 },
+  press: { kick: 0.035, gap: 0.16, dust: 2 },
+  break: { chunks: 7, speed: 2.6, splinters: 14, dust: 9, dustSize: [0.25, 0.8] as const, dustAlpha: 0.7, dustColors: ['#7a6446', '#d8cdbd'] as const, flash: 1.1, kick: 0.1 },
+  wood: ['#d8b886', '#c0a076', '#b98f70', '#e6d3a8'] as readonly string[], scrap: '#c8a46e',
+  carton: { press: 0.32, bulge: 0.07, shake: 0.014, torn: 0.55 },
 };
 
 /** The enemy list pictures (tankPictures): `span` = tiles of floor in view across the picture (smaller = the tank fills more; ~0.75 of the width),

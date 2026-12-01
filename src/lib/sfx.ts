@@ -279,6 +279,30 @@ const recipes = {
     burst(c, o, t + 0.24, 0.4, 6500, 0.8, 0.09, 'highpass', 2500);
     tone(c, o, 520, t + 0.26, 0.12, 'sine', 0.04, 260);
   },
+  // dozer stunned: dull thud, then a dizzy ringing that sags in pitch
+  stun: (c: AudioContext, o: AudioNode, t: number) => {
+    tone(c, o, 140, t, 0.14, 'sine', 0.16, 70);
+    bell(c, o, 1500, t + 0.02, 0.5, 0.07, 3); bell(c, o, 1130, t + 0.14, 0.5, 0.05, 3);
+    tone(c, o, 900, t + 0.1, 0.45, 'sine', 0.04, 380);
+  },
+  // scout announces its shot: two quiet rising charge beeps
+  aim: (c: AudioContext, o: AudioNode, t: number) => { tone(c, o, 1500, t, 0.05, 'sine', 0.035, 1900); tone(c, o, 1900, t + 0.09, 0.06, 'sine', 0.035, 2400); },
+  // cardboard crate crushed: papery crunch and a soft flop
+  crush: (c: AudioContext, o: AudioNode, t: number) => {
+    for (let i = 0; i < 4; i++) burst(c, o, t + i * 0.045 + Math.random() * 0.02, 0.05, vary(1800, 0.3), 1.2, 0.14, 'bandpass');
+    burst(c, o, t, 0.3, 700, 0.8, 0.12, 'lowpass', 250); tone(c, o, 110, t + 0.03, 0.15, 'sine', 0.1, 60);
+  },
+  // wooden block cracks: dry snap with a short creak
+  crack: (c: AudioContext, o: AudioNode, t: number) => {
+    burst(c, o, t, 0.02, vary(2200, 0.1), 2, 0.22, 'bandpass'); tone(c, o, vary(320, 0.1), t, 0.09, 'square', 0.05, 180);
+    tone(c, o, 240, t + 0.05, 0.12, 'sawtooth', 0.025, 330);
+  },
+  // wooden block breaks: heavy crack, low thump, flying splinters
+  blockbreak: (c: AudioContext, o: AudioNode, t: number) => {
+    burst(c, o, t, 0.03, 2000, 2, 0.3, 'bandpass'); burst(c, o, t, 0.4, 600, 0.8, 0.22, 'lowpass', 150);
+    tone(c, o, 95, t, 0.3, 'sine', 0.3, 45);
+    for (let i = 0; i < 6; i++) burst(c, o, t + 0.04 + i * 0.05 + Math.random() * 0.03, 0.025, vary(2800, 0.3), 2.5, 0.12 - i * 0.012, 'bandpass');
+  },
   // a plate grows back: soft latch
   armorup: (c: AudioContext, o: AudioNode, t: number) => { tone(c, o, 330, t, 0.05, 'triangle', 0.08, 260); burst(c, o, t + 0.05, 0.02, 2200, 3, 0.07); tone(c, o, 520, t + 0.07, 0.07, 'sine', 0.06); },
   // boss salvo warning: a short double click
