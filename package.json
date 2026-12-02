@@ -1,13 +1,13 @@
 {
   "name": "betly",
   "private": true,
-  "version": "3.1.0",
+  "version": "3.2.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node --experimental-strip-types --no-warnings tests/engine.test.ts && node --experimental-strip-types --no-warnings tests/economy.test.ts && node --experimental-strip-types --no-warnings tests/verify-runs.test.ts",
+    "test": "node --experimental-strip-types --no-warnings tests/engine.test.ts && node --experimental-strip-types --no-warnings tests/economy.test.ts && node --experimental-strip-types --no-warnings tests/verify-runs.test.ts && node --experimental-strip-types --no-warnings tests/card-set1.test.ts",
     "test:sql": "node --experimental-strip-types --no-warnings tests/sql.test.ts"
   },
   "devDependencies": {

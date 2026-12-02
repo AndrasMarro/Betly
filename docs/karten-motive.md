@@ -115,3 +115,18 @@ Quellen der Namen: Pferde aus `src/games/horses.ts`, Slot-Symbole aus `src/games
 | 084/080 | `card-dice-gold` | Goldener Würfel | Golden Die | Kartentische | Karten | G | A single large golden die floating above a dark green felt table. |
 | 085/080 | `doodle-pencil-gold` | Goldener Stift | Golden Pencil | Kritzelpost und Memory | Kritzel | G | A golden pencil drawing a glowing line of ink across dark blue paper. |
 | 086/080 | `place-jackpot` | Goldene Ziehung | Golden Draw | Orte | Ort | G | A tin lottery drum overflowing with golden balls and confetti on a dark stage. |
+
+## Nachbesserungen (Runde 1, Dezember 2026)
+
+Für die Panzer gilt zusätzlich der Panzer-Zusatz. Danach wie immer der Stil-Satz (EN) anhängen.
+
+**Panzer-Zusatz (EN):** "Clearly built from corrugated cardboard: visible fluted cardboard edges on the hull and tracks, masking tape strips, brass paper fasteners as rivets, a paper-straw or pencil barrel, hand-painted with uneven matte paint. Toy-like and slightly exaggerated proportions. Not a realistic military scale model, no real tank type, no insignia, no numbers, no flags of real countries."
+
+| id | Problem | Neuer Prompt (EN) |
+|---|---|---|
+| `tank-hunter` | wirkt wie ein echter Modellbau-Panzer | A small olive cardboard tank with an extra-long pencil barrel, leaning forward as if tracking something off-frame, on a sandy cardboard table with a few cardboard rocks. + Panzer-Zusatz |
+| `tank-shadow` | erinnert an einen echten Panzertyp | A dark grey cardboard tank half hidden behind a crumpled paper curtain, only its straw barrel and one cardboard track peeking out, cool shadowy light from the side. + Panzer-Zusatz |
+| `tank-dash` | etwas zu realistisch | A small, light cardboard tank with a tin-can fin on the back, launching off a bent cardboard ramp, a little dust of paper confetti behind it. + Panzer-Zusatz |
+| `slot-crown` | echte Juwelenkrone, kein Karton | A crown cut from gold cardboard with folded points, decorated with paper gems and foil scraps held by visible glue dots, sitting on a cushion made of folded red felt and cardboard. |
+| `place-lotto-draw` | Leimflasche mit markenähnlichem Etikett | Colored crumpled-paper balls rolling down a cardboard chute onto a small cardboard stage with a felt curtain. Craft table background with paper scraps and scissors only, no bottles, no packaging, no labels. |
+| `doodle-chain` | 149 KB (Ziel < 60 KB), Motiv zu unruhig | A single loose chain of five ink doodle creatures on a large sheet of paper, each one morphing into the next from left to right, lots of empty white paper around them, calm composition. Export: WebP quality 70, under 60 KB. |
