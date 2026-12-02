@@ -60,6 +60,8 @@
     packs: () => import('./pages/Packs.svelte'),
     album: () => import('./pages/Album.svelte'),
     trades: () => import('./pages/Trades.svelte'),
+    market: () => import('./pages/Market.svelte'),
+    lucky: () => import('./pages/Lucky.svelte'),
     'cards-preview': () => import('./pages/CardsPreview.svelte'),
     friend: () => import('./pages/FriendLink.svelte'),
     soon: () => import('./pages/Soon.svelte'),
@@ -136,7 +138,7 @@
       {#each links as [id, key]}
         <a href="#/{id}" class:on={activeCat === id}>{t(key)}</a>
       {/each}
-      <a href="#/packs" class:on={section === 'packs' || section === 'album'}>{settings.lang === 'de' ? 'Karten' : 'Cards'}<span class="beta">Beta</span></a>
+      <a href="#/packs" class:on={['packs', 'album', 'trades', 'market', 'lucky'].includes(section ?? '')}>{settings.lang === 'de' ? 'Karten' : 'Cards'}<span class="beta">Beta</span></a>
     </div>
     <div class="tools">
       <button class="balance" onclick={() => (ui.credits = true)} aria-label={t('nav.credits')} title={fmt(wallet.balance, true)}>

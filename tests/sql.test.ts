@@ -741,10 +741,12 @@ async function best(db: PGlite, uid: string, score: number) {
   const inv = async (u: string, card: string) => (await one<{ qty: number; locked: number }>(db, `select qty, locked from public.inventory where user_id = $1 and card_id = $2`, [u, card])) ?? { qty: 0, locked: 0 };
   const total = async (card: string) => Number((await one<{ s: string }>(db, `select coalesce(sum(qty), 0)::text s from public.inventory where card_id = $1`, [card])).s);
   const status = async (id: string) => (await one<{ status: string }>(db, `select status from public.trades where id = $1`, [id])).status;
-  const offer = async (u: string, to: string, give: unknown[], take: unknown[]) => ((await call(u, `select public.offer_trade($1, $2, $3) id`, [to, JSON.stringify(give), JSON.stringify(take)])).rows[0] as { id: string }).id;
-  const accept = async (u: string, id: string, req: string = crypto.randomUUID()) => ((await call(u, `select public.accept_trade($1, $2) s`, [id, req])).rows[0] as { s: string }).s;
+  const tok = () => db.exec(`insert into public.dust (user_id) select id from public.profiles on conflict do nothing; update public.dust set tokens = 3, refill_day = public.card_day()`); // trade tokens are tested in market (011)
+  const offer = async (u: string, to: string, give: unknown[], take: unknown[]) => { await tok(); return ((await call(u, `select public.offer_trade($1, $2, $3) id`, [to, JSON.stringify(give), JSON.stringify(take)])).rows[0] as { id: string }).id; };
+  const accept = async (u: string, id: string, req: string = crypto.randomUUID()) => { await tok(); return ((await call(u, `select public.accept_trade($1, $2) s`, [id, req])).rows[0] as { s: string }).s; };
   const it = (card: string, qty = 1) => ({ card, qty });
   await db.exec(readFileSync(new URL('010_trades.sql', dir), 'utf8')); // running it twice changes nothing
+  await db.exec(readFileSync(new URL('011_market.sql', dir), 'utf8')); // 011 replaces offer_trade/accept_trade again
 
   const a = await mk(), b = await mk(), c = await mk(), g = await mk({ guest: true }), y = await mk({ young: true });
   await befriend(a, b); await befriend(a, g); await befriend(y, a); await befriend(b, g);
@@ -865,14 +867,18 @@ async function best(db: PGlite, uid: string, score: number) {
   await call(o, `select public.cancel_trade($1)`, [open[0]]);
   await offer(o, p, [], [it('arc-car')]);
 
-  // 20 finished trades a day per person
+  // one list carries at most 10 cards in total (no pushing cards over second accounts)
+  await stock(a, 'tank-hunter', 9); await stock(a, 'tank-dash', 9);
+  await assert.rejects(offer(a, b, [it('tank-hunter', 6), it('tank-dash', 5)], []), /items/);
+  await assert.rejects(offer(a, b, [], [it('tank-hunter', 6), it('tank-dash', 5)]), /items/);
+  await offer(a, b, [it('tank-hunter', 6), it('tank-dash', 4)], []).then((id) => call(a, `select public.cancel_trade($1)`, [id]));
+  await stock(a, 'tank-hunter', 1); await stock(a, 'tank-dash', 1);
+
+  // the old limit of 20 finished trades a day is gone (tokens limit trading now, see market (011))
   const q1 = await mk(), q2 = await mk(), q3 = await mk(); await befriend(q1, q2);
   for (let i = 0; i < 20; i++) await db.query(`insert into public.trades (from_user, to_user, give, take, status, done_at) values ($1, $2, '[]', '[]', 'done', now())`, [q3, q1]);
   await stock(q1, 'tank-dash', 1);
   const tl = await offer(q1, q2, [it('tank-dash')], []);
-  await assert.rejects(accept(q2, tl), /limit/);
-  assert.equal(await status(tl), 'open'); assert.deepEqual(await inv(q1, 'tank-dash'), { qty: 1, locked: 1 });
-  await db.query(`update public.trades set done_at = now() - interval '2 days' where status = 'done'`);
   assert.equal(await accept(q2, tl), 'done');
 
   // crossed trades (A -> B and B -> A with the same cards), accepted in either order: sums right, nothing negative
@@ -885,6 +891,230 @@ async function best(db: PGlite, uid: string, score: number) {
     assert.equal((await inv(x, 'slot-bell')).qty + (await inv(z, 'slot-bell')).qty, 2); assert.equal((await inv(x, 'slot-lemon')).qty + (await inv(z, 'slot-lemon')).qty, 2);
     assert.equal(await status(ta), 'done'); assert.equal(await status(tb), 'done');
   }
+}
+
+// ---------- market (011) ----------
+{
+  const db = await fresh(true);
+  const call = (u: string | null, sql: string, args: unknown[] = []) => as(db, u, () => db.query(sql, args));
+  const mk = async () => { const id = await user(db); await db.query(`update public.profiles set created_at = now() - interval '10 days' where id = $1`, [id]); return id; };
+  const sup = async (u: string) => (await call(u, `select * from public.my_supplies()`)).rows[0] as { energy: number; tokens: number; dust: number; pity: number; next_refill: Date };
+  const set = (u: string, f: string) => db.exec(`insert into public.dust (user_id) values ('${u}') on conflict do nothing; update public.dust set ${f} where user_id = '${u}'`);
+  const stock = (u: string, card: string, qty: number, locked = 0) => db.query(`insert into public.inventory (user_id, card_id, qty, locked) values ($1, $2, $3, $4) on conflict (user_id, card_id) do update set qty = $3, locked = $4`, [u, card, qty, locked]);
+  const inv = async (u: string, card: string) => (await one<{ qty: number }>(db, `select qty from public.inventory where user_id = $1 and card_id = $2`, [u, card]))?.qty ?? 0;
+  const invSum = async (u: string) => Number((await one<{ s: string }>(db, `select coalesce(sum(qty), 0)::text s from public.inventory where user_id = $1`, [u])).s);
+  const fund = async (u: string, amt: number) => { await db.query(`update public.wallets set balance = balance + $2 where user_id = $1`, [u, amt]); await db.query(`insert into public.ledger (user_id, delta, reason) values ($1, $2, 'import')`, [u, amt]); };
+  const bal = async (u: string) => Number((await one<{ b: string }>(db, `select balance::text b from public.wallets where user_id = $1`, [u])).b);
+  const ledgerSum = async (u: string) => Number((await one<{ s: string }>(db, `select sum(delta)::text s from public.ledger where user_id = $1`, [u])).s);
+  const day = async () => (await one<{ d: Date }>(db, `select public.card_day() d`)).d;
+  await db.exec(readFileSync(new URL('011_market.sql', dir), 'utf8')); // running it twice changes nothing
+
+  const a = await mk(), b = await mk(), c = await mk();
+
+  // closed to anon and to internals, no direct writes, others' rows invisible
+  for (const f of [`my_supplies()`, `my_quests()`, `claim_quest('pack')`, `my_lucky()`, `lucky_pick(gen_random_uuid(), null)`, `market_today()`, `market_buy(1, 'credits')`, `market_swap(5, '{}')`]) {
+    await assert.rejects(call(null, `select * from public.${f}`), /permission denied/, f);
+  }
+  for (const f of [`card_day()`, `card_refill('${a}')`, `market_for(current_date)`, `quests_for(current_date)`, `quest_progress('${a}', current_date, 'pack')`, `lucky_make('${a}')`, `quest_goal('pack')`, `market_card(2, 0)`]) {
+    await assert.rejects(call(a, `select * from public.${f}`), /permission denied/, f);
+  }
+  await assert.rejects(call(a, `insert into public.quest_claims (user_id, day, quest) values ($1, current_date, 'pack')`, [a]));
+  await assert.rejects(call(a, `insert into public.market_buys (user_id, day, slot) values ($1, current_date, 1)`, [a]));
+  await assert.rejects(call(a, `insert into public.lucky_picks (user_id, cards) values ($1, '{a,b,c,d,e}')`, [a]));
+  await assert.rejects(call(a, `update public.dust set energy = 3, tokens = 3 where user_id = $1`, [a]));
+  await assert.rejects(call(a, `update public.market_prices set credits = 1`));
+  assert.equal((await call(null, `select * from public.market_prices`)).rows.length, 3);
+
+  // refill: start 1/1, +1 per missed day, never above 3, nothing twice a day
+  let s0 = await sup(a);
+  assert.deepEqual([s0.energy, s0.tokens, s0.dust, s0.pity], [1, 1, 0, 0]); assert.ok(s0.next_refill > new Date());
+  await set(a, `energy = 0, tokens = 0, refill_day = public.card_day() - 2`);
+  s0 = await sup(a); assert.deepEqual([s0.energy, s0.tokens], [2, 2]);
+  s0 = await sup(a); assert.deepEqual([s0.energy, s0.tokens], [2, 2]);
+  await set(a, `refill_day = public.card_day() - 5`);
+  s0 = await sup(a); assert.deepEqual([s0.energy, s0.tokens], [3, 3]);
+  await assert.rejects(set(a, `energy = 4`));
+
+  // trading needs a token: offer and accept, the failed accept charges nothing, a done one charges both
+  await db.query(`insert into public.friends (from_id, to_id, accepted) values ($1, $2, true)`, [a, b]);
+  const offer = async (u: string, to: string, give: unknown[], take: unknown[]) => ((await call(u, `select public.offer_trade($1, $2, $3) id`, [to, JSON.stringify(give), JSON.stringify(take)])).rows[0] as { id: string }).id;
+  const accept = async (u: string, id: string) => ((await call(u, `select public.accept_trade($1, $2) s`, [id, crypto.randomUUID()])).rows[0] as { s: string }).s;
+  const tokens = async (u: string) => (await sup(u)).tokens;
+  await stock(a, 'tank-hunter', 2); await stock(b, 'arc-car', 1);
+  await set(a, `tokens = 0`);
+  await assert.rejects(offer(a, b, [{ card: 'tank-hunter', qty: 1 }], []), /tokens/);
+  assert.equal((await one<{ locked: number }>(db, `select locked from public.inventory where user_id = $1 and card_id = 'tank-hunter'`, [a])).locked, 0);
+  await set(a, `tokens = 1`); await set(b, `tokens = 0`);
+  const t1 = await offer(a, b, [{ card: 'tank-hunter', qty: 1 }], [{ card: 'arc-car', qty: 1 }]);
+  assert.equal(await tokens(a), 1); // offering does not charge yet
+  await assert.rejects(accept(b, t1), /tokens/);
+  assert.equal((await one<{ status: string }>(db, `select status from public.trades where id = $1`, [t1])).status, 'open');
+  assert.deepEqual([await tokens(a), await tokens(b)], [1, 0]);
+  await set(b, `tokens = 1`); await set(a, `tokens = 0`);
+  await assert.rejects(accept(b, t1), /tokens/); // the offerer needs one as well
+  await set(a, `tokens = 1`);
+  const t2 = await offer(b, a, [], [{ card: 'tank-hunter', qty: 5 }]); // b asks for more than a has: accept fails on qty, no token gone
+  await assert.rejects(accept(a, t2), /qty/);
+  assert.deepEqual([await tokens(a), await tokens(b)], [1, 1]);
+  assert.equal(await accept(b, t1), 'done');
+  assert.deepEqual([await tokens(a), await tokens(b)], [0, 0]);
+  await call(b, `select public.cancel_trade($1)`, [t2]);
+
+  // quests: 3 a day, same for all, progress from the ledger, claim once, reward capped at 3
+  const quests = async (u: string) => (await call(u, `select * from public.my_quests()`)).rows as { quest: string; goal: number; progress: number; reward: string; claimed: boolean }[];
+  const qa = await quests(a);
+  assert.equal(qa.length, 3); assert.equal(new Set(qa.map((x) => x.quest)).size, 3);
+  assert.deepEqual(qa.map((x) => x.reward), ['energy', 'energy', 'token']);
+  assert.deepEqual((await quests(b)).map((x) => x.quest), qa.map((x) => x.quest));
+  assert.ok(qa.every((x) => x.progress === 0 && !x.claimed && x.goal > 0));
+  const games = (await q<{ id: string }>(db, `select id from public.games order by id limit 3`)).map((g) => g.id);
+  const board = (await one<{ id: string }>(db, `select id from public.boards limit 1`)).id;
+  const fill = async (u: string, quest: string, part = false) => {
+    const k = part ? 0 : 1;
+    if (quest === 'pack') await db.query(`insert into public.pack_opens (user_id, pack, cards) values ($1, 'basis', '{}')`, [u]);
+    if (quest === 'games3') for (const g of games.slice(0, part ? 2 : 3)) await db.query(`insert into public.ledger (user_id, delta, reason, game) values ($1, -1, 'stake', $2)`, [u, g]);
+    if (quest === 'stake5k') await db.query(`insert into public.ledger (user_id, delta, reason, game) values ($1, $2, 'stake', 'lotto')`, [u, part ? -4999 : -5000]);
+    if (quest === 'win2k') await db.query(`insert into public.ledger (user_id, delta, reason, game) values ($1, $2, 'payout', 'lotto')`, [u, part ? 1999 : 2000]);
+    if (quest === 'bonus3') for (let i = 0; i < (part ? 2 : 3); i++) await db.query(`insert into public.ledger (user_id, delta, reason) values ($1, 1, 'bonus')`, [u]);
+    if (quest === 'run' && k) await db.query(`insert into public.runs (user_id, board, seed, version, finished_at) values ($1, $2, 1, 'x', now())`, [u, board]);
+    if (quest === 'pick' && k) await db.query(`insert into public.lucky_picks (user_id, cards, picked, picked_at) values ($1, '{a,b,c,d,e}', 'a', now())`, [u]);
+  };
+  const claim = (u: string, quest: string) => call(u, `select * from public.claim_quest($1)`, [quest]);
+  const [q1, q2, q3] = qa.map((x) => x.quest);
+  await assert.rejects(claim(a, q1), /progress/);
+  await fill(a, q1, true);
+  if (['run', 'pick'].includes(q1)) assert.equal((await quests(a))[0].progress, 0); else assert.ok((await quests(a))[0].progress > 0);
+  await assert.rejects(claim(a, q1), /progress/); // just below the goal does not count
+  await fill(a, q1, !['run', 'pick'].includes(q1) && false);
+  await set(a, `energy = 1, tokens = 1`);
+  let r = (await claim(a, q1)).rows[0] as { energy: number; tokens: number };
+  assert.deepEqual([r.energy, r.tokens], [2, 1]);
+  await assert.rejects(claim(a, q1), /claimed/);
+  assert.equal((await quests(a))[0].claimed, true);
+  await assert.rejects(claim(b, q1), /progress/);
+  for (const bad of ['nope', ['pack', 'games3', 'stake5k', 'win2k', 'bonus3', 'run', 'pick'].find((x) => !qa.some((y) => y.quest === x))!]) await assert.rejects(claim(a, bad), /quest/, bad);
+  await fill(a, q3);
+  r = (await claim(a, q3)).rows[0] as { energy: number; tokens: number }; assert.deepEqual([r.energy, r.tokens], [2, 2]); // third quest: a token
+  await fill(a, q2); await set(a, `energy = 3`);
+  r = (await claim(a, q2)).rows[0] as { energy: number; tokens: number }; assert.equal(r.energy, 3); // capped
+  assert.equal((await call(b, `select * from public.quest_claims`)).rows.length, 0);
+  assert.equal((await call(a, `select * from public.quest_claims`)).rows.length, 3);
+  // claims of another day do not count today
+  await db.query(`update public.quest_claims set day = day - 1`);
+  assert.ok((await quests(a)).every((x) => !x.claimed));
+  // progress only counts today
+  await db.exec(`update public.ledger set created_at = created_at - interval '2 days'; update public.pack_opens set created_at = created_at - interval '2 days'; update public.runs set finished_at = finished_at - interval '2 days'; update public.lucky_picks set picked_at = picked_at - interval '2 days'`);
+  assert.ok((await quests(a)).every((x) => x.progress === 0));
+
+  // lucky pick: 5 visible cards, one random card, new offer, energy, repeat safe
+  const offerOf = async (u: string) => (await call(u, `select * from public.my_lucky()`)).rows[0] as { id: string; cards: string[] };
+  const lc = await offerOf(c);
+  assert.equal(lc.cards.length, 5); assert.equal((await offerOf(c)).id, lc.id);
+  const rar = (await q<{ id: string; rarity: number }>(db, `select id, rarity from public.cards`));
+  const rOf = (id: string) => rar.find((x) => x.id === id)!.rarity;
+  assert.deepEqual(lc.cards.slice(0, 4).map(rOf), [0, 0, 1, 2]); assert.ok(rOf(lc.cards[4]) >= 1);
+  const pick = async (u: string, id: string, req: string | null = crypto.randomUUID()) => (await call(u, `select public.lucky_pick($1, $2) r`, [id, req])).rows[0].r as { card: string; slot: number; new: boolean; energy: number };
+  await set(c, `energy = 0`);
+  await assert.rejects(pick(c, lc.id), /energy/);
+  assert.equal(await invSum(c), 0);
+  await set(c, `energy = 1`);
+  await assert.rejects(pick(b, lc.id), /offer/); // someone else's offer
+  await assert.rejects(pick(c, crypto.randomUUID()), /offer/);
+  const rq = crypto.randomUUID();
+  const g1 = await pick(c, lc.id, rq);
+  assert.ok(g1.slot >= 1 && g1.slot <= 5 && lc.cards[g1.slot - 1] === g1.card); assert.equal(g1.new, true); assert.equal(g1.energy, 0);
+  assert.equal(await invSum(c), 1); assert.equal(await inv(c, g1.card), 1);
+  const ln = await offerOf(c); assert.notEqual(ln.id, lc.id); assert.equal(ln.cards.length, 5);
+  assert.equal((await q(db, `select 1 from public.lucky_picks where user_id = $1 and picked is null`, [c])).length, 1);
+  assert.deepEqual(await pick(c, lc.id, rq), g1); // same request id: same answer, nothing booked
+  assert.equal(await invSum(c), 1); assert.equal((await sup(c)).energy, 0);
+  await set(c, `energy = 3`);
+  await assert.rejects(pick(c, lc.id), /offer/); // the old offer is used up
+  // the server draws: 2000 picks, every position about 20 %
+  const d = await mk(); const hits = [0, 0, 0, 0, 0, 0];
+  for (let i = 0; i < 2000; i++) {
+    await set(d, `energy = 3`);
+    const o = await offerOf(d); hits[(await pick(d, o.id, null)).slot]++;
+  }
+  for (let i = 1; i <= 5; i++) assert.ok(Math.abs(hits[i] / 2000 - 0.2) <= 0.03, `slot ${i}: ${hits[i]}`);
+  assert.equal(await invSum(d), 2000);
+
+  // black market: same for everybody, new every day, 4 wares + swap deal
+  const today = async (u: string) => (await call(u, `select * from public.market_today()`)).rows as { slot: number; kind: string; card_id: string; rarity: number; credits: number | null; dust: number | null; swap_rarity: number | null; swap_n: number | null; bought: boolean }[];
+  const ta = await today(a);
+  assert.deepEqual(ta, await today(b)); assert.deepEqual(ta.map((x) => x.slot), [1, 2, 3, 4, 5]);
+  assert.deepEqual(ta.map((x) => x.kind), ['buy', 'buy', 'buy', 'buy', 'swap']);
+  assert.deepEqual(ta.slice(0, 3).map((x) => [x.rarity, x.credits, x.dust]), [[2, 15000, 560], [2, 15000, 560], [3, 60000, 2800]]);
+  assert.deepEqual([ta[4].rarity, ta[4].swap_rarity, ta[4].swap_n, ta[4].credits], [3, 2, 3, null]);
+  const days = new Set<string>(); let golds = 0;
+  for (let i = 0; i < 30; i++) {
+    const w = (await q<{ slot: number; card_id: string; rarity: number }>(db, `select slot, card_id, rarity from public.market_for(date '2026-03-01' + $1::int) order by slot`, [i]));
+    days.add(JSON.stringify(w));
+    assert.notEqual(w[0].card_id, w[1].card_id); assert.notEqual(w[3].card_id, w[2].card_id);
+    assert.deepEqual([w[0].rarity, w[1].rarity, w[2].rarity, w[4].rarity], [2, 2, 3, 3]);
+    const gold = (new Date('2026-03-01').getTime() / 864e5 + i - new Date('2026-01-01').getTime() / 864e5) % 3 === 0;
+    assert.equal(w[3].rarity, gold ? 4 : 3); if (gold) golds++;
+    for (const x of w) assert.equal(rOf(x.card_id), x.rarity);
+  }
+  assert.equal(golds, 10); assert.ok(days.size >= 28, `distinct days ${days.size}`);
+
+  // buying: credits (ledger), once a day per slot, too little money books nothing
+  const e = await mk(); await fund(e, 20000);
+  const buy = (u: string, slot: number, pay: string) => call(u, `select public.market_buy($1, $2) r`, [slot, pay]).then((x) => x.rows[0].r as { card: string; balance: number; dust: number });
+  const b0 = await bal(e);
+  const bg = await buy(e, 1, 'credits');
+  assert.equal(bg.card, ta[0].card_id); assert.equal(bg.balance, b0 - 15000); assert.equal(await bal(e), b0 - 15000); assert.equal(await inv(e, bg.card), 1);
+  assert.equal(Number((await one<{ d: string }>(db, `select delta::text d from public.ledger where user_id = $1 and reason = 'market'`, [e])).d), -15000);
+  await assert.rejects(buy(e, 1, 'credits'), /bought/); await assert.rejects(buy(e, 1, 'dust'), /bought/);
+  assert.equal(await bal(e), b0 - 15000); assert.equal(await inv(e, bg.card), 1);
+  assert.equal((await today(e))[0].bought, true); assert.equal((await today(a))[0].bought, false);
+  await assert.rejects(buy(e, 3, 'credits'), /funds/);
+  assert.equal(await bal(e), b0 - 15000); assert.equal((await q(db, `select 1 from public.market_buys where user_id = $1`, [e])).length, 1);
+  await set(e, `amount = 2799`);
+  await assert.rejects(buy(e, 3, 'dust'), /dust/);
+  assert.deepEqual([(await sup(e)).dust, (await q(db, `select 1 from public.market_buys where user_id = $1`, [e])).length], [2799, 1]);
+  await set(e, `amount = 2800`);
+  const bd = await buy(e, 3, 'dust');
+  assert.equal(bd.card, ta[2].card_id); assert.equal(bd.dust, 0); assert.equal((await sup(e)).dust, 0); assert.equal(await bal(e), b0 - 15000);
+  for (const [sl, pay] of [[0, 'credits'], [5, 'credits'], [6, 'credits'], [2, 'cash'], [2, 'credits;']] as [number, string][]) await assert.rejects(buy(e, sl, pay), /slot/, `${sl} ${pay}`);
+  await fund(a, 15000); const ba = await buy(a, 1, 'credits'); assert.equal(ba.card, bg.card); // each person once
+  await assert.rejects(buy(a, 1, 'credits'), /bought/);
+  assert.equal(await ledgerSum(e), await bal(e));
+  await assert.rejects(call(null, `select public.market_buy(1, 'credits')`), /permission denied/);
+
+  // swap deal: 3 duplicate holos for the full-art, nothing else counts
+  const swap = (u: string, cards: string[]) => call(u, `select public.market_swap(5, $1) r`, [cards]).then((x) => x.rows[0].r as { card: string });
+  const f = await mk(); const H = ['tank-phantom', 'tank-boss', 'arc-train'];
+  await assert.rejects(swap(f, [H[0], H[0], H[0]]), /cards/); // has nothing
+  await stock(f, H[0], 3); await stock(f, H[1], 1); await stock(f, H[2], 2); await stock(f, 'tank-hunter', 9); await stock(f, 'rank-hall', 9);
+  for (const bad of [[H[0], H[0], H[0]], [H[0], H[1], H[2]], [H[0], H[0]], [H[0], H[0], H[0], H[0]], ['tank-hunter', 'tank-hunter', 'tank-hunter'], ['rank-hall', 'rank-hall', 'rank-hall'], [H[0], H[0], 'nope'], []]) {
+    await assert.rejects(swap(f, bad), /cards/, bad.join());
+  }
+  await stock(f, H[0], 3); await assert.rejects(swap(f, [H[0], H[0], H[0]]), /cards/); // same card three times with qty 3: grouped, none would stay
+  await stock(f, H[0], 4, 1); await assert.rejects(swap(f, [H[0], H[0], H[0]]), /cards/); // one is reserved: only 2 free duplicates
+  await assert.rejects(call(f, `select public.market_swap(4, $1)`, [[H[0], H[0], H[0]]]), /slot/);
+  await assert.rejects(call(f, `select public.market_swap(null, $1)`, [[H[0], H[0], H[0]]]), /slot/);
+  await assert.rejects(call(f, `select public.market_swap(5, null)`), /cards/);
+  assert.equal(await inv(f, H[0]), 4); assert.equal(await inv(f, H[1]), 1); assert.equal((await q(db, `select 1 from public.market_buys where user_id = $1`, [f])).length, 0);
+  await stock(f, H[0], 4, 0); await stock(f, H[1], 3); await stock(f, H[2], 2);
+  const w5 = await swap(f, [H[0], H[1], H[2]]); // three different holos, one spare each
+  assert.equal(w5.card, ta[4].card_id); assert.deepEqual([await inv(f, H[0]), await inv(f, H[1]), await inv(f, H[2]), await inv(f, w5.card)], [3, 2, 1, 1]);
+  await assert.rejects(swap(f, [H[0], H[0], H[0]]), /bought/);
+  assert.deepEqual([await inv(f, H[0]), await inv(f, w5.card)], [3, 1]);
+  assert.equal((await today(f))[4].bought, true);
+  const g = await mk(); await stock(g, H[0], 4); assert.equal((await swap(g, [H[0], H[0], H[0]])).card, w5.card); assert.equal(await inv(g, H[0]), 1);
+
+  // already owning the offered full-art: owned, nothing is taken
+  const o = await mk(); await stock(o, H[0], 4); await stock(o, ta[4].card_id, 1);
+  await assert.rejects(swap(o, [H[0], H[0], H[0]]), /owned/);
+  assert.deepEqual([await inv(o, H[0]), await inv(o, ta[4].card_id)], [4, 1]); assert.equal((await q(db, `select 1 from public.market_buys where user_id = $1`, [o])).length, 0);
+  await stock(o, ta[4].card_id, 0); assert.equal((await swap(o, [H[0], H[0], H[0]])).card, ta[4].card_id); // qty 0 does not count as owned
+
+  // others' rows are invisible
+  for (const t of ['lucky_picks', 'market_buys', 'quest_claims']) assert.equal((await call(g, `select user_id from public.${t} where user_id <> $1`, [g])).rows.length, 0, t);
+  await assert.rejects(call(g, `select res from public.lucky_picks`), /permission denied/); // the stored result and request id are not readable
+  assert.equal((await call(g, `select * from public.dust where user_id <> $1`, [g])).rows.length, 0);
+  assert.equal((await call(g, `select * from public.dust`)).rows.length, 1);
 }
 
 console.log('sql checks passed');

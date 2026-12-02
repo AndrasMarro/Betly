@@ -6,6 +6,7 @@
   import { CARD_SET_1 } from '../lib/cardSet1';
   import { loadCollection, toCard } from '../lib/cards.svelte';
   import { trades, loadTrades, offerTrade, acceptTrade, declineTrade, cancelTrade, friendAlbum, myFree, type Item, type Trade } from '../lib/trades.svelte';
+  import CardNav from '../components/CardNav.svelte';
   import BetlyCard from '../components/BetlyCard.svelte';
 
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
@@ -101,11 +102,8 @@
 <section class="wrap pg">
   <div class="top">
     <h1>{L('Tausch', 'Trade')}</h1>
-    <div class="row">
-      <a class="btn" href="#/album">{L('Album', 'Album')}</a>
-      <a class="btn" href="#/packs">{L('Packs', 'Packs')}</a>
-    </div>
   </div>
+  <CardNav current="trades" />
 
   {#if !account.user}
     <p class="hint">{L('Melde dich an, um zu tauschen.', 'Sign in to trade.')}</p>

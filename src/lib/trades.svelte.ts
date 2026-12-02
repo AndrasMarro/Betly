@@ -20,13 +20,14 @@ const WHY: Record<string, [string, string]> = {
   self: ['Du kannst nicht mit dir selbst tauschen.', 'You cannot trade with yourself.'],
   friend: ['Nur mit Freunden möglich.', 'Only possible with friends.'],
   account: ['Tauschen geht nur mit Google-Konten ab 7 Tagen Alter (beide Seiten).', 'Trading needs Google accounts at least 7 days old (both sides).'],
-  items: ['Ungültige Kartenauswahl.', 'Invalid card selection.'],
-  limit: ['Limit erreicht (10 offene Angebote, 20 Tausche pro Tag).', 'Limit reached (10 open offers, 20 trades per day).'],
+  items: ['Ungültige Kartenauswahl (höchstens 5 Karten-Arten und 10 Karten pro Seite).', 'Invalid card selection (at most 5 kinds and 10 cards per side).'],
+  limit: ['Limit erreicht (10 offene Angebote).', 'Limit reached (10 open offers).'],
   qty: ['Nicht genug freie Exemplare, es wurde nichts getauscht.', 'Not enough free copies, nothing was traded.'],
   trade: ['Das ist nicht dein Tausch.', 'That is not your trade.'],
   state: ['Das Angebot ist nicht mehr offen.', 'This offer is no longer open.'],
   expired: ['Das Angebot ist abgelaufen.', 'This offer has expired.'],
   card: ['Unbekannte Karte.', 'Unknown card.'],
+  tokens: ['Keine Tauschmarke. Morgen gibt es eine neue, oder hol dir eine über die Tagesaufgaben.', 'No trade token. A new one comes tomorrow, or earn one with the daily quests.'],
 };
 const fail = (e: unknown): never => {
   const m = (e as { message?: string })?.message ?? '';

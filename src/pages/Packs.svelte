@@ -5,6 +5,8 @@
   import { CARD_SET_1, CARD_GROUPS } from '../lib/cardSet1';
   import { collection, loadCollection, openPack, toCard, PACKS, PITY_AT } from '../lib/cards.svelte';
   import BetlyCard from '../components/BetlyCard.svelte';
+  import { quests, loadQuests, claimQuest } from '../lib/market.svelte';
+  import CardNav from '../components/CardNav.svelte';
   import BoosterPack from '../components/BoosterPack.svelte';
   import type { SetCardDef } from '../lib/cardSet1';
 
@@ -30,6 +32,19 @@
   onDestroy(() => clearTimeout(timer));
 
   $effect(() => { if (account.user && !collection.loaded) loadCollection(); });
+  $effect(() => { if (account.user) loadQuests(); });
+  const QT: Record<string, [string, string]> = {
+    pack: ['1 Pack öffnen', 'Open 1 pack'], games3: ['In 3 verschiedenen Spielen setzen', 'Bet in 3 different games'],
+    stake5k: ['5 000 Credits einsetzen', 'Bet 5,000 credits'], win2k: ['2 000 Credits gewinnen', 'Win 2,000 credits'],
+    bonus3: ['3× Bonus abholen', 'Claim the bonus 3×'], run: ['Einen Ranglisten-Lauf beenden', 'Finish a leaderboard run'], pick: ['1 Glücksgriff machen', 'Make 1 lucky pick'],
+  };
+  let qbusy = $state(false);
+  async function claim(id: string) {
+    if (qbusy) return;
+    qbusy = true;
+    try { await claimQuest(id); } catch { /* message already shown */ }
+    if (alive) qbusy = false;
+  }
 
   const sel = $derived(PACKS.find((p) => p.id === pack)!);
   const left = $derived(Math.max(0, PITY_AT - collection.pity));
@@ -89,14 +104,8 @@
 {/snippet}
 
 <section class="wrap pg">
-  <div class="top">
-    <h1>{L('Kartenpacks', 'Card packs')}</h1>
-    <div class="row">
-      <span class="dust" title={L('Splitter', 'Shards')}>◈ {collection.dust}</span>
-      <a class="btn" href="#/album">{L('Album', 'Album')}</a>
-      <a class="btn" href="#/trades">{L('Tausch', 'Trade')}</a>
-    </div>
-  </div>
+  <div class="top"><h1>{L('Kartenpacks', 'Card packs')}</h1></div>
+  <CardNav current="packs" />
 
   {#if phase === 'shop'}
     <div class="tabs" role="tablist">
@@ -106,6 +115,21 @@
     </div>
 
     {#if view === 'packs'}
+      {#if account.user && quests.list.length}
+        <div class="quests">
+          <h2>{L('Tagesaufgaben', 'Daily quests')}</h2>
+          {#each quests.list as q}
+            <div class="q" class:fin={q.claimed}>
+              <div class="qt">
+                <span>{QT[q.quest] ? L(QT[q.quest][0], QT[q.quest][1]) : q.quest}</span>
+                <small class="mono">{Math.min(q.progress, q.goal)} / {q.goal} · {q.reward === 'energy' ? '+1 ⚡' : '+1 ⇄'}</small>
+                <span class="bar" role="progressbar" aria-valuemin="0" aria-valuemax={q.goal} aria-valuenow={Math.min(q.progress, q.goal)}><i style:width="{Math.min(100, q.progress / q.goal * 100)}%"></i></span>
+              </div>
+              <button class="btn" onclick={() => claim(q.quest)} disabled={qbusy || q.claimed || q.progress < q.goal}>{q.claimed ? L('Abgeholt', 'Claimed') : L('Abholen', 'Claim')}</button>
+            </div>
+          {/each}
+        </div>
+      {/if}
       {#if !account.user}
         <p class="hint">{L('Zum Kaufen und Sammeln musst du angemeldet sein (Konto oben rechts).', 'Sign in to buy and collect (account button, top right).')}</p>
       {/if}
@@ -248,8 +272,6 @@
   .pg { padding: 24px 20px 60px; background: var(--surface); border: 1px solid var(--line); border-radius: 20px; margin-block: 20px 48px; }
   .top { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
   h1 { margin: 0; font-size: 1.5rem; letter-spacing: -0.02em; }
-  .row { display: flex; gap: 10px; align-items: center; }
-  .dust { font-family: 'Geist Mono Variable', ui-monospace, monospace; padding: 8px 14px; border-radius: 999px; border: 1px solid var(--line-2); background: var(--bg-2); }
   .hint { color: var(--muted); margin: 14px 0 0; max-width: 68ch; }
   .tabs { display: flex; gap: 4px; margin-top: 18px; border-bottom: 1px solid var(--line); overflow-x: auto; overflow-y: hidden; }
   .tabs button { background: none; border: 0; border-bottom: 2px solid transparent; color: var(--muted); font: inherit; font-weight: 600; padding: 10px 16px; cursor: pointer; white-space: nowrap; margin-bottom: -1px; }
@@ -257,6 +279,14 @@
   .packs { display: flex; gap: 22px; flex-wrap: wrap; margin-top: 26px; }
   .pack { background: none; border: 2px solid transparent; border-radius: 16px; padding: 14px; color: inherit; cursor: pointer; display: block; font: inherit; }
   .pack.on { border-color: var(--accent); background: var(--surface-2); }
+  .quests { margin-top: 20px; display: grid; gap: 8px; max-width: 560px; }
+  .quests h2 { margin: 0; font-size: 1rem; }
+  .q { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 10px 12px; border: 1px solid var(--line-2); border-radius: 12px; background: var(--bg-2); }
+  .q.fin { opacity: .6; }
+  .qt { display: grid; gap: 4px; flex: 1; min-width: 0; }
+  .qt small { color: var(--muted); }
+  .bar { display: block; height: 6px; border-radius: 99px; background: var(--line); overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--accent); }
   .odds { margin-top: 20px; border-collapse: collapse; font-size: .88rem; }
   .odds caption { text-align: left; color: var(--muted); padding-bottom: 6px; }
   .odds th { text-align: left; padding: 4px 14px 4px 0; color: var(--muted); font-weight: 500; }
