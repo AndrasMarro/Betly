@@ -242,4 +242,78 @@ const top = (db: PGlite, uid: string | null, board: string, period = 'all') => a
   assert.equal((await top(db, a, 'tetris'))[0].score, 123);
 }
 
+// ---------- 004: Replay-Prüfung ----------
+{
+  const db = await fresh(); const a = await user(db), b = await user(db);
+  await db.exec(`update public.boards set verify = 'replay' where id in ('tetris', 'snake-daily')`);
+  const pending = async (uid: string, board: string, score: number) => {
+    const r = await start(db, uid, board); await age(db, r.id, 60);
+    assert.equal((await finish(db, uid, r.id, score)).status, 'pending');
+    return r.id;
+  };
+  const verify = (id: string, ok: boolean, score: number | null, reason: string | null = null) =>
+    as(db, 'service', async () => (await one<{ v: string }>(db, `select public.verify_run($1, $2, $3, $4) v`, [id, ok, score, reason])).v);
+  // pending runs are not on the list yet; a wrong user or a visitor may not verify
+  const r1 = await pending(a, 'tetris', 500);
+  assert.equal((await top(db, a, 'tetris')).length, 0);
+  await assert.rejects(as(db, a, () => db.query(`select public.verify_run($1, true, 500, null)`, [r1])), /permission denied/);
+  await assert.rejects(as(db, b, () => db.query(`select public.verify_run($1, true, 500, null)`, [r1])), /permission denied/);
+  await assert.rejects(as(db, null, () => db.query(`select public.verify_run($1, true, 500, null)`, [r1])), /permission denied/);
+  await assert.rejects(as(db, a, () => db.query(`select public.record_best($1)`, [r1])), /permission denied/);
+  await assert.rejects(as(db, 'service', () => db.query(`select public.verify_run(gen_random_uuid(), true, 1, null)`)), /run/);
+  // ok: verified, best score with the finish time (the check comes later)
+  await as(db, 'service', () => db.query(`update public.runs set finished_at = '2026-01-04T10:00:00Z' where id = $1`, [r1]));
+  assert.equal(await verify(r1, true, 500), 'verified');
+  const bs = await q<{ period: string; score: number; achieved_at: Date }>(db, `select period, score, achieved_at from public.best_scores where user_id = $1 order by period`, [a]);
+  assert.deepEqual(bs.map((x) => x.period), ['2026-W01', 'all']);
+  assert.ok(bs.every((x) => x.score === 500 && x.achieved_at.toISOString() === '2026-01-04T10:00:00.000Z'));
+  assert.equal((await top(db, a, 'tetris'))[0].score, 500);
+  // a second call changes nothing, not even with another verdict
+  assert.equal(await verify(r1, false, 1, 'x'), 'verified');
+  assert.equal((await one<{ reason: string | null }>(db, `select reason from public.runs where id = $1`, [r1])).reason, null);
+  assert.equal((await top(db, a, 'tetris'))[0].score, 500);
+  // wrong score: rejected 'score', no entry
+  const r2 = await pending(b, 'tetris', 900);
+  assert.equal(await verify(r2, true, 800), 'rejected');
+  assert.equal((await one<{ reason: string }>(db, `select reason from public.runs where id = $1`, [r2])).reason, 'score');
+  assert.equal((await top(db, a, 'tetris')).length, 1);
+  // not ok: the reason is kept
+  const r3 = await pending(b, 'tetris', 900);
+  assert.equal(await verify(r3, false, null, 'old version'), 'rejected');
+  assert.equal((await one<{ reason: string }>(db, `select reason from public.runs where id = $1`, [r3])).reason, 'old version');
+  // a worse verified run does not replace a better one; a daily board also gets the day key
+  const r4 = await pending(a, 'tetris', 300);
+  assert.equal(await verify(r4, true, 300), 'verified');
+  assert.equal((await top(db, a, 'tetris'))[0].score, 500);
+  const r5 = await pending(a, 'snake-daily', 10);
+  assert.equal(await verify(r5, true, 10), 'verified');
+  assert.equal((await q(db, `select 1 from public.best_scores where board = 'snake-daily'`)).length, 3);
+  // runs that are not pending stay as they are
+  const r6 = await play(db, b, 'snake', 7); void r6;
+  const open = await start(db, b, 'tetris');
+  assert.equal(await verify(open.id, true, 1), 'open');
+  const done = (await q<{ id: string }>(db, `select id from public.runs where board = 'snake'`))[0].id;
+  assert.equal(await verify(done, false, null, 'x'), 'verified');
+  // finish_run of a plausible board still ranks at once (week key from finished_at = now here)
+  assert.equal((await top(db, b, 'snake'))[0].score, 7);
+  assert.equal((await q(db, `select 1 from public.best_scores where board = 'snake' and period = public.week_key()`)).length, 1);
+}
+// set_app_version: only the service role
+{
+  const db = await fresh(); const a = await user(db);
+  await assert.rejects(as(db, a, () => db.query(`select public.set_app_version('9.9.9')`)), /permission denied/);
+  await assert.rejects(as(db, null, () => db.query(`select public.set_app_version('9.9.9')`)), /permission denied/);
+  await as(db, 'service', () => db.query(`select public.set_app_version('9.9.9')`));
+  await as(db, 'service', () => db.query(`select public.set_app_version('9.9.9')`));
+  assert.deepEqual(await q(db, `select v from public.app_version`), [{ v: '9.9.9' }]);
+  await assert.rejects(as(db, 'service', () => db.query(`select public.set_app_version(' ')`)), /version/);
+}
+// 004 can be run again at any time
+{
+  const db = await fresh(); const a = await user(db);
+  await play(db, a, 'tetris', 123);
+  await db.exec(readFileSync(new URL('004_verify.sql', dir), 'utf8'));
+  assert.equal((await top(db, a, 'tetris'))[0].score, 123);
+}
+
 console.log('sql checks passed');

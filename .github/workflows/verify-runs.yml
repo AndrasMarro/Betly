@@ -1,0 +1,37 @@
+name: Verify runs
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-runs
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    env:
+      SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+    steps:
+      - name: Skip without secret
+        if: env.SUPABASE_SERVICE_KEY == ''
+        run: echo "SUPABASE_SERVICE_KEY ist nicht gesetzt, Prüfung übersprungen."
+      - uses: actions/checkout@v4
+        if: env.SUPABASE_SERVICE_KEY != ''
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+      - uses: actions/setup-node@v4
+        if: env.SUPABASE_SERVICE_KEY != ''
+        with:
+          node-version: 22
+          cache: npm
+      - if: env.SUPABASE_SERVICE_KEY != ''
+        run: npm ci
+      - if: env.SUPABASE_SERVICE_KEY != ''
+        run: node --experimental-strip-types --no-warnings scripts/verify-runs.ts

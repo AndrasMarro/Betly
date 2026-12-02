@@ -24,8 +24,27 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+      - name: Tag v<version>
+        run: |
+          v="v$(node -p "require('./package.json').version")"
+          if [ "$v" != "v$(sed -n "s/.*VERSION = '\([^']*\)'.*/\1/p" src/lib/version.ts)" ]; then echo "package.json und src/lib/version.ts sind verschieden"; exit 1; fi
+          git fetch --tags --quiet
+          if git rev-parse -q --verify "refs/tags/$v" >/dev/null; then echo "Tag $v existiert schon"; else
+            git tag "$v" && git push origin "$v"
+          fi
       - uses: peaceiris/actions-gh-pages@v4
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           publish_dir: ./dist
           force_orphan: true
+      # after the upload: the old page keeps its runs until the new one is live
+      - name: Set app version in Supabase
+        env:
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          SUPABASE_URL: https://wcztqzznlunixrdpschq.supabase.co
+        run: |
+          if [ -z "$SUPABASE_SERVICE_KEY" ]; then echo "SUPABASE_SERVICE_KEY nicht gesetzt: übersprungen"; exit 0; fi
+          v="$(node -p "require('./package.json').version")"
+          curl --fail -sS -X POST "$SUPABASE_URL/rest/v1/rpc/set_app_version" \
+            -H "apikey: $SUPABASE_SERVICE_KEY" \
+            -H "Content-Type: application/json" -d "{\"p_v\":\"$v\"}"
