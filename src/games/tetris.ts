@@ -194,3 +194,42 @@ export function snapshot(g: Game) {
   if (!g.over) for (const [cx, cy] of cells(g.cur.k, g.cur.r)) { const y = g.cur.y + cy - HIDDEN; if (y >= 0) b[y * W + g.cur.x + cx] = colorOf(g.cur.k); }
   return b.join('');
 }
+
+// ---------- controls in fixed ticks (1/60 s) ----------
+export type Key = 'left' | 'right' | 'down' | 'cw' | 'ccw' | 'drop' | 'hold';
+export type Input = { k: Key; up?: boolean; touch?: boolean }; // up = released
+type Held = { t0: number; touch: boolean; next: number };
+export type Ctl = { t: number; gravT: number; held: Partial<Record<'left' | 'right' | 'down', Held>> };
+export const newCtl = (): Ctl => ({ t: 0, gravT: 0, held: {} });
+const DAS = 9, ARR = 3, SOFT_HOLD = 8, SOFT_GAP = 3, T_DAS = 11, T_ARR = 4; // ticks
+
+/** One tick: apply the inputs, auto-repeat held keys, then gravity. */
+export function tick(g: Game, c: Ctl, inputs: Input[], on: { lock?(): void; rotate?(): void; hold?(): void } = {}) {
+  if (g.over) return;
+  c.t++;
+  const soft = () => { if (step(g)) on.lock?.(); else g.score += 1; c.gravT = c.t; };
+  for (const i of inputs) {
+    if (g.over) return;
+    if (!i.up) for (const k of ['left', 'right'] as const) { const h = c.held[k]; if (h) h.next = c.t + (h.touch ? T_DAS : DAS); } // every press delays the running repeat, like before
+    if (i.k === 'left' || i.k === 'right' || i.k === 'down') {
+      if (i.up) { delete c.held[i.k]; continue; }
+      const touch = !!i.touch;
+      c.held[i.k] = { t0: c.t, touch, next: c.t + (touch ? T_DAS : DAS) };
+      if (i.k === 'down') soft(); else move(g, i.k === 'left' ? -1 : 1);
+    } else if (i.up) continue;
+    else if (i.k === 'cw' || i.k === 'ccw') { if (rotate(g, i.k === 'cw' ? 1 : -1)) on.rotate?.(); }
+    else if (i.k === 'drop') { hardDrop(g); c.gravT = c.t; on.lock?.(); }
+    else if (holdPiece(g)) on.hold?.();
+  }
+  if (g.over) return;
+  const side = c.held.left ? 'left' : c.held.right ? 'right' : null;
+  const sh = side && c.held[side];
+  if (sh && c.t >= sh.next) { move(g, side === 'left' ? -1 : 1); sh.next = c.t + (sh.touch ? T_ARR : ARR); }
+  const d = c.held.down;
+  if (d) {
+    if (d.touch) { if (c.t >= d.next) { soft(); d.next = c.t + T_ARR; } }
+    else if (c.t - d.t0 >= SOFT_HOLD && c.t - c.gravT >= SOFT_GAP) soft();
+  }
+  if (g.over) return;
+  if ((c.t - c.gravT) * 1000 >= speed(g.level) * 60) { c.gravT = c.t; if (step(g)) on.lock?.(); }
+}

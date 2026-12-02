@@ -2,7 +2,8 @@
   import FullscreenButton, { fs } from '../components/FullscreenButton.svelte';
   import { onDestroy, onMount } from 'svelte';
   import { fly } from 'svelte/transition';
-  import { newWorld, ensure, update, hit, logAt, blocked, warning, multAt, coinShare, COLS, MIN_STAKE, MAX_STAKE, BONUS_EVERY, BONUS, HOP_UP, BREAK, SINK, type World, type Lane, type Item } from '../games/crossy';
+  import { newRun, tick as engineTick, ensure, warning, multAt, coinShare, COLS, MIN_STAKE, MAX_STAKE, BONUS_EVERY, BONUS, HOP_UP, type Run as CRun, type CInput, type Ev, type Dir } from '../games/crossy';
+  import { fixedStep } from '../games/fixedStep';
   import HowTo from '../components/HowTo.svelte';
   import { settle, stake as takeStake, wallet, skillRoom, settings, fmt } from '../lib/state.svelte';
   import { isDaily as daily } from '../lib/daily';
@@ -14,7 +15,6 @@
   import { startRun, submitRun, type Run, type Outcome } from '../lib/ranks.svelte';
   import { rng } from '../lib/daily';
   import { art, coinShape, drawGround, drawRow, drawDuck as paintDuck } from '../games/crossyDraw';
-  type Dir = 'up' | 'down' | 'left' | 'right';
 
   let best = $state(+(localStorage.getItem('betly:crossy') || 0));
   let runBest = 0, recordPaid = false; // the record at the start of this run; its line pays a coin once
@@ -26,31 +26,62 @@
   let betAmt = $state(50);
   let staked = $state(0);
   let coinsGot = $state(0);
-  let lastLog: Item | null = null;
-  let run: Run | null = null; // ranked run: its seed builds the world
+  let ranked: Run | null = null; // ranked run: its seed builds the world
   let starting = $state(false); // waiting for the server's seed after the first key
   let rres = $state<Outcome>(null);
   let rec = $state(false);
   let flash = $state<{ text: string; id: number; big?: boolean } | null>(null);
   const mult = $derived(multAt(score));
 
-  let world: World;
-  const P = { x: 5, row: 0, fromX: 5, fromRow: 0, hop: 1, face: 'up' as Dir, onLog: false, deadT: 0 };
-  let cam = 0, camMin = 0, shake = 0, runT = 0;
-  let queued: Dir | null = null;
+  let run: CRun; // player + world, advanced in fixed ticks
+  let deadT = 0;
+  let cam = 0, shake = 0; // cam: drawn (interpolated) camera
   type Bit = { x: number; y: number; vx: number; vy: number; life: number; c: string };
   let bits: Bit[] = [];
+  const stepper = fixedStep<CInput>((ins) => engineTick(run, ins, onEv));
 
   function reset(rnd: () => number = Math.random) {
-    world = newWorld(rnd);
-    Object.assign(P, { x: 5, row: 2, fromX: 5, fromRow: 2, hop: 1, face: 'up', onLog: false, deadT: 0 });
-    cam = 0; camMin = 0; shake = 0; runT = 0; bits = []; queued = null;
+    run = newRun(rnd);
+    cam = 0; shake = 0; deadT = 0; bits = [];
     score = 0; cause = ''; reward = 0; staked = 0; coinsGot = 0; flash = null;
     runBest = best; recordPaid = false;
   }
   reset();
 
-  function move(d: Dir) {
+  /** The engine reports what happened in a tick; the page reacts with sound, money and particles. */
+  function onEv(e: Ev) {
+    if (e.k === 'hop') sfx('hop');
+    else if (e.k === 'bump') bump();
+    else if (e.k === 'weak') sfx('tick');
+    else if (e.k === 'coin') {
+      const amt = Math.round(staked * coinShare(e.row) * 100) / 100;
+      coinsGot += amt;
+      sfx('cash');
+      show('+' + fmt(amt));
+      for (let i = 0; i < 14; i++) bits.push({ x: run.x + 0.5, y: run.row + 0.5, vx: (Math.random() - 0.5) * 5, vy: 2 + Math.random() * 5, life: 0.5 + Math.random() * 0.4, c: '#ffd23f' });
+    } else if (e.k === 'score') {
+      score = e.score;
+      if (score % BONUS_EVERY === 0) {
+        const pct = Math.round((HOP_UP ** (score / BONUS_EVERY) - 1) * 100);
+        show(L('Reihe ' + score + ' · ×' + BONUS + ' · +' + pct + ' % pro Hop', 'Row ' + score + ' · ×' + BONUS + ' · +' + pct + ' % per hop'), true);
+        sfx('big');
+      }
+      // passing the old record pays a record coin (10 % of the stake) once per run
+      if (runBest > 0 && score === runBest + 1 && !recordPaid) {
+        recordPaid = true;
+        const amt = Math.round(staked * 0.1 * 100) / 100;
+        coinsGot += amt;
+        show(L('Neuer Rekord! +', 'New record! +') + fmt(amt), true);
+        sfx('cash');
+        for (let i = 0; i < 20; i++) bits.push({ x: run.x + 0.5, y: run.row + 0.5, vx: (Math.random() - 0.5) * 6, vy: 2 + Math.random() * 6, life: 0.6 + Math.random() * 0.5, c: '#ffd23f' });
+      }
+    } else if (e.cause === 'cash') cashOut();
+    else die(e.cause);
+  }
+
+  let alive = true;
+  /** A direction: in 'ready' it starts the run (stake, ranked seed), in 'play' it goes to the stepper. */
+  function move(d: Dir, at = performance.now()) {
     if (phase === 'dead') return;
     if (phase === 'ready') {
       // every run is played for credits: no stake, no reward
@@ -60,40 +91,27 @@
       starting = true;
       startRun('crossy').then((r) => {
         starting = false;
-        if (phase !== 'ready' || amt > wallet.balance) return;
-        run = r; rres = null; rec = false;
+        if (!alive || phase !== 'ready' || amt > wallet.balance) return;
+        ranked = r; rres = null; rec = false;
         if (r) reset(rng(r.seed));
         staked = amt;
         takeStake(amt);
         phase = 'play';
-        move(d);
+        run.phase = 'play';
+        stepper.rebase(performance.now());
+        stepper.push(performance.now(), d);
       });
       return;
     }
-    if (P.hop < 1) { queued = d; return; }
-    P.face = d;
-    let tx = P.x, tr = P.row;
-    if (d === 'up') tr++;
-    if (d === 'down') tr--;
-    if (d === 'left') tx--;
-    if (d === 'right') tx++;
-    ensure(world, tr + 30);
-    const target = world.lanes[tr];
-    // land on whole cells except on rivers, where you keep riding your offset
-    if ((d === 'up' || d === 'down') && (target?.type !== 'river' || target.pads)) tx = Math.round(tx);
-    // hopping forward or back from a log near the edge pulls you back onto the board instead of blocking
-    if (d === 'up' || d === 'down') tx = Math.max(-0.3, Math.min(COLS - 0.7, tx));
-    if (tr < 0 || tx < -0.3 || tx > COLS - 0.7 || blocked(target, Math.round(tx)) || tr < Math.floor(cam) - 1) { bump(); return; }
-    P.fromX = P.x; P.fromRow = P.row; P.x = tx; P.row = tr; P.hop = 0; P.onLog = false;
-    sfx('hop');
+    stepper.push(at, d);
   }
   function bump() { shake = Math.max(shake, 0.12); }
 
-  function die(c: typeof cause) {
+  function die(c: Exclude<typeof cause, ''>) {
     if (phase !== 'play') return;
     phase = 'dead';
     cause = c;
-    P.deadT = 0;
+    deadT = 0;
     shake = 0.45;
     sfx(c === 'water' ? 'bounce' : c === 'train' ? 'boom' : 'splat');
     if (c === 'water') burst('#bfe8ff', 18);
@@ -104,12 +122,14 @@
     finish();
     if (score > best) { best = score; localStorage.setItem('betly:crossy', String(best)); }
   }
+  /** Button/Enter: only with a stake; the engine pays out at the tick's multiplier. */
+  function cash(at = performance.now()) { if (phase === 'play' && staked) stepper.push(at, 'cash'); }
   function cashOut() {
-    if (phase !== 'play' || !staked || P.hop < 1) return;
+    if (phase !== 'play' || !staked) return;
     phase = 'dead';
     cause = 'cash';
-    P.deadT = 0;
-    const win = Math.round(staked * mult * 100) / 100;
+    deadT = 0;
+    const win = Math.round(staked * multAt(run.score) * 100) / 100;
     settle(win + coinsGot, win + coinsGot, true);
     reward = win + coinsGot;
     sfx('cash');
@@ -118,21 +138,21 @@
   }
   function finish() {
     rec = score > best;
-    const rn = run; run = null;
+    const rn = ranked; ranked = null;
     submitRun(rn, score, (o) => (rres = o));
   }
   function show(text: string, big = false) { flash = { text, id: performance.now(), big }; }
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
   function burst(c: string, n: number) {
-    for (let i = 0; i < n; i++) bits.push({ x: P.x + 0.5, y: P.row + 0.5, vx: (Math.random() - 0.5) * 6, vy: Math.random() * 6, life: 0.6 + Math.random() * 0.5, c });
+    for (let i = 0; i < n; i++) bits.push({ x: run.x + 0.5, y: run.row + 0.5, vx: (Math.random() - 0.5) * 6, vy: Math.random() * 6, life: 0.6 + Math.random() * 0.5, c });
   }
 
   const KEYS: Record<string, Dir> = { ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down', ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right' };
   function key(e: KeyboardEvent) {
     if ((e.target as HTMLElement).closest('input, select, textarea')) return;
-    if (KEYS[e.code]) { e.preventDefault(); if (!e.repeat) move(KEYS[e.code]); return; }
-    if (e.code === 'Enter' && phase === 'play' && staked) { e.preventDefault(); cashOut(); return; }
-    if ((e.code === 'Space' || e.code === 'Enter') && phase === 'dead' && P.deadT > 0.6) { e.preventDefault(); reset(); phase = 'ready'; }
+    if (KEYS[e.code]) { e.preventDefault(); if (!e.repeat) move(KEYS[e.code], e.timeStamp); return; }
+    if (e.code === 'Enter' && phase === 'play' && staked) { e.preventDefault(); if (!e.repeat) cash(e.timeStamp); return; }
+    if ((e.code === 'Space' || e.code === 'Enter') && phase === 'dead' && deadT > 0.6) { e.preventDefault(); reset(); phase = 'ready'; }
     else if (e.code === 'Space') e.preventDefault();
   }
   let touch: { x: number; y: number } | null = null;
@@ -141,7 +161,7 @@
     if (!touch) return;
     const dx = e.clientX - touch.x, dy = e.clientY - touch.y;
     touch = null;
-    if (phase === 'dead') { if (P.deadT > 0.6) { reset(); phase = 'ready'; } return; }
+    if (phase === 'dead') { if (deadT > 0.6) { reset(); phase = 'ready'; } return; }
     if (Math.max(Math.abs(dx), Math.abs(dy)) < 20) return move('up'); // tap = hop forward
     move(Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : dy > 0 ? 'down' : 'up');
   }
@@ -169,7 +189,7 @@
     raf = requestAnimationFrame(loop);
     return () => ro.disconnect();
   });
-  onDestroy(() => cancelAnimationFrame(raf));
+  onDestroy(() => { alive = false; cancelAnimationFrame(raf); });
 
   function loop(now: number) {
     const dt = Math.min(0.05, (now - last) / 1000);
@@ -177,92 +197,26 @@
     clock += dt;
     art.clock = clock;
     const rows = Math.ceil(H / (W / COLS)) + 2;
-    // the whole world speeds up the longer you survive
-    const pace = Math.min(2, 1 + runT / 70);
-    update(world, dt, Math.floor(cam) - 2, Math.floor(cam) + rows, pace);
-    if (P.hop < 1) {
-      P.hop = Math.min(1, P.hop + dt / 0.11);
-      if (P.hop === 1) {
-        land();
-        if (queued) { const q = queued; queued = null; move(q); }
-      }
-    }
-    if (phase === 'play') {
-      runT += dt;
-      const lane = world.lanes[P.row];
-      if (P.onLog && lane.type === 'river') {
-        P.x += lane.dir * lane.speed * pace * dt;
-        P.fromX = P.x;
-        const it = logAt(lane, P.x);
-        if (P.x < -0.55 || P.x > COLS - 0.45) die('water'); // only once the duck's middle leaves the screen
-        else if (!it) die(lastLog?.gone ? 'log' : 'water');
-        else { if (it.weak && it.breakT === undefined) { it.breakT = 0; sfx('tick'); } lastLog = it; }
-      }
-      // collisions use where the duck visibly is, not where it is heading
-      const vx = P.fromX + (P.x - P.fromX) * P.hop;
-      const here = world.lanes[P.hop < 0.5 ? P.fromRow : P.row];
-      if (here && hit(here, vx)) die(here.type === 'rail' ? 'train' : 'car');
-      // the screen keeps creeping forward, faster over time; fall behind and the eagle takes you
-      const pressure = Math.min(1.1, 0.25 + runT / 240 + score / 400);
-      camMin += pressure * dt;
-      if (P.row < camMin - 0.6) die('eagle');
+    // the logic runs in fixed ticks; dt below is only for looks and sounds
+    const alpha = stepper.run(now);
+    art.alpha = alpha;
+    cam = run.prev.cam + (run.cam - run.prev.cam) * alpha;
+    if (run.phase === 'play') {
       // train warnings for rails on screen
       warnTick -= dt;
       if (warnTick <= 0) {
         for (let r = Math.floor(cam); r < cam + rows; r++) {
-          const l = world.lanes[r];
+          const l = run.w.lanes[r];
           if (l && warning(l) && !l.train) { sfx('tick'); warnTick = 0.28; break; }
         }
       }
     }
-    if (phase === 'dead') P.deadT += dt;
-    const target = Math.max(camMin, P.row - 3);
-    cam += (target - cam) * Math.min(1, dt * 6);
-    camMin = Math.max(camMin, cam - 0.01);
+    if (phase === 'dead') deadT += dt;
     shake = Math.max(0, shake - dt);
     for (const b of bits) { b.x += b.vx * dt; b.y += b.vy * dt; b.vy -= 12 * dt; b.life -= dt; }
     bits = bits.filter((b) => b.life > 0);
     draw(rows);
     raf = requestAnimationFrame(loop);
-  }
-
-  function land() {
-    if (phase !== 'play') return;
-    const lane = world.lanes[P.row];
-    if (lane.type === 'river') {
-      const log = logAt(lane, P.x);
-      if (!log) { die('water'); return; }
-      // a near miss at the end of a log counts: step the duck fully onto it
-      P.x = P.fromX = Math.max(log.x - 0.1, Math.min(log.x + log.len - 0.9, P.x));
-      if (log.weak && log.breakT === undefined) { log.breakT = 0; sfx('tick'); }
-      lastLog = log;
-      P.onLog = true;
-    }
-    if (lane.coin !== null && lane.type !== 'river' && Math.round(P.x) === lane.coin) {
-      lane.coin = null;
-      const amt = Math.round(staked * coinShare(P.row) * 100) / 100;
-      coinsGot += amt;
-      sfx('cash');
-      show('+' + fmt(amt));
-      for (let i = 0; i < 14; i++) bits.push({ x: P.x + 0.5, y: P.row + 0.5, vx: (Math.random() - 0.5) * 5, vy: 2 + Math.random() * 5, life: 0.5 + Math.random() * 0.4, c: '#ffd23f' });
-    }
-    if (P.row - 2 > score) {
-      score = P.row - 2;
-      if (score % BONUS_EVERY === 0) {
-        const pct = Math.round((HOP_UP ** (score / BONUS_EVERY) - 1) * 100);
-        show(L('Reihe ' + score + ' · ×' + BONUS + ' · +' + pct + ' % pro Hop', 'Row ' + score + ' · ×' + BONUS + ' · +' + pct + ' % per hop'), true);
-        sfx('big');
-      }
-      // passing the old record pays a record coin (10 % of the stake) once per run
-      if (runBest > 0 && score === runBest + 1 && !recordPaid) {
-        recordPaid = true;
-        const amt = Math.round(staked * 0.1 * 100) / 100;
-        coinsGot += amt;
-        show(L('Neuer Rekord! +', 'New record! +') + fmt(amt), true);
-        sfx('cash');
-        for (let i = 0; i < 20; i++) bits.push({ x: P.x + 0.5, y: P.row + 0.5, vx: (Math.random() - 0.5) * 6, vy: 2 + Math.random() * 6, life: 0.6 + Math.random() * 0.5, c: '#ffd23f' });
-      }
-    }
   }
 
   // ---------- drawing: oblique voxel look ----------
@@ -276,24 +230,27 @@
     ctx.translate(sx, sy);
     const Y = (row: number) => H - (row - cam + 1) * C; // top of a row's footprint
     const lo = Math.floor(cam) - 2, hi = Math.floor(cam) + rows;
-    ensure(world, hi + 2);
     // ground
     for (let r = hi; r >= lo; r--) {
-      const l = world.lanes[r], y = Y(r);
+      const l = run.w.lanes[r], y = Y(r);
       if (!l) { ctx.fillStyle = '#6fbf4a'; ctx.fillRect(0, y, W, C + 1); continue; }
-      drawGround(ctx, l, r, y, W, C, world.lanes[r + 1]?.type === 'road');
+      drawGround(ctx, l, r, y, W, C, run.w.lanes[r + 1]?.type === 'road');
     }
     // objects, far rows first so nearer things overlap them; the duck is drawn with its row
-    const vx = P.fromX + (P.x - P.fromX) * P.hop;
-    const vrow = P.fromRow + (P.row - P.fromRow) * P.hop;
+    // duck: lerp from the last tick, but not across a new row or a new hop
+    const pv = run.prev, a = art.alpha, smooth = pv.row === run.row && run.hop >= pv.hop;
+    const hop = smooth ? pv.hop + (run.hop - pv.hop) * a : run.hop;
+    const cur = run.fromX + (run.x - run.fromX) * run.hop, old = pv.fromX + (pv.x - pv.fromX) * pv.hop;
+    const vx = smooth ? old + (cur - old) * a : cur;
+    const vrow = run.fromRow + (run.row - run.fromRow) * hop;
     for (let r = hi; r >= lo; r--) {
-      const l = world.lanes[r];
+      const l = run.w.lanes[r];
       if (!l) continue;
       const y = Y(r);
       // your record from earlier runs: a dashed golden line with a trophy coin
       if (runBest > 0 && r === runBest + 2) drawRecord(ctx, y, C, recordPaid);
       drawRow(ctx, l, r, y, C);
-      if (Math.round(vrow) === r) drawDuck(ctx, vx, vrow, C, Y);
+      if (Math.round(vrow) === r) drawDuck(ctx, vx, vrow, hop, C, Y);
     }
     for (const b of bits) { ctx.globalAlpha = Math.max(0, b.life * 1.6); ctx.fillStyle = b.c; ctx.fillRect(b.x * C - 3, Y(b.y) - 3, 6, 6); }
     ctx.globalAlpha = 1;
@@ -316,29 +273,29 @@
     if (!taken) coinShape(ctx, W / 2, y + C * 0.5 + Math.sin(clock * 3) * C * 0.05, C * 0.6, 1);
     ctx.restore();
   }
-  function drawDuck(ctx: CanvasRenderingContext2D, vx: number, vrow: number, C: number, Y: (r: number) => number) {
+  function drawDuck(ctx: CanvasRenderingContext2D, vx: number, vrow: number, hop: number, C: number, Y: (r: number) => number) {
     const cx = vx * C + C / 2, base = Y(vrow) + C * 0.8;
-    const lift = P.hop < 1 ? Math.sin(P.hop * Math.PI) * C * 0.4 : 0;
+    const lift = hop < 1 ? Math.sin(hop * Math.PI) * C * 0.4 : 0;
     let sxk = 1, syk = 1, alpha = 1;
     if (phase === 'dead') {
       if (cause === 'car' || cause === 'train') { syk = 0.25; sxk = 1.5; }
-      if (cause === 'water') { alpha = Math.max(0, 1 - P.deadT * 1.6); syk = Math.max(0.2, 1 - P.deadT); }
-      if (cause === 'eagle') { alpha = Math.max(0, 1 - P.deadT * 1.2); }
-    } else if (P.hop < 1) { syk = 1 + Math.sin(P.hop * Math.PI) * 0.12; sxk = 1 - Math.sin(P.hop * Math.PI) * 0.08; }
+      if (cause === 'water') { alpha = Math.max(0, 1 - deadT * 1.6); syk = Math.max(0.2, 1 - deadT); }
+      if (cause === 'eagle') { alpha = Math.max(0, 1 - deadT * 1.2); }
+    } else if (hop < 1) { syk = 1 + Math.sin(hop * Math.PI) * 0.12; sxk = 1 - Math.sin(hop * Math.PI) * 0.08; }
     // a soft contact shadow under the feet that shrinks while airborne
-    const air = P.hop < 1 ? Math.sin(P.hop * Math.PI) : 0;
+    const air = hop < 1 ? Math.sin(hop * Math.PI) : 0;
     ctx.fillStyle = `rgba(0,0,0,${0.32 - air * 0.14})`;
     ctx.beginPath(); ctx.ellipse(cx, base - C * 0.06, C * 0.2 * (1 - air * 0.35), C * 0.07 * (1 - air * 0.35), 0, 0, 7); ctx.fill();
     // squash and stretch around the feet
     ctx.save();
     ctx.globalAlpha = alpha;
     ctx.translate(cx, base - lift); ctx.scale(sxk, syk); ctx.translate(-cx, -base);
-    paintDuck(ctx, cx, base, C, P.face);
+    paintDuck(ctx, cx, base, C, run.face);
     ctx.restore();
   }
 
   const isDaily = daily('crossy');
-  if (import.meta.env.DEV) (window as any).__cr = { jump(r: number) { ensure(world, r + 40); P.row = P.fromRow = r; cam = camMin = r - 3; for (const l of world.lanes) if (l.type === 'rail') l.t = 1; }, world: () => world };
+  if (import.meta.env.DEV) (window as any).__cr = { jump(r: number) { ensure(run.w, r + 40); run.row = run.fromRow = r; run.cam = run.camMin = r - 3; for (const l of run.w.lanes) if (l.type === 'rail') l.t = 1; }, world: () => run.w };
 </script>
 
 <svelte:window onkeydown={key} />
@@ -362,7 +319,7 @@
     {#if phase === 'play' && staked}
       <span class="m"><span class="eyebrow">×</span><strong class="mono">{mult.toFixed(2)}</strong></span>
       <span class="m"><span class="eyebrow">{t('cr.next')}</span><strong class="mono">{BONUS_EVERY - (score % BONUS_EVERY)}</strong></span>
-      <button class="btn primary cash" onclick={cashOut}>{t('a.cashout')} <span class="mono">{fmt(Math.round(staked * mult * 100) / 100)}</span>{#if !coarse}<kbd>Enter</kbd>{/if}</button>
+      <button class="btn primary cash" onclick={() => cash()}>{t('a.cashout')} <span class="mono">{fmt(Math.round(staked * mult * 100) / 100)}</span>{#if !coarse}<kbd>Enter</kbd>{/if}</button>
     {:else if phase !== 'play'}
       <span class="lbl">{t('a.bet')}</span>
       <div class="amts" role="radiogroup">

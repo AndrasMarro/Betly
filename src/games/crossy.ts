@@ -1,10 +1,11 @@
 // Retro Crossy Run: endless lane world, pure logic. Rows count forward from 0, columns 0..COLS-1.
+import { TICK_S } from './fixedStep.ts';
 export const COLS = 11;
 export const MIN_STAKE = 10, MAX_STAKE = 500;
 export const BONUS_EVERY = 50, BONUS = 1.3, MAX_MULT = 50;
 const SPAN = COLS + 8; // items wrap within [-4, COLS + 4)
 /** weak: a cracked log that breaks once you step on it (breakT counts up from that moment). */
-export type Item = { x: number; len: number; c: number; weak?: boolean; breakT?: number; gone?: boolean };
+export type Item = { x: number; len: number; c: number; weak?: boolean; breakT?: number; gone?: boolean; px?: number /* x one tick ago, for drawing */ };
 export type Blocker = 'tree' | 'rock' | 'bush' | 'stump' | 'crate' | 'shop' | 'fence' | 'barrier' | 'pine' | 'hay' | 'boulder' | 'lamp' | 'house' | 'house2'; // house2: right half of a house
 export type Decor = 'flowers' | 'flower1' | 'flowers2' | 'mushroom' | 'tuft' | 'grass' | 'fern' | 'pebble1' | 'pebble2' | 'cone' | 'sign' | 'hydrant';
 export type LaneType = 'grass' | 'road' | 'river' | 'rail';
@@ -110,6 +111,7 @@ export function update(w: World, dt: number, from: number, to: number, pace = 1)
     const l = w.lanes[r];
     for (const it of l.items) {
       if (it.breakT !== undefined) { it.breakT += dt; if (it.breakT >= BREAK) it.gone = true; }
+      it.px = it.x;
       it.x += l.dir * l.speed * pace * dt;
       if (l.dir > 0 && it.x > COLS + 4) it.x -= SPAN;
       if (l.dir < 0 && it.x + it.len < -4) it.x += SPAN;
@@ -117,6 +119,7 @@ export function update(w: World, dt: number, from: number, to: number, pace = 1)
     if (l.items.some((it) => (it.breakT ?? 0) >= SINK)) l.items = l.items.filter((it) => (it.breakT ?? 0) < SINK);
     if (l.type === 'rail') {
       if (l.train) {
+        l.train.px = l.train.x;
         l.train.x += l.dir * TRAIN_SPEED * dt;
         if (l.train.x > COLS + 6 || l.train.x + l.train.len < -6) { l.train = null; l.t = 3 + w.rand() * 5; }
       } else if ((l.t -= dt) <= 0) {
@@ -135,6 +138,111 @@ export const hit = (l: Lane, px: number) => (l.type === 'road' && l.items.some((
 // generous ends: the duck's middle may hang 0.3 past either end of the log
 export const logAt = (l: Lane, px: number) => l.items.find((it) => !it.gone && it.x - 0.3 <= px + 0.5 && it.x + it.len + 0.3 >= px + 0.5);
 export const blocked = (l: Lane | undefined, col: number) => !!l && l.type === 'grass' && l.trees.includes(col);
+
+/** Drawing position of an item between the last and the current tick (a = 0..1); wraps and jumps are not interpolated. */
+export const lerpX = (it: Item, a: number) => it.px === undefined || Math.abs(it.x - it.px) > 2 ? it.x : it.px + (it.x - it.px) * a;
+
+// ---------- the run (player + world) in fixed ticks ----------
+export type Dir = 'up' | 'down' | 'left' | 'right';
+export type Cause = 'car' | 'water' | 'train' | 'eagle' | 'log' | 'cash';
+export type CInput = Dir | 'cash';
+export type Ev = { k: 'hop' } | { k: 'bump' } | { k: 'weak' } | { k: 'coin'; row: number } | { k: 'score'; score: number } | { k: 'end'; cause: Cause };
+export const VIEW_ROWS = 16; // fixed update range above the camera, independent of the screen height
+export type Run = {
+  w: World; phase: 'ready' | 'play' | 'dead';
+  x: number; row: number; fromX: number; fromRow: number; hop: number; face: Dir; onLog: boolean;
+  cam: number; camMin: number; runT: number; score: number; queued: Dir | null; lastLog: Item | null;
+  prev: { x: number; fromX: number; hop: number; cam: number; row: number }; // state one tick ago, for drawing
+};
+export function newRun(rand: () => number): Run {
+  return { w: newWorld(rand), phase: 'ready', x: 5, row: 2, fromX: 5, fromRow: 2, hop: 1, face: 'up', onLog: false, cam: 0, camMin: 0, runT: 0, score: 0, queued: null, lastLog: null, prev: { x: 5, fromX: 5, hop: 1, cam: 0, row: 2 } };
+}
+
+function die(r: Run, c: Cause, on?: (e: Ev) => void) {
+  if (r.phase !== 'play') return;
+  r.phase = 'dead';
+  on?.({ k: 'end', cause: c });
+}
+function move(r: Run, d: Dir, on?: (e: Ev) => void) {
+  if (r.phase !== 'play') return;
+  if (r.hop < 1) { r.queued = d; return; }
+  r.face = d;
+  let tx = r.x, tr = r.row;
+  if (d === 'up') tr++;
+  if (d === 'down') tr--;
+  if (d === 'left') tx--;
+  if (d === 'right') tx++;
+  ensure(r.w, tr + 30);
+  const target = r.w.lanes[tr];
+  // land on whole cells except on rivers, where you keep riding your offset
+  if ((d === 'up' || d === 'down') && (target?.type !== 'river' || target.pads)) tx = Math.round(tx);
+  // hopping forward or back from a log near the edge pulls you back onto the board instead of blocking
+  if (d === 'up' || d === 'down') tx = Math.max(-0.3, Math.min(COLS - 0.7, tx));
+  if (tr < 0 || tx < -0.3 || tx > COLS - 0.7 || blocked(target, Math.round(tx)) || tr < Math.floor(r.cam) - 1) { on?.({ k: 'bump' }); return; }
+  r.fromX = r.x; r.fromRow = r.row; r.x = tx; r.row = tr; r.hop = 0; r.onLog = false;
+  on?.({ k: 'hop' });
+}
+function land(r: Run, on?: (e: Ev) => void) {
+  if (r.phase !== 'play') return;
+  const lane = r.w.lanes[r.row];
+  if (lane.type === 'river') {
+    const log = logAt(lane, r.x);
+    if (!log) { die(r, 'water', on); return; }
+    // a near miss at the end of a log counts: step the duck fully onto it
+    r.x = r.fromX = Math.max(log.x - 0.1, Math.min(log.x + log.len - 0.9, r.x));
+    if (log.weak && log.breakT === undefined) { log.breakT = 0; on?.({ k: 'weak' }); }
+    r.lastLog = log;
+    r.onLog = true;
+  }
+  if (lane.coin !== null && lane.type !== 'river' && Math.round(r.x) === lane.coin) {
+    lane.coin = null;
+    on?.({ k: 'coin', row: r.row });
+  }
+  if (r.row - 2 > r.score) { r.score = r.row - 2; on?.({ k: 'score', score: r.score }); }
+}
+
+/** One tick of 1/60 s: inputs, world, hop, collisions, camera. In 'ready' only the traffic moves. */
+export function tick(r: Run, inputs: CInput[], on?: (e: Ev) => void) {
+  const dt = TICK_S;
+  r.prev = { x: r.x, fromX: r.fromX, hop: r.hop, cam: r.cam, row: r.row };
+  for (const i of inputs) {
+    if (i === 'cash') { if (r.phase === 'play' && r.hop === 1) { r.phase = 'dead'; on?.({ k: 'end', cause: 'cash' }); } }
+    else move(r, i, on);
+  }
+  ensure(r.w, Math.floor(r.cam) + VIEW_ROWS + 2);
+  // the whole world speeds up the longer you survive
+  const pace = Math.min(2, 1 + r.runT / 70);
+  update(r.w, dt, Math.floor(r.cam) - 2, Math.floor(r.cam) + VIEW_ROWS, pace);
+  if (r.hop < 1) {
+    r.hop = Math.min(1, r.hop + dt / 0.11);
+    if (r.hop === 1) {
+      land(r, on);
+      if (r.queued) { const q = r.queued; r.queued = null; move(r, q, on); }
+    }
+  }
+  if (r.phase === 'play') {
+    r.runT += dt;
+    const lane = r.w.lanes[r.row];
+    if (r.onLog && lane.type === 'river') {
+      r.x += lane.dir * lane.speed * pace * dt;
+      r.fromX = r.x;
+      const it = logAt(lane, r.x);
+      if (r.x < -0.55 || r.x > COLS - 0.45) die(r, 'water', on); // only once the duck's middle leaves the screen
+      else if (!it) die(r, r.lastLog?.gone ? 'log' : 'water', on);
+      else { if (it.weak && it.breakT === undefined) { it.breakT = 0; on?.({ k: 'weak' }); } r.lastLog = it; }
+    }
+    // collisions use where the duck visibly is, not where it is heading
+    const vx = r.fromX + (r.x - r.fromX) * r.hop;
+    const here = r.w.lanes[r.hop < 0.5 ? r.fromRow : r.row];
+    if (here && hit(here, vx)) die(r, here.type === 'rail' ? 'train' : 'car', on);
+    // the screen keeps creeping forward, faster over time; fall behind and the eagle takes you
+    r.camMin += Math.min(1.1, 0.25 + r.runT / 240 + r.score / 400) * dt;
+    if (r.row < r.camMin - 0.6) die(r, 'eagle', on);
+  }
+  const target = Math.max(r.camMin, r.row - 3);
+  r.cam += (target - r.cam) * Math.min(1, dt * 6);
+  r.camMin = Math.max(r.camMin, r.cam - 0.01);
+}
 
 // ---------- stakes ----------
 

@@ -15,6 +15,7 @@
   // Versus: side by side against bots or friends in a room; cleared lines rise as garbage under the others,
   // the last one standing wins a bonus. Everybody plays their own well; the host relays boards and attacks.
   import { onDestroy, onMount, untrack } from 'svelte';
+  import { fixedStep } from '../games/fixedStep';
   import { fly } from 'svelte/transition';
   import HowTo from '../components/HowTo.svelte';
   import RoomBar from '../components/RoomBar.svelte';
@@ -42,6 +43,8 @@
   let count = $state(0);
   let g: T.Game | null = null; // my game; mutated every frame, so not reactive
   const ui = $state({ score: 0, lines: 0, level: 1, pending: 0, earned: 0, hold: null as T.Kind | null });
+  let ctl = T.newCtl();
+  let stepper = newStepper();
   let flash: { rows: number[]; t: number } | null = null;
   let run: Run | null = null; // ranked run of the classic round, null = not ranked
   let starting = $state(false); // waiting for the server's seed
@@ -139,6 +142,8 @@
   // ---------- starting and ending ----------
   function begin(seed: number, level: number) {
     g = T.newGame(seed, level);
+    ctl = T.newCtl();
+    stepper = newStepper();
     Object.assign(ui, { score: 0, lines: 0, level, pending: 0, earned: 0, hold: null });
     paidOut = 0;
     flash = null;
@@ -148,7 +153,7 @@
     const tick = () => {
       count--;
       if (count > 0) { sfx('click'); countTimer = setTimeout(tick, 650); }
-      else { phase = 'play'; gravityAt = performance.now(); sfx('chip'); }
+      else { phase = 'play'; stepper.rebase(performance.now()); sfx('chip'); }
     };
     countTimer = setTimeout(tick, 650);
   }
@@ -224,26 +229,28 @@
     if (mode === 'versus') sendBoard(true);
     if (g.over) gameOver();
   }
-  function act(fn: () => unknown, sound: 'click' | 'tick' | null = null) {
-    if (phase !== 'play' || !g) return;
-    if (fn() && sound) sfx(sound);
+  function newStepper() {
+    return fixedStep<T.Input>((inputs) => {
+      if (!g || g.over) return;
+      T.tick(g, ctl, inputs, { lock: locked, rotate: () => sfx('tick'), hold: () => { ui.hold = g!.hold; sfx('chip'); } });
+      Object.assign(ui, { score: g.score, lines: g.lines, level: g.level, pending: g.pending });
+    });
   }
-  const left = () => act(() => g && T.move(g, -1));
-  const right = () => act(() => g && T.move(g, 1));
-  const rotCw = () => act(() => g && T.rotate(g, 1), 'tick');
-  const rotCcw = () => act(() => g && T.rotate(g, -1), 'tick');
-  const drop = () => act(() => { if (!g) return; T.hardDrop(g); gravityAt = performance.now(); locked(); });
-  const soft = () => act(() => { if (!g) return; if (T.step(g)) locked(); else g.score += 1; gravityAt = performance.now(); });
-  const hold = () => act(() => { if (g && T.holdPiece(g)) { ui.hold = g.hold; sfx('chip'); } });
+  const send = (at: number, k: T.Key, up = false, touch = false) => {
+    if (phase !== 'play' || !g) return;
+    const i: T.Input = { k };
+    if (up) i.up = true;
+    if (touch) i.touch = true;
+    stepper.push(at, i);
+  };
   function pause() {
     if (mode !== 'classic') return;
     if (phase === 'play') phase = 'pause';
-    else if (phase === 'pause') { phase = 'play'; gravityAt = performance.now(); }
+    else if (phase === 'pause') { phase = 'play'; ctl.held = {}; stepper.rebase(performance.now()); }
   }
 
-  // held keys: sideways auto-repeat and soft drop
-  const held: Record<string, number> = {};
-  let repeatAt = 0;
+  const KEYS: Record<string, T.Key> = { ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right', ArrowDown: 'down', KeyS: 'down', ArrowUp: 'cw', KeyX: 'cw', KeyW: 'cw', KeyZ: 'ccw', Space: 'drop', KeyC: 'hold', ShiftLeft: 'hold', ShiftRight: 'hold' };
+  const HELD = ['left', 'right', 'down'];
   function keydown(e: KeyboardEvent) {
     if ((e.target as HTMLElement).closest('input, select, textarea')) return;
     const k = e.code;
@@ -252,37 +259,20 @@
     if (phase === 'play' || phase === 'count' || k === 'Space') e.preventDefault();
     if (e.repeat) return;
     if (k === 'Space' && phase !== 'play' && phase !== 'count' && phase !== 'pause') { if (mode === 'classic') startClassic(); else startVersus(); return; }
-    held[k] = performance.now();
-    repeatAt = performance.now() + 150;
-    if (k === 'ArrowLeft' || k === 'KeyA') left();
-    else if (k === 'ArrowRight' || k === 'KeyD') right();
-    else if (k === 'ArrowDown' || k === 'KeyS') soft();
-    else if (k === 'ArrowUp' || k === 'KeyX' || k === 'KeyW') rotCw();
-    else if (k === 'KeyZ') rotCcw();
-    else if (k === 'Space') drop();
-    else if (k === 'KeyC' || k.startsWith('Shift')) hold();
-    else if (k === 'KeyP' || k === 'Escape') pause();
+    if (k === 'KeyP' || k === 'Escape') pause();
+    else if (KEYS[k]) send(e.timeStamp, KEYS[k]);
   }
-  const keyup = (e: KeyboardEvent) => { delete held[e.code]; };
-  // touch buttons repeat while pressed
-  let touchTimer: ReturnType<typeof setInterval> | undefined;
-  function press(fn: () => void, repeat = true) {
-    fn();
-    clearInterval(touchTimer);
-    if (repeat) { const t0 = setTimeout(() => (touchTimer = setInterval(fn, 55)), 170); touchTimer = t0 as unknown as ReturnType<typeof setInterval>; }
-  }
-  const release = () => clearInterval(touchTimer);
+  const keyup = (e: KeyboardEvent) => { const k = KEYS[e.code]; if (k && HELD.includes(k)) send(e.timeStamp, k, true); };
+  // touch buttons: held like keys, with the touch repeat timing inside tick()
+  const tdown = (k: T.Key) => send(performance.now(), k, false, true);
+  const tup = (k: T.Key) => send(performance.now(), k, true, true);
 
   // ---------- the loop ----------
-  let raf = 0, gravityAt = 0, boardAt = 0;
+  let raf = 0, boardAt = 0;
   function frame(now: number) {
     raf = requestAnimationFrame(frame);
     if (g && phase === 'play') {
-      // auto-repeat for held keys
-      const side = held.ArrowLeft || held.KeyA ? -1 : held.ArrowRight || held.KeyD ? 1 : 0;
-      if (side && now >= repeatAt) { T.move(g, side); repeatAt = now + 45; }
-      if ((held.ArrowDown || held.KeyS) && now - (held.ArrowDown || held.KeyS) > 120 && now - gravityAt > 35) soft();
-      if (g && now - gravityAt >= T.speed(g.level)) { gravityAt = now; if (T.step(g)) locked(); }
+      stepper.run(now);
       if (mode === 'versus' && now - boardAt > 400) sendBoard();
     }
     if (mode === 'versus' && isHost && share.phase === 'play') { runBots(now); push(); }
@@ -363,7 +353,7 @@
 
   onMount(() => { raf = requestAnimationFrame(frame); });
   onDestroy(() => {
-    cancelAnimationFrame(raf); clearTimeout(countTimer); clearInterval(touchTimer);
+    cancelAnimationFrame(raf); clearTimeout(countTimer);
     if (ui.earned > 0) settle(ui.earned, ui.earned, true);
     room.leave();
   });
@@ -459,12 +449,12 @@
 
   <!-- touch controls -->
   <div class="pad" aria-label="Controls">
-    <button onpointerdown={() => press(left)} onpointerup={release} onpointerleave={release} aria-label="left">◀</button>
-    <button onpointerdown={() => press(right)} onpointerup={release} onpointerleave={release} aria-label="right">▶</button>
-    <button onpointerdown={() => press(rotCw, false)} aria-label="rotate">⟳</button>
-    <button onpointerdown={() => press(soft)} onpointerup={release} onpointerleave={release} aria-label="soft drop">▼</button>
-    <button onpointerdown={() => press(drop, false)} aria-label="hard drop">⤓</button>
-    <button onpointerdown={() => press(hold, false)} aria-label="hold">C</button>
+    <button onpointerdown={() => tdown('left')} onpointerup={() => tup('left')} onpointerleave={() => tup('left')} aria-label="left">◀</button>
+    <button onpointerdown={() => tdown('right')} onpointerup={() => tup('right')} onpointerleave={() => tup('right')} aria-label="right">▶</button>
+    <button onpointerdown={() => tdown('cw')} aria-label="rotate">⟳</button>
+    <button onpointerdown={() => tdown('down')} onpointerup={() => tup('down')} onpointerleave={() => tup('down')} aria-label="soft drop">▼</button>
+    <button onpointerdown={() => tdown('drop')} aria-label="hard drop">⤓</button>
+    <button onpointerdown={() => tdown('hold')} aria-label="hold">C</button>
   </div>
 </section>
 

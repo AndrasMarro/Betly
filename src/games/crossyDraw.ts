@@ -1,9 +1,9 @@
 // Drawing for Retro Crossy Run in an oblique voxel look: everything is stacked boxes (a top face and a front face)
 // that cast a hard shadow to the bottom right. Shared by the game and the lobby art.
-import { BREAK, SINK, warning, type Item, type Lane } from './crossy';
+import { BREAK, SINK, warning, lerpX, type Item, type Lane } from './crossy';
 
 /** Animation time in seconds; whoever draws sets it every frame. */
-export const art = { clock: 0 };
+export const art = { clock: 0, alpha: 1 }; // alpha: position between the last and the current tick
 
 export const CAR = ['#ff5a5f', '#ffb000', '#3d9bff', '#9b5cff', '#2fbf71', '#ff7ab8'];
 export function box(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, d: number, h: number, top: string, side: string) {
@@ -260,7 +260,7 @@ export function drawTree(ctx: CanvasRenderingContext2D, x: number, y: number, C:
   box(ctx, x + C * 0.25, y + C * 0.2, C * 0.5, C * 0.45, C * 1.0, '#7fd85a', '#4fa534');
 }
 export function drawLog(ctx: CanvasRenderingContext2D, it: Item, y: number, C: number) {
-  const x = it.x * C, w = it.len * C;
+  const x = lerpX(it, art.alpha) * C, w = it.len * C;
   if (!it.weak) {
     box(ctx, x + 2, y + C * 0.2, w - 4, C * 0.6, C * 0.18, '#a8703f', '#7a4f2a');
     ctx.fillStyle = '#c99764'; ctx.fillRect(x + 2, y + C * 0.02, C * 0.18, C * 0.6); ctx.fillRect(x + w - 2 - C * 0.18, y + C * 0.02, C * 0.18, C * 0.6);
@@ -506,11 +506,11 @@ export function drawRow(ctx: CanvasRenderingContext2D, l: Lane, r: number, y: nu
   }
   if (l.type === 'river') for (const it of l.items) (l.pads ? drawPad(ctx, it.x * C, y, C, r) : drawLog(ctx, it, y, C));
   if (l.coin !== null && l.type !== 'river') drawCoin(ctx, l.coin * C, y, C);
-  if (l.type === 'road') for (const it of l.items) drawCar(ctx, it.x * C, y, it.len, C, it.c, l.dir);
+  if (l.type === 'road') for (const it of l.items) drawCar(ctx, lerpX(it, art.alpha) * C, y, it.len, C, it.c, l.dir);
   if (l.type === 'rail') {
     drawSignal(ctx, 0.25 * C, y, C, warning(l));
     drawSignal(ctx, (cols - 0.6) * C, y, C, warning(l));
-    if (l.train) drawTrain(ctx, l.train.x * C, y, l.train.len, C, l.dir);
+    if (l.train) drawTrain(ctx, lerpX(l.train, art.alpha) * C, y, l.train.len, C, l.dir);
   }
 }
 

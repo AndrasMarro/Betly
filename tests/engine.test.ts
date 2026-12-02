@@ -2332,3 +2332,169 @@ import * as TK from '../src/games/tanks.ts';
   assert.equal(playReplay({ v: 't', board: 'ms-easy', seed: 1, ticks: 1, inputs: [[0, -3]] }).ok, false, 'negativer Code: Urteil statt Exception');
   console.log('replay play() checks passed: 2048, snake, memory, minesweeper');
 }
+
+// Fester Zeitschritt: dieselben Eingaben mit ms-Zeitstempeln ergeben bei jeder Aufrufrate dieselbe Tick-Folge
+import { fixedStep, TICK_MS } from '../src/games/fixedStep.ts';
+import * as FT from '../src/games/tetris.ts';
+import { newRun as crNewRun, tick as crTick, type CInput, type Run as CrRun } from '../src/games/crossy.ts';
+{
+  /** Fährt fixedStep mit Aufrufrate hz über ms Millisekunden; Eingaben werden gepusht, sobald ihre Zeit erreicht ist. */
+  function drive<I>(script: { at: number; i: I }[], tick: (ins: I[], n: number) => void, hz: number, ms: number) {
+    const fs = fixedStep<I>(tick);
+    let k = 0;
+    fs.run(0);
+    for (let f = 1; f * (1000 / hz) <= ms; f++) {
+      const now = f * (1000 / hz);
+      while (k < script.length && script[k].at <= now) { fs.push(script[k].at, script[k].i); k++; }
+      fs.run(now);
+    }
+    return fs;
+  }
+  const log = (hz: number) => { const out: string[] = []; const fs = drive([{ at: 50, i: 'a' }, { at: 333.3, i: 'b' }, { at: 333.4, i: 'c' }, { at: 9000, i: 'd' }], (ins, n) => ins.forEach((i) => out.push(n + i)), hz, 10000); return { out, n: fs.ticks }; };
+  const a30 = log(30), a60 = log(60), a144 = log(144);
+  assert.deepEqual(a30.out, a60.out); assert.deepEqual(a60.out, a144.out);
+  assert.equal(a60.out.length, 4);
+  assert.ok(Math.abs(a60.n - 600) <= 1 && Math.abs(a144.n - 600) <= 1 && Math.abs(a30.n - 600) <= 1, 'ticks über 10 s');
+  // Catch-up-Grenze: nach 1 s Pause nur 3 Ticks, danach geht es regulär weiter
+  { let c = 0; const fs = fixedStep(() => c++); fs.run(0); fs.run(1005); assert.equal(c, 3, "maxCatchUp"); fs.run(1005 + TICK_MS * 2.01); assert.equal(c, 5, 'kein Rückstau'); }
+  // rebase: keine Aufholjagd nach Pause
+  { let c = 0; const fs = fixedStep(() => c++); fs.run(0); fs.run(100); const n0 = c; fs.rebase(5000); fs.run(5000); assert.equal(c, n0, 'rebase'); const al = fs.run(5000 + TICK_MS * 1.5); assert.equal(c, n0 + 1); assert.ok(Math.abs(al - 0.5) < 1e-6, 'alpha'); }
+  // Tetris
+  const tScript = (seed: number) => {
+    const r = rng(seed), s: { at: number; i: FT.Input }[] = [];
+    let at = 200;
+    while (at < 30000) {
+      const x = r(), touch = r() < 0.3, ks = ['left', 'right', 'down'] as const;
+      if (x < 0.45) { const k = ks[Math.floor(r() * 3)]; s.push({ at, i: { k, touch } }); s.push({ at: at + 60 + Math.floor(r() * 900), i: { k, up: true } }); }
+      else if (x < 0.75) s.push({ at, i: { k: r() < 0.5 ? 'cw' : 'ccw' } });
+      else if (x < 0.82) s.push({ at, i: { k: 'drop' } });
+      else if (x < 0.9) s.push({ at, i: { k: 'hold' } });
+      at += 100 + Math.floor(r() * 300);
+    }
+    return s.sort((p, q) => p.at - q.at);
+  };
+  const tRun = (script: { at: number; i: FT.Input }[], hz: number) => {
+    const g = FT.newGame(5), c = FT.newCtl();
+    drive(script, (ins) => FT.tick(g, c, ins), hz, 30000);
+    return JSON.stringify([g.board, g.cur, g.score, g.lines, g.level, g.over]);
+  };
+  const ts = tScript(1), t30 = tRun(ts, 30);
+  assert.equal(t30, tRun(ts, 60)); assert.equal(t30, tRun(ts, 144));
+  assert.ok(JSON.parse(t30)[2] > 0, 'Tetris-Skript bewegt etwas');
+  assert.notEqual(t30, tRun(tScript(2), 60), 'anderes Skript, anderer Zustand');
+  // Tetris: Steuerung in Ticks
+  {
+    const g = FT.newGame(3), c = FT.newCtl(), x0 = g.cur.x;
+    FT.tick(g, c, [{ k: 'left' }]); assert.equal(g.cur.x, x0 - 1, 'sofort');
+    for (let i = 0; i < 8; i++) FT.tick(g, c, []);
+    assert.equal(g.cur.x, x0 - 1, 'vor DAS nichts');
+    FT.tick(g, c, []); assert.equal(g.cur.x, x0 - 2, 'DAS nach 9 Ticks');
+    for (let i = 0; i < 3; i++) FT.tick(g, c, []);
+    assert.equal(g.cur.x, x0 - 3, 'ARR alle 3 Ticks');
+    FT.tick(g, c, [{ k: 'left', up: true }]);
+    const g2 = FT.newGame(3), c2 = FT.newCtl(); let locks = 0;
+    FT.tick(g2, c2, [{ k: 'drop' }], { lock: () => locks++ }); assert.equal(locks, 1); assert.ok(g2.score > 0);
+    const g3 = FT.newGame(3), c3 = FT.newCtl(), y0 = g3.cur.y;
+    for (let i = 0; i < 47; i++) FT.tick(g3, c3, []); // 800 ms = 48 Ticks bei Level 1
+    assert.equal(g3.cur.y, y0, '47 Ticks: noch keine Schwerkraft');
+    FT.tick(g3, c3, []); assert.equal(g3.cur.y, y0 + 1, 'Schwerkraft beim 48. Tick fällig');
+  }
+  // Tetris: jeder Tastendruck verzögert die laufende Seitwärts-Wiederholung neu um DAS
+  {
+    const g = FT.newGame(3), c = FT.newCtl(); g.cur = { k: 'T', r: 0, x: 3, y: 5 };
+    FT.tick(g, c, [{ k: 'left' }]); assert.equal(g.cur.x, 2, 't1 sofort');
+    for (let i = 2; i <= 12; i++) FT.tick(g, c, []);
+    assert.equal(g.cur.x, 1, 'Wiederholung bei Tick 10');
+    FT.tick(g, c, [{ k: 'cw' }]); // Tick 13: drehen verzögert bis Tick 22
+    const x = g.cur.x;
+    for (let i = 14; i <= 21; i++) { FT.tick(g, c, []); assert.equal(g.cur.x, x, 'Tick ' + i + ' keine Wiederholung'); }
+    FT.tick(g, c, []); assert.equal(g.cur.x, x - 1, 'Tick 22: Wiederholung');
+  }
+  // Tetris: Soft-Drop-Halten (8 Ticks Halten, 3 Ticks Abstand)
+  {
+    const g = FT.newGame(3), c = FT.newCtl(); g.cur = { k: 'T', r: 0, x: 3, y: 2 };
+    const y0 = g.cur.y;
+    FT.tick(g, c, [{ k: 'down' }]); assert.equal(g.cur.y, y0 + 1, 'sofort'); assert.equal(g.score, 1);
+    for (let t = 2; t <= 8; t++) { FT.tick(g, c, []); assert.equal(g.cur.y, y0 + 1, 'Tick ' + t); }
+    FT.tick(g, c, []); assert.equal(g.cur.y, y0 + 2, 'Tick 9: Wiederholung');
+    FT.tick(g, c, []); FT.tick(g, c, []); assert.equal(g.cur.y, y0 + 2, 'Tick 10/11: Abstand');
+    FT.tick(g, c, []); assert.equal(g.cur.y, y0 + 3, 'Tick 12');
+  }
+  // Tetris: Touch-Halten (11 Ticks, dann alle 4)
+  {
+    const g = FT.newGame(3), c = FT.newCtl(); g.cur = { k: 'T', r: 0, x: 4, y: 5 };
+    FT.tick(g, c, [{ k: 'left', touch: true }]); assert.equal(g.cur.x, 3);
+    for (let t = 2; t <= 11; t++) { FT.tick(g, c, []); assert.equal(g.cur.x, 3, 'Tick ' + t); }
+    FT.tick(g, c, []); assert.equal(g.cur.x, 2, 'Tick 12');
+    for (let t = 13; t <= 15; t++) { FT.tick(g, c, []); assert.equal(g.cur.x, 2, 'Tick ' + t); }
+    FT.tick(g, c, []); assert.equal(g.cur.x, 1, 'Tick 16');
+    const h = FT.newGame(3), d = FT.newCtl(); h.cur = { k: 'T', r: 0, x: 3, y: 2 };
+    FT.tick(h, d, [{ k: 'down', touch: true }]); assert.equal(h.cur.y, 3);
+    for (let t = 2; t <= 11; t++) FT.tick(h, d, []);
+    assert.equal(h.cur.y, 3, 'Touch-Soft vor Tick 12 nichts');
+    FT.tick(h, d, []); assert.equal(h.cur.y, 4, 'Tick 12');
+    for (let t = 13; t <= 15; t++) FT.tick(h, d, []);
+    assert.equal(h.cur.y, 4); FT.tick(h, d, []); assert.equal(h.cur.y, 5, 'Tick 16');
+  }
+  // Crossy
+  /** Sichere Welt: nur leere Wiese; alle 7. Reihe ein Fluss mit einem langen Stamm (langsam, wechselnde Richtung). */
+  const safe = (r: CrRun, rivers = false) => {
+    crEnsure(r.w, 160);
+    for (let i = 0; i < 160; i++) {
+      const river = rivers && i >= 7 && i % 7 === 0, dir = (i / 7) % 2 ? 1 : -1;
+      r.w.lanes[i] = { type: river ? 'river' : 'grass', dir: river ? (dir as 1 | -1) : 1, speed: river ? 0.2 : 0, items: river ? [{ x: dir > 0 ? -3 : -1, len: 14, c: 0 }] : [], trees: [], deco: {}, decor: [], coin: null, t: 0, train: null };
+    }
+  };
+  const cScript = (seed: number) => {
+    const r = rng(seed), s: { at: number; i: CInput }[] = [];
+    let k = 0;
+    for (let at = 100; at < 20000; at += 300 + Math.floor(r() * 150)) {
+      s.push({ at, i: ++k % 9 === 0 ? 'left' : k % 9 === 1 ? 'right' : 'up' });
+      if (k % 3 === 0) s.push({ at: at + 20, i: 'up' }); // zweite Taste mitten im Hop: Warteschlange
+    }
+    return s;
+  };
+  const cRun = (script: { at: number; i: CInput }[], hz: number) => {
+    const r: CrRun = crNewRun(rng(11)); safe(r, true); r.phase = 'play';
+    let onLog = 0, queued = 0;
+    drive(script, (ins) => { crTick(r, ins); if (r.onLog) onLog++; if (r.queued) queued++; }, hz, 20000);
+    return { state: JSON.stringify([r.x, r.row, r.score, r.phase, r.cam, r.w.lanes.map((l) => l.items.map((it) => it.x))]), onLog, queued, phase: r.phase, row: r.row };
+  };
+  const cs = cScript(1), c30 = cRun(cs, 30), c60 = cRun(cs, 60), c144 = cRun(cs, 144);
+  assert.equal(c30.state, c60.state); assert.equal(c30.state, c144.state);
+  assert.equal(c60.phase, 'play', 'Ente lebt bis zum Schluss'); assert.ok(c60.row > 40, 'Reihe ' + c60.row);
+  assert.ok(c60.onLog > 20, 'Baumstamm-Fahrt kam vor'); assert.ok(c60.queued > 0, 'Warteschlange kam vor');
+  assert.notEqual(c30.state, cRun(cScript(2), 60).state, 'anderes Hüpf-Skript, anderer Zustand');
+  // Crossy: Ereignisse
+  {
+    const r = crNewRun(rng(4)); safe(r);
+    crTick(r, ['up']); assert.equal(r.row, 2, 'ready: Eingaben ignoriert');
+    r.phase = 'play';
+    // Cash-out nicht mitten im Hop, danach schon
+    let ev: string[] = [];
+    crTick(r, ['up'], (e) => ev.push(e.k)); assert.equal(r.row, 3); assert.ok(ev.includes('hop'));
+    crTick(r, ['cash'], (e) => ev.push(e.k)); assert.equal(r.phase, 'play', 'kein Cash-out im Hop'); assert.ok(!ev.includes('end'));
+    for (let i = 0; i < 6; i++) crTick(r, [], (e) => ev.push(e.k));
+    assert.equal(r.hop, 1);
+    crTick(r, ['cash'], (e) => ev.push(e.k + (e.k === 'end' ? e.cause : '')));
+    assert.equal(r.phase, 'dead'); assert.ok(ev.includes('endcash'));
+    const q = crNewRun(rng(4)); safe(q);
+    const e2: string[] = []; crTick(q, ['cash'], (e) => e2.push(e.k)); assert.deepEqual(e2, [], 'ready: kein Cash-out');
+    // Münze + Punkt
+    const m = crNewRun(rng(4)); safe(m); m.w.lanes[3].coin = 5; m.phase = 'play';
+    const em: any[] = [];
+    crTick(m, ['up'], (e) => em.push(e));
+    for (let i = 0; i < 8; i++) crTick(m, [], (e) => em.push(e));
+    assert.deepEqual(em.filter((e) => e.k === 'coin'), [{ k: 'coin', row: 3 }]); assert.equal(m.w.lanes[3].coin, null);
+    assert.deepEqual(em.filter((e) => e.k === 'score'), [{ k: 'score', score: 1 }]); assert.equal(m.score, 1);
+    // Münze auf anderer Zelle bleibt liegen
+    const n = crNewRun(rng(4)); safe(n); n.w.lanes[3].coin = 8; n.phase = 'play';
+    crTick(n, ['up']); for (let i = 0; i < 8; i++) crTick(n, []);
+    assert.equal(n.w.lanes[3].coin, 8);
+    // Adler
+    const ea: string[] = [], z = crNewRun(rng(4)); safe(z); z.phase = 'play';
+    for (let i = 0; i < 3000 && z.phase === 'play'; i++) crTick(z, [], (e) => e.k === 'end' && ea.push(e.cause));
+    assert.deepEqual(ea, ['eagle'], 'wer stehen bleibt, wird vom Adler geholt');
+  }
+  console.log('fixed step checks passed');
+}
