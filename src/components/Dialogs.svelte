@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { settings, wallet, ui, claimBonus, bonusReadyIn, resetWallet, fmt, BROKE, type Theme } from '../lib/state.svelte';
+  import { settings, wallet, ui, claimBonus, bonusReadyIn, fmt, BROKE, type Theme } from '../lib/state.svelte';
   import { t } from '../lib/i18n';
   import { sfx } from '../lib/sfx';
   import Friends from './Friends.svelte';
@@ -93,7 +93,6 @@
       <div><dt>{t('credits.biggest')}</dt><dd class="mono">{fmt(wallet.biggestWin)}</dd></div>
       <div><dt>{t('credits.rounds')}</dt><dd class="mono">{fmt(wallet.rounds)}</dd></div>
     </dl>
-    <button class="btn sm ghost" onclick={() => confirm(t('credits.resetConfirm')) && resetWallet()}>{t('credits.reset')}</button>
   </div>
 </dialog>
 

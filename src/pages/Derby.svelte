@@ -130,7 +130,7 @@
   let amt = $state(20);
   let exacta = $state(false);
   let first = $state<number | null>(null);
-  const canBet = $derived(share.phase === 'bet' && !!share.odds && amt > 0 && amt <= wallet.balance);
+  const canBet = $derived(share.phase === 'bet' && !!share.odds && amt >= 1 && amt <= wallet.balance);
   const me = $derived(share.players.find((p) => p.id === room.myId));
   const myBets = $derived(me?.bets ?? []);
   const myStake = $derived(myBets.reduce((a, b) => a + b.amt, 0));

@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Game of the day: bigger card, pays a bonus on every win.
+  // Game of the day: bigger card, in the spotlight.
   import GameArt from './GameArt.svelte';
   import { gameName, href, type Game } from '../lib/games';
   import { t } from '../lib/i18n';

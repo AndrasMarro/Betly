@@ -204,7 +204,7 @@
   function begin() {
     t0 = performance.now();
     timerId = setInterval(() => (secs = Math.floor((performance.now() - t0) / 1000)), 250);
-    if (wager && payNow && bet <= wallet.balance && bet > 0) { staked = bet; stake(bet); }
+    if (wager && payNow && bet <= wallet.balance && bet >= 1) { staked = bet; stake(bet); }
   }
   function finish(won: boolean) {
     clearInterval(timerId);

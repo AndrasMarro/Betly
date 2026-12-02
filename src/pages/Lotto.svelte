@@ -12,7 +12,7 @@
   import { Room } from '../lib/net.svelte';
   import { LOTTO_N, LOTTO_K, LUCKY, LOTTO_TABLE, DAILY_PRIZE, RANKS, draw, lottoRank } from '../games/lotto';
   import * as daily from '../lib/dailyLotto';
-  import { wallet, settle, stake, credit, fmt, settings } from '../lib/state.svelte';
+  import { wallet, settle, stake, credit, claimLotto, fmt, settings } from '../lib/state.svelte';
   import { sfx, drumNoise } from '../lib/sfx';
   import { t } from '../lib/i18n';
 
@@ -193,16 +193,20 @@
     try { dData = await daily.stats(); dErr = ''; } catch (e) { dErr = failMsg(e); }
   }
   /** Draw and pay my tickets of finished days; the newest one is drawn on the stage. */
+  let settling = false; // one claim run at a time
   async function settleDaily() {
+    if (settling) return;
+    settling = true;
     const today = daily.openDay();
     const open = Object.entries(daily.mine()).filter(([d, tk]) => d < today && tk.paid === undefined).sort();
     try {
       for (const [d, tk] of open) {
         const dr = await daily.getDraw(d);
         if (!dr) continue;
-        const r = rankOf(tk, dr), w = r >= 0 ? DAILY_PRIZE[r] : 0;
-        daily.markPaid(d, w); // first, so a reload can never pay twice
-        const pay = () => { if (w) { settle(w, w); sfx('big'); } dPrev = { day: d, ticket: tk, draw: dr, win: w }; };
+        // the server pays (once per day) and tells the amount; only a rank that wins needs the call
+        const w = rankOf(tk, dr) >= 0 ? await claimLotto(d) : 0;
+        daily.markPaid(d, w);
+        const pay = () => { if (w) sfx('big'); dPrev = { day: d, ticket: tk, draw: dr, win: w }; };
         if (d === open.at(-1)![0] && mode === 'daily' && !drawing) reveal(dr, pay); else pay();
       }
       if (!dPrev) {
@@ -210,6 +214,7 @@
         if (last) { const dr = await daily.getDraw(last[0]); if (dr) dPrev = { day: last[0], ticket: last[1], draw: dr, win: last[1].paid ?? 0 }; }
       }
     } catch (e) { dErr = failMsg(e); }
+    settling = false;
   }
   async function handInDaily() {
     if (dIn || dBusy || !full(dTicket)) return;

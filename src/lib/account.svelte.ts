@@ -3,7 +3,7 @@
 // Guests are anonymous Supabase users (needed for the leaderboards, see ensureUser): they have a session but are not
 // "signed in" and their saves are not synced. Signing in with Google links the identity to the same user.
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { wallet, settings, ui } from './state.svelte';
+import { settings, ui, syncWallet } from './state.svelte';
 import { t } from './i18n';
 
 // Both are public by design; RLS on the table does the protecting.
@@ -11,7 +11,8 @@ const SB_URL = 'https://wcztqzznlunixrdpschq.supabase.co';
 const KEY = 'sb_publishable_z1GFMefrjm_lIVM47elIlg_qBbGLoO9';
 const TOKEN = 'sb-wcztqzznlunixrdpschq-auth-token'; // where supabase-js keeps the session
 const META = 'betly-sync'; // { uid, keys: { key: { v: last synced value, t: server updated_at } } }
-const SKIP = new Set(['betly:id', 'betly:sealed']); // per-browser seal, not progress
+const SKIP = new Set(['betly:id', 'betly:sealed']); // leftovers of the old wallet seal
+const NOSYNC = (k: string) => k === 'betly:wallet'; // the balance lives on the server (RPCs in state.svelte.ts), not in saves
 
 export const account = $state({ user: null as null | { id: string; guest: boolean; email?: string; name?: string; avatar?: string }, busy: false, error: '' });
 
@@ -37,12 +38,15 @@ export const sb = () =>
       // a fresh browser still has the random default name: take the first name from Google (the account's saved name wins in pull)
       if (s && !guest && /^Player-\d{4}$/.test(settings.name) && (md.given_name || md.full_name)) settings.name = String(md.given_name || md.full_name).slice(0, 20);
       if (location.search.includes('code=')) history.replaceState(history.state, '', location.pathname + location.hash);
+      // wallet: once per user (guests too); syncWallet defers its calls itself
+      if (id && id !== walletFor) { walletFor = id; syncWallet(); }
       // never await other auth calls inside this callback (supabase-js deadlocks), so run the sync afterwards
       if (id && !guest && id !== synced) { synced = id; setTimeout(() => pull().catch(fail), 0); }
     });
     return c;
   }));
 let synced = '';
+let walletFor = '';
 
 const fail = (e: unknown) => { account.error = e instanceof Error ? e.message : String(e); };
 
@@ -51,16 +55,13 @@ const loadMeta = (): Meta => { try { return JSON.parse(localStorage.getItem(META
 const saveMeta = (m: Meta) => localStorage.setItem(META, JSON.stringify(m));
 const keys = () => Object.keys(localStorage).filter((k) => k.startsWith('betly:') && !SKIP.has(k));
 
-// wallet and settings live in $state, so they are read from and written to the state (the wallet's stored
-// form carries a per-browser seal that would not survive another device)
+// settings live in $state, so they are read from and written to the state
 function read(k: string) {
-  if (k === 'betly:wallet') { const { balance, lastBonus, biggestWin, rounds, day, dayPaid } = wallet; return JSON.stringify({ balance, lastBonus, biggestWin, rounds, day, dayPaid, skill: wallet.skill.map((e) => [e[0], e[1]]) }); }
   if (k === 'betly:settings') return JSON.stringify(settings);
   return localStorage.getItem(k);
 }
 function write(k: string, v: string) {
-  if (k === 'betly:wallet') Object.assign(wallet, { day: 0, dayPaid: 0, skill: [] }, JSON.parse(v), { ver: wallet.ver + 1 }); // fields missing on the server get defaults
-  else if (k === 'betly:settings') Object.assign(settings, JSON.parse(v));
+  if (k === 'betly:settings') Object.assign(settings, JSON.parse(v));
   else localStorage.setItem(k, v);
 }
 
@@ -73,15 +74,8 @@ async function pull() {
   if (error) throw error;
   let meta = loadMeta();
   if (meta.uid !== uid) meta = { uid, keys: {} };
-  // first sync of this browser with an account that already has progress: ask which one to keep
-  let keepLocal = false;
-  const sw = rows.find((r) => r.key === 'betly:wallet');
-  if (!Object.keys(meta.keys).length && sw && wallet.rounds > 0 && read('betly:wallet') !== sw.data) {
-    keepLocal = !confirm(t('acc.pick').replace('{a}', fmtBal(JSON.parse(sw.data).balance)).replace('{b}', fmtBal(wallet.balance)));
-  }
   for (const r of rows) {
-    if (meta.keys[r.key]?.t === r.updated_at) continue; // unchanged on the server
-    if (keepLocal && read(r.key) != null) { meta.keys[r.key] = { v: '', t: r.updated_at }; continue; } // pushed below
+    if (NOSYNC(r.key) || meta.keys[r.key]?.t === r.updated_at) continue; // unchanged on the server, or the wallet
     write(r.key, r.data);
     meta.keys[r.key] = { v: r.data, t: r.updated_at };
   }
@@ -89,14 +83,13 @@ async function pull() {
   account.error = '';
   await push();
 }
-const fmtBal = (n: number) => new Intl.NumberFormat(settings.lang === 'de' ? 'de-CH' : 'en-US').format(n);
 
 let pushing = false;
 /** Send every key that changed since the last sync. */
 async function push() {
   const meta = loadMeta();
   if (!account.user || account.user.guest || meta.uid !== account.user.id || pushing) return;
-  const rows = keys().map((key) => ({ user_id: meta.uid, key, data: read(key)! })).filter((r) => meta.keys[r.key]?.v !== r.data);
+  const rows = keys().filter((k) => !NOSYNC(k)).map((key) => ({ user_id: meta.uid, key, data: read(key)! })).filter((r) => meta.keys[r.key]?.v !== r.data);
   if (!rows.length) return;
   pushing = true;
   try {
@@ -114,8 +107,8 @@ export function initAccount() {
   // coming back from a failed link: the Google account already has a Betly user, so sign in to that one instead
   const taken = /identity_already_exists/.test(location.search + location.hash);
   if (taken) history.replaceState(history.state, '', location.pathname + (location.hash.includes('error_code') ? '' : location.hash));
-  // any stored session (a guest's too) starts the client; without one nothing is loaded
-  if (!localStorage.getItem(TOKEN) && !location.search.includes('code=') && !taken) return;
+  // every visitor needs a session now (the balance lives on the server): without one a guest is created
+  if (!localStorage.getItem(TOKEN) && !location.search.includes('code=') && !taken) { ensureUser(); return; }
   sb().then(() => { if (taken) return oauth(); }).catch(fail);
 }
 // ponytail: polls every 5 s instead of hooking every game's save; cheap string compares, push only on change

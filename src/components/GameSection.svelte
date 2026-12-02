@@ -38,7 +38,7 @@
         <a class="game" class:isdaily={g.id === today?.id} href={href(g)}>
           <div class="art"><GameArt id={g.id} /></div>
           {#if g.party}<span class="pty" title={t('party.badge')}>👥</span>{/if}
-          {#if g.id === today?.id}<span class="dbadge mono">Daily +20 %</span>{/if}
+          {#if g.id === today?.id}<span class="dbadge mono">{t('daily.badge')}</span>{/if}
           <div class="txt">
             <h3>{gameName(g)}</h3>
             <p>{t(('game.' + g.id) as Key)}</p>

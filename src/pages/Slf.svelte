@@ -64,7 +64,7 @@
     { id: room.myId, name: settings.name || L('Du', 'You'), stake: bet },
     ...guests,
     ...BOT_NAMES.slice(0, cfg.bots).map((n, i) => ({ id: 'bot' + i, name: n, bot: true, stake: bet })),
-  ].map((p) => ({ ...p, score: 0, joker: 0, filled: 0, done: false }));
+  ].slice(0, 10).map((p) => ({ ...p, score: 0, joker: 0, filled: 0, done: false })); // at most 10 players (guests + bots), like Doodle
   const lobby = $derived(share.phase === 'lobby' && isHost ? roster() : share.players);
 
   function onMsg(m: any, from: string) {

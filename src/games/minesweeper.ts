@@ -364,10 +364,10 @@ export function hunt(ms: MS, i: number, by: string, rand = Math.random) {
 export const MS_PAYS: Record<MsLevel, number> = { easy: 1.02, medium: 1.15, hard: 2.5 };
 /**
  * Pay for a custom board: the solver's chance to lose is fitted as -ln P = 208.8 · cells^0.47 · density^5.11
- * (36 board sizes and densities, 1500 games each, rms error 14 % in the exponent), pay = 0.97 · e^(0.8 · -ln P), 1.0 … 50 (floor 1.0: a thin board gives the stake back at best, never a near-certain profit).
+ * (36 board sizes and densities, 1500 games each, rms error 14 % in the exponent), pay = 0.97 · e^(0.8 · -ln P), 1.0 … 10 (floor 1.0: a thin board gives the stake back at best, never a near-certain profit).
  */
 export function customPay(w: number, h: number, m: number) {
   const cells = w * h, d = Math.min(m, cells - 10) / cells;
   const pay = 0.97 * Math.exp(0.8 * 208.8 * cells ** 0.47 * d ** 5.11);
-  return Math.min(50, Math.max(1, Math.round(pay * 100) / 100));
+  return Math.min(10, Math.max(1, Math.round(pay * 100) / 100));
 }

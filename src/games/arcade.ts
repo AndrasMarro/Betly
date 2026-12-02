@@ -1,23 +1,26 @@
 // Math for the arcade games. Every game returns 97 % of stakes on average (3 % house edge).
 export const EDGE = 0.97;
 const r2 = (x: number) => Math.floor(x * 100) / 100;
+/** No payout factor goes above this (Rocket, Mines, Hop, Tower, Coin Flip, Hi-Lo): the server's limit. */
+export const MAX_MULT_ARCADE = 10000;
+const cap = (x: number) => Math.min(x, MAX_MULT_ARCADE);
 
 // ---------- Crash ----------
 /** P(crash >= m) = 0.97 / m. About 3 % of rounds bust instantly at 1.00. */
-export const crashPoint = (u = Math.random()) => Math.max(1, r2(EDGE / (1 - u)));
+export const crashPoint = (u = Math.random()) => cap(Math.max(1, r2(EDGE / (1 - u))));
 /**
  * The crash decided as the flight goes on instead of up front (so it cannot be read from memory):
  * having survived to `prev`, the rocket survives to `m` with probability prev / m. Returns the crash
  * multiplier if it explodes in (prev, m], otherwise null. Same distribution as crashPoint().
  */
 export function crashStep(prev: number, m: number, u = Math.random(), v = Math.random()) {
-  if (u < 1 - prev / m) return Math.max(prev, r2(prev / (1 - v * (1 - prev / m))));
+  if (u < 1 - prev / m) return cap(Math.max(prev, r2(prev / (1 - v * (1 - prev / m)))));
   return null;
 }
 /** At launch: the house edge is an instant bust at 1.00 with probability 1 - EDGE. */
 export const bustAtStart = (u = Math.random()) => u < 1 - EDGE;
 export const GROWTH = 0.075; // multiplier = e^(GROWTH * seconds)
-export const multAt = (sec: number) => Math.exp(GROWTH * Math.max(0, sec));
+export const multAt = (sec: number) => cap(Math.exp(GROWTH * Math.max(0, sec)));
 export const secAt = (m: number) => Math.log(m) / GROWTH;
 
 // ---------- Mines ----------
@@ -26,7 +29,7 @@ export const TILES = 25;
 export function minesMult(mines: number, picks: number) {
   let m = EDGE;
   for (let i = 0; i < picks; i++) m *= (TILES - i) / (TILES - mines - i);
-  return r2(m);
+  return cap(r2(m));
 }
 /**
  * Decide a tile only when it is clicked: with `mines` hidden among `hidden` unopened tiles the chance is
@@ -76,7 +79,7 @@ export const roll = (f = 6) => 1 + Math.floor(Math.random() * f);
 export const LANES = 15;
 export const LEVELS = { easy: 0.9, medium: 0.8, hard: 0.65, extreme: 0.5 } as const;
 export type Level = keyof typeof LEVELS;
-export const hopMult = (level: Level, lanes: number) => (lanes === 0 ? 1 : r2(EDGE / LEVELS[level] ** lanes));
+export const hopMult = (level: Level, lanes: number) => (lanes === 0 ? 1 : cap(r2(EDGE / LEVELS[level] ** lanes)));
 export const survives = (level: Level) => Math.random() < LEVELS[level];
 
 // ---------- Tower (climb floors, each floor hides bombs) ----------
@@ -84,11 +87,11 @@ export const FLOORS = 8;
 export const TOWER = { easy: [4, 1], medium: [3, 1], hard: [2, 1], expert: [3, 2], master: [4, 3] } as const; // [tiles, bombs]
 export type TowerLevel = keyof typeof TOWER;
 export const towerSafe = (lv: TowerLevel) => (TOWER[lv][0] - TOWER[lv][1]) / TOWER[lv][0];
-export const towerMult = (lv: TowerLevel, floors: number) => (floors === 0 ? 1 : r2(EDGE / towerSafe(lv) ** floors));
+export const towerMult = (lv: TowerLevel, floors: number) => (floors === 0 ? 1 : cap(r2(EDGE / towerSafe(lv) ** floors)));
 /** Climb mode: 12 floors that get harder on the way up (easy, medium, hard, expert, three floors each). */
 export type Plan = readonly (readonly [number, number])[];
 export const CLIMB: Plan = (['easy', 'medium', 'hard', 'expert'] as const).flatMap((lv) => [TOWER[lv], TOWER[lv], TOWER[lv]]);
-export const planMult = (plan: Plan, floors: number) => (floors === 0 ? 1 : r2(EDGE / plan.slice(0, floors).reduce((a, [t, b]) => (a * (t - b)) / t, 1)));
+export const planMult = (plan: Plan, floors: number) => (floors === 0 ? 1 : cap(r2(EDGE / plan.slice(0, floors).reduce((a, [t, b]) => (a * (t - b)) / t, 1))));
 export function towerBombs(lv: TowerLevel) {
   const [tiles, bombs] = TOWER[lv];
   return Array.from({ length: FLOORS }, () => {
@@ -98,14 +101,14 @@ export function towerBombs(lv: TowerLevel) {
 }
 
 // ---------- Coin flip (keep the streak going or cash out) ----------
-export const coinMult = (wins: number) => (wins === 0 ? 1 : r2(EDGE * 2 ** wins));
+export const coinMult = (wins: number) => (wins === 0 ? 1 : cap(r2(EDGE * 2 ** wins)));
 export const flip = (): 'heads' | 'tails' => (Math.random() < 0.5 ? 'heads' : 'tails');
 
 // ---------- Hi-Lo (rank 1 = Ace low ... 13 = King) ----------
 export const pHigher = (r: number) => (14 - r) / 13; // higher or same
 export const pLower = (r: number) => r / 13; // lower or same
 /** Multiplier after a chain of correct guesses with the given probabilities (one edge for the whole chain). */
-export const hiloMult = (probs: number[]) => (probs.length ? r2(EDGE / probs.reduce((a, p) => a * p, 1)) : 1);
+export const hiloMult = (probs: number[]) => (probs.length ? cap(r2(EDGE / probs.reduce((a, p) => a * p, 1))) : 1);
 export const drawRank = () => 1 + Math.floor(Math.random() * 13);
 
 // ---------- Plinko ----------

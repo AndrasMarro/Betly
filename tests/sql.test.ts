@@ -510,4 +510,96 @@ async function best(db: PGlite, uid: string, score: number) {
   assert.ok(!left.includes(old) && left.includes(withRun) && left.includes(fresh1) && left.includes(oldReg));
 }
 
+// ---------- wallet (007) ----------
+{
+  const db = await fresh(true); const a = await user(db), b = await user(db);
+  const call = (u: string | null, sql: string, args: unknown[] = []) => as(db, u, () => db.query(sql, args));
+  const bal = async (u: string) => Number((await one<{ balance: string }>(db, `select balance from public.wallets where user_id = $1`, [u])).balance);
+  const sum = async (u: string) => Number((await one<{ s: string }>(db, `select coalesce(sum(delta), 0) s from public.ledger where user_id = $1`, [u])).s);
+  // start: 10 000 and the ledger adds up
+  assert.equal(await bal(a), 10000);
+  assert.equal(await sum(a), 10000);
+  await db.exec(readFileSync(new URL('007_wallet.sql', dir), 'utf8')); // running it twice changes nothing
+  assert.equal(await sum(a), 10000);
+  assert.deepEqual((await call(a, `select balance, imported from public.my_wallet()`)).rows, [{ balance: '10000.00', imported: false }]);
+  // nobody without a login, no direct access to the tables
+  await assert.rejects(call(null, `select * from public.my_wallet()`));
+  await assert.rejects(call(null, `select public.bet('roulette', 5)`));
+  await assert.rejects(call(a, `select * from public.wallets`));
+  await assert.rejects(call(a, `update public.wallets set balance = 99999999`));
+  await assert.rejects(call(a, `select * from public.ledger`));
+  for (const f of ['expire_rounds', 'audit_ledger']) await assert.rejects(call(a, `select public.${f}()`), undefined, f);
+  // bet: limits and rounding
+  await assert.rejects(call(a, `select public.bet('roulette', 10001)`), /funds/);
+  await assert.rejects(call(a, `select public.bet('roulette', 0.99)`), /amount/);
+  await assert.rejects(call(a, `select public.bet('roulette', -5)`), /amount/);
+  await assert.rejects(call(a, `select public.bet('nope', 5)`), /game/);
+  assert.equal(Number((await call(a, `select public.bet('roulette', 100.004) b`)).rows[0].b), 9900);
+  // pay: at most staked * max_mult (roulette 36), casino needs a round
+  await assert.rejects(call(a, `select * from public.pay('roulette', 3601)`), /payout/);
+  await assert.rejects(call(a, `select * from public.pay('roulette', -1)`), /amount/);
+  await assert.rejects(call(a, `select * from public.pay('slots', 1)`), /round/);
+  assert.deepEqual((await call(a, `select * from public.pay('roulette', 3600)`)).rows, [{ paid: '3600.00', balance: '13500.00' }]);
+  await assert.rejects(call(a, `select * from public.pay('roulette', 1)`), /payout/);
+  assert.equal(await sum(a), await bal(a));
+  // skill pays without a stake up to free_max, then the hourly window (6000 net) clamps
+  assert.equal((await call(a, `select * from public.pay('tanks', 6000)`)).rows[0].paid, '6000.00');
+  assert.equal((await call(a, `select * from public.pay('snake', 100)`)).rows[0].paid, '0.00');
+  await assert.rejects(call(a, `select * from public.pay('snake', 6001)`), /payout/);
+  assert.equal(await sum(a), await bal(a));
+  // an idle round is closed by expire_rounds, and a late pay needs a new round
+  await db.query(`update public.rounds set last_at = now() - interval '31 minutes' where user_id = $1 and game = 'roulette'`, [a]);
+  await assert.rejects(call(a, `select * from public.pay('roulette', 1)`), /payout|round/);
+  assert.equal((await one<{ n: number }>(db, `select public.expire_rounds() n`)).n, 1);
+  assert.equal((await one<{ status: string }>(db, `select status from public.rounds where user_id = $1 and game = 'roulette'`, [a])).status, 'closed');
+  assert.equal((await one<{ n: number }>(db, `select public.expire_rounds() n`)).n, 0);
+  // bonus: 1 000 every 15 minutes by the server clock
+  const before = await bal(b);
+  assert.equal((await call(b, `select balance from public.claim_bonus()`)).rows[0].balance, String((before + 1000).toFixed(2)));
+  await assert.rejects(call(b, `select * from public.claim_bonus()`), /early/);
+  assert.equal(await bal(b), before + 1000);
+  await db.query(`update public.wallets set last_bonus = now() - interval '16 minutes' where user_id = $1`, [b]);
+  await call(b, `select * from public.claim_bonus()`);
+  assert.equal(await sum(b), await bal(b));
+  // rate: at most 120 bets per minute
+  const c = await user(db);
+  for (let i = 0; i < 120; i++) await call(c, `select public.bet('dice', 1)`);
+  await assert.rejects(call(c, `select public.bet('dice', 1)`), /rate/);
+  // import: once, clamped to 1 000 000, then the number stays
+  const d = await user(db);
+  assert.equal(Number((await call(d, `select public.import_wallet(5000000) v`)).rows[0].v), 1000000);
+  assert.equal(Number((await call(d, `select public.import_wallet(50) v`)).rows[0].v), 1000000);
+  assert.equal(await bal(d), 1000000);
+  assert.equal(await sum(d), 1000000);
+  const e = await user(db);
+  await call(e, `select public.bet('dice', 1)`);
+  assert.equal(Number((await call(e, `select public.import_wallet(900000) v`)).rows[0].v), 9999);
+  // betly:wallet in saves is ignored
+  await call(e, `insert into public.saves (key, data) values ('betly:wallet', '{"balance":99999,"rounds":1}')`);
+  assert.equal((await q(db, `select * from public.saves where key = 'betly:wallet'`)).length, 0);
+  await call(e, `insert into public.saves (key, data) values ('betly:snake', '{}')`);
+  assert.equal((await q(db, `select * from public.saves where key = 'betly:snake'`)).length, 1);
+  // the balance can never go below 0 or above 100 million, whatever the code does
+  await assert.rejects(db.query(`update public.wallets set balance = -0.01 where user_id = $1`, [a]));
+  await assert.rejects(db.query(`update public.wallets set balance = 100000000.01 where user_id = $1`, [a]));
+  // daily lotto: once, prize by rank (5 + lucky = 20 000)
+  const f = await user(db), g = await user(db);
+  await call(f, `insert into public.lotto_tickets (day, pid, name, nums, lucky) values (public.lotto_day(), 'device-0001', 'F', '{1,2,3,4,5,40}', 3)`);
+  await db.query(`update public.lotto_tickets set day = day - 1`);
+  const day = (await one<{ d: string }>(db, `select (public.lotto_day() - 1)::text d`)).d;
+  await assert.rejects(call(f, `select public.claim_daily_lotto($1)`, [day]), /draw/);
+  await db.query(`insert into public.lotto_draws (day, nums, lucky) values ($1, '{1,2,3,4,5,6}', 3)`, [day]);
+  await assert.rejects(call(g, `select public.claim_daily_lotto($1)`, [day]), /ticket/);
+  await assert.rejects(call(null, `select public.claim_daily_lotto($1)`, [day]));
+  assert.equal(Number((await call(f, `select public.claim_daily_lotto($1) v`, [day])).rows[0].v), 20000);
+  assert.equal(Number((await call(f, `select public.claim_daily_lotto($1) v`, [day])).rows[0].v), 0);
+  assert.equal(await bal(f), 30000);
+  assert.equal(await sum(f), 30000);
+  // audit: a tampered balance shows up, a clean ledger does not
+  assert.equal((await one<{ n: number }>(db, `select public.audit_ledger() n`)).n, 0);
+  await db.query(`update public.wallets set balance = balance + 5 where user_id = $1`, [g]);
+  assert.equal((await one<{ n: number }>(db, `select public.audit_ledger() n`)).n, 1);
+  assert.equal((await one<{ user_id: string }>(db, `select user_id from public.audit_log`)).user_id, g);
+}
+
 console.log('sql checks passed');

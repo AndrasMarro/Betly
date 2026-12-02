@@ -78,7 +78,7 @@ assert.equal(s2.phase, 'done');
 console.log('all engine checks passed');
 
 // Arcade: every strategy returns ~97 %
-import { crashPoint, minesMult, diceMult, diceProb, mineMult, hopMult, LEVELS, TILES } from '../src/games/arcade.ts';
+import { MAX_MULT_ARCADE, crashPoint, minesMult, diceMult, diceProb, mineMult, hopMult, LEVELS, TILES } from '../src/games/arcade.ts';
 {
   const N = 400_000;
   let ret = 0;
@@ -89,7 +89,7 @@ import { crashPoint, minesMult, diceMult, diceProb, mineMult, hopMult, LEVELS, T
   for (const mines of [1, 3, 10, 24]) for (let k = 1; k <= TILES - mines; k++) {
     let p = 1;
     for (let i = 0; i < k; i++) p *= (TILES - mines - i) / (TILES - i);
-    assert.ok(p * minesMult(mines, k) <= 0.97 + 1e-9 && p * minesMult(mines, k) > 0.95, `mines ${mines}/${k}`);
+    assert.ok(p * minesMult(mines, k) <= 0.97 + 1e-9 && (minesMult(mines, k) === MAX_MULT_ARCADE || p * minesMult(mines, k) > 0.95), `mines ${mines}/${k}`);
   }
   for (const n of [1, 2, 3]) for (const f of [6, 8, 10]) {
     for (const bet of ['under', 'mid', 'over', 'same', ...Array.from({ length: n * f - n + 1 }, (_, i) => 's' + (n + i))]) {
@@ -106,7 +106,7 @@ import { crashPoint, minesMult, diceMult, diceProb, mineMult, hopMult, LEVELS, T
   }
   for (const [lv, q] of Object.entries(LEVELS)) for (let k = 1; k <= 15; k++) {
     const ev = q ** k * hopMult(lv as any, k);
-    assert.ok(ev <= 0.97 + 1e-9 && ev > 0.95, `hop ${lv} ${k}`);
+    assert.ok(ev <= 0.97 + 1e-9 && (hopMult(lv as never, k) === MAX_MULT_ARCADE || ev > 0.95), `hop ${lv} ${k}`);
   }
   console.log('arcade checks passed');
 }
@@ -115,7 +115,7 @@ import { crashPoint, minesMult, diceMult, diceProb, mineMult, hopMult, LEVELS, T
 import { towerMult, towerSafe, TOWER, CLIMB, planMult, coinMult, hiloMult, pHigher, pLower, plinkoTable, plinkoProb, PLINKO_ROWS, RISKS, WHEELS, wheelLayout, SCRATCH, scratchCard } from '../src/games/arcade.ts';
 {
   const near = (ev: number, what: string, lo = 0.95) => assert.ok(ev <= 0.97 + 1e-9 && ev > lo, `${what}: ${ev}`);
-  for (const lv of Object.keys(TOWER) as (keyof typeof TOWER)[]) for (let k = 1; k <= 8; k++) near(towerSafe(lv) ** k * towerMult(lv, k), `tower ${lv} ${k}`);
+  for (const lv of Object.keys(TOWER) as (keyof typeof TOWER)[]) for (let k = 1; k <= 8; k++) near(towerSafe(lv) ** k * towerMult(lv, k), `tower ${lv} ${k}`, towerMult(lv, k) === MAX_MULT_ARCADE ? 0 : 0.95);
   for (let k = 1; k <= CLIMB.length; k++) near(CLIMB.slice(0, k).reduce((a, [t, b]) => (a * (t - b)) / t, 1) * planMult(CLIMB, k), `climb ${k}`, 0.9);
   for (let k = 1; k <= 10; k++) near(0.5 ** k * coinMult(k), `coin ${k}`);
   for (let r = 1; r <= 13; r++) { near(pHigher(r) * hiloMult([pHigher(r)]), `hilo hi ${r}`, 0.9); near(pLower(r) * hiloMult([pLower(r)]), `hilo lo ${r}`, 0.9); }
@@ -214,7 +214,7 @@ import { rng as rngMs } from '../src/lib/daily.ts';
     const [w, h, m] = MS_LEVELS[k];
     assert(Math.abs(customPay(w, h, m) - MS_PAYS[k]) <= 0.03, `${k}: custom formula matches the preset (${customPay(w, h, m)})`);
   }
-  assert(customPay(30, 24, 700) === 50 && customPay(9, 9, 1) === 1, 'custom pay is clamped to 1 … 50');
+  assert(customPay(30, 24, 700) === 10 && customPay(9, 9, 1) === 1, 'custom pay is clamped to 1 … 10');
   // thin boards: pay 1.0 at most, so win chance x pay <= 1 (measured P: 9x9x6 0.995, 12x12x12 0.992)
   assert(customPay(30, 24, 5) <= 1 && customPay(9, 9, 5) <= 1 && 0.995 * customPay(9, 9, 6) <= 1 && 0.992 * customPay(12, 12, 12) <= 1, 'thin boards never pay above the stake');
   assert(customPay(16, 16, 60) > customPay(16, 16, 50) && customPay(20, 20, 80) > customPay(10, 10, 20), 'more mines and bigger boards pay more');
@@ -2715,4 +2715,18 @@ import { newRun as crNewRun, tick as crTick, type CInput, type Run as CrRun } fr
     assert.ok(!idle.ok && /Ticks nach Ende/.test(idle.reason!), 'Leerlauf: ' + idle.reason);
   }
   console.log('tanks replay checks passed');
+}
+
+// Auszahlungsfaktor der Arcade-Spiele ist auf 10 000 geklemmt
+{
+  assert.equal(MAX_MULT_ARCADE, 10000);
+  assert.equal(crashPoint(1 - 1e-12), 10000);
+  assert.equal(rkMult(1e6), 10000);
+  assert.equal(crashStep(9999, 1e9, 0.999999999, 0.999999999), 10000);
+  assert.equal(coinMult(60), 10000);
+  assert.equal(hopMult('extreme', 15), 10000);
+  assert.equal(hiloMult(Array(30).fill(0.5)), 10000);
+  assert.equal(planMult(Array(40).fill([4, 3]) as never, 40), 10000);
+  assert.ok(towerMult('master', 8) <= 10000 && minesMult(24, 24) <= 10000);
+  assert.equal(minesMult(24, 24), 10000);
 }

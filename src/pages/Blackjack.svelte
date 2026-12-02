@@ -132,7 +132,7 @@
     if (st.phase === 'bet') untrack(() => { if (staked) risk.amt = 0; staked = 0; });
     else if (!betting && myExposure > staked) {
       const add = Math.min(myExposure - staked, untrack(() => wallet.balance));
-      untrack(() => { if (add > 0) { stake(add); staked += add; } });
+      untrack(() => { if (add >= 1) { stake(add); staked += add; } });
     }
   });
 

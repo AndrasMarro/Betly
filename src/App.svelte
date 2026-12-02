@@ -2,8 +2,7 @@
   import { fade } from 'svelte/transition';
   import Dialogs from './components/Dialogs.svelte';
   import Search from './components/Search.svelte';
-  import { settings, wallet, ui, fmt, bonusReadyIn, askName, tampered, risk } from './lib/state.svelte';
-  let tamperNote = $state(tampered);
+  import { settings, wallet, ui, fmt, bonusReadyIn, askName, risk } from './lib/state.svelte';
   import { t } from './lib/i18n';
   import { byId } from './lib/games';
   import { visit } from './lib/mine.svelte';
@@ -139,7 +138,6 @@
         <span class="chip" data-v="1000" style="--size:22px"></span>
         <span class="mono">{fmt(wallet.balance)}</span>
         <span class="plus" class:ready={bonusReady}>+</span>
-        {#if ui.bonus}{#key ui.bonus.id}<span class="dflash mono">+{fmt(ui.bonus.amt)} · Daily</span>{/key}{/if}
       </button>
       <button class="btn icon ghost find" onclick={() => (ui.search = true)} aria-label={t('search.title')} title={t('search.title') + ' ( / )'}>
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7" /><path d="M16.5 16.5L21 21" /></svg>
@@ -205,13 +203,6 @@
 <Dialogs />
 <Search />
 
-{#if tamperNote}
-  <div class="tamper" role="alert">
-    <span>{t('tamper')}</span>
-    <button class="btn sm" onclick={() => (tamperNote = false)}>OK</button>
-  </div>
-{/if}
-
 <style>
   :global(:root) { --nav-h: 68px; }
   .nav {
@@ -239,14 +230,11 @@
   }
   .balance { position: relative; }
   .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 100; max-width: calc(100vw - 32px); padding: 10px 16px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line-2); font-size: 0.9rem; text-align: center; pointer-events: none; }
-  .dflash { position: absolute; right: 8px; top: calc(100% + 6px); padding: 3px 8px; border-radius: 999px; background: var(--gold); color: #1d1505; font-size: 0.72rem; white-space: nowrap; pointer-events: none; animation: dflash 2.4s var(--ease-snap) forwards; }
-  @keyframes dflash { 0% { opacity: 0; transform: translateY(-6px); } 12% { opacity: 1; transform: none; } 80% { opacity: 1; } 100% { opacity: 0; transform: translateY(4px); } }
   .plus { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: var(--surface-2); font-size: 1.1rem; position: relative; }
   .plus.ready { background: var(--accent); color: var(--accent-ink); }
   .plus.ready::after { content: ''; position: absolute; inset: -3px; border-radius: 50%; border: 2px solid var(--accent); animation: ring 1.6s ease-out infinite; }
   @keyframes ring { to { transform: scale(1.5); opacity: 0; } }
   main { min-height: 70dvh; }
-  .tamper { position: fixed; left: 50%; bottom: 20px; translate: -50% 0; z-index: 300; display: flex; gap: 12px; align-items: center; max-width: calc(100% - 32px); padding: 12px 16px; border-radius: 18px; background: var(--surface); box-shadow: 0 0 0 1px var(--accent), 0 20px 50px rgba(0,0,0,.5); font-size: 0.88rem; }
   .foot { border-top: 1px solid var(--line); padding: 40px 0 48px; font-size: 0.85rem; }
   .foot .top { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px; margin-bottom: 18px; }
   .foot nav { display: flex; gap: 18px; flex-wrap: wrap; }

@@ -146,7 +146,7 @@
     </div>
   </header>
   {#if today}
-    <!-- slot of the day: the overview art, a bonus on every win in this machine -->
+    <!-- slot of the day: the overview art, highlighted today -->
     <button class="daily-slot" onclick={() => open(MACHINES.indexOf(today))}>
       <div class="dart"><GameArt id="slots" /></div>
       <div class="dtxt">
