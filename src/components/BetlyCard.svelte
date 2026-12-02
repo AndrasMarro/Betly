@@ -89,7 +89,34 @@
   role="img" aria-label={card.name} onpointermove={move} onpointerdown={move} onpointerleave={leave} onpointercancel={leave} onpointerup={(e) => e.pointerType === 'touch' && leave()}>
   <div class="inner">
     {#if back}
-      <div class="back"><div class="flute"></div><div class="plate"><span class="mark"></span><b>Betly</b></div></div>
+      <div class="back">
+        <svg viewBox="0 0 100 140" preserveAspectRatio="none" aria-hidden="true">
+          <defs>
+            <linearGradient id="bk-tin" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#aab3bd"/><stop offset=".5" stop-color="#6f7a86"/><stop offset="1" stop-color="#4a535e"/></linearGradient>
+            <pattern id="bk-flute" width="5" height="5" patternUnits="userSpaceOnUse"><rect width="5" height="5" fill="#c79a5c"/><rect width="2.2" height="5" fill="#a67a44"/></pattern>
+            <radialGradient id="bk-med" cx=".4" cy=".35" r=".8"><stop offset="0" stop-color="#2d3640"/><stop offset="1" stop-color="#10151b"/></radialGradient>
+            <radialGradient id="bk-rv" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#f1f3f5"/><stop offset=".6" stop-color="#8a949f"/><stop offset="1" stop-color="#3d454e"/></radialGradient>
+          </defs>
+          <rect width="100" height="140" fill="url(#bk-flute)"/>
+          <rect x="5" y="5" width="90" height="130" rx="5" fill="url(#bk-tin)" stroke="#2b3139" stroke-width=".8"/>
+          <rect x="9" y="9" width="82" height="122" rx="3" fill="none" stroke="#fff6" stroke-width=".5"/>
+          <rect x="11.5" y="11.5" width="77" height="117" rx="2" fill="none" stroke="#0005" stroke-width=".6" stroke-dasharray="1.6 1.6"/>
+          <g transform="translate(50 70)" fill="none" stroke="#1a2028" stroke-opacity=".55" stroke-width=".35">
+            {#each Array(18) as _, i}<ellipse rx="34" ry="12" transform="rotate({i * 10})"/>{/each}
+          </g>
+          <circle cx="50" cy="70" r="27" fill="url(#bk-med)" stroke="#d9dee3" stroke-width="1.6"/>
+          <circle cx="50" cy="70" r="22" fill="none" stroke="#e7b94a" stroke-width=".6"/>
+          <circle cx="50" cy="70" r="14" fill="#b8302a" stroke="#f4eecb" stroke-width="1.4"/>
+          <path d="M50 58 l3.4 8.6 9.2.6 -7.1 5.9 2.3 9 -7.8 -5 -7.8 5 2.3 -9 -7.1 -5.9 9.2 -.6z" fill="#f4eecb" stroke="#00000055" stroke-width=".4"/>
+          <path id="bk-arc" d="M33 70a17 17 0 0 1 34 0" fill="none"/>
+          <text font-size="4.4" font-weight="900" letter-spacing="1.1" fill="#e7b94a" text-anchor="middle" font-family="Trebuchet MS, sans-serif"><textPath href="#bk-arc" startOffset="50%">BETLY</textPath></text>
+          {#each [[14,14],[86,14],[14,126],[86,126],[50,14],[50,126],[14,70],[86,70]] as [x,y]}
+            <circle cx={x} cy={y} r="2.6" fill="url(#bk-rv)" stroke="#2b3139" stroke-width=".4"/><circle cx={x - .6} cy={y - .7} r=".7" fill="#fff9"/>
+          {/each}
+          <text x="50" y="122" font-size="4" font-weight="800" letter-spacing="1" fill="#1a2028" fill-opacity=".75" text-anchor="middle" font-family="Courier New, monospace">BTL-01</text>
+        </svg>
+        <div class="shine"></div>
+      </div>
     {:else}
       <div class="frame">
         {#if full}<div class="img full">{@render art()}</div>{/if}
@@ -200,8 +227,7 @@
   @keyframes sweep { from { background-position: 150% 0; } to { background-position: -50% 0; } }
 
   /* back */
-  .back { position: absolute; inset: 0; display: grid; place-items: center; background: #b98d55; }
-  .flute { position: absolute; inset: 0; background: repeating-linear-gradient(90deg, #d2a96b 0 3cqw, #a37a45 3cqw 4.5cqw); }
-  .plate { position: relative; display: grid; place-items: center; gap: 2cqw; width: 66%; aspect-ratio: 1; background: #1f2630; border: 2cqw solid #98a1ad; border-radius: 50%; color: #f4eecb; font-size: 11cqw; font-weight: 900; letter-spacing: .1em; text-transform: uppercase; align-content: center; box-shadow: inset 0 0 0 1cqw #0006; }
-  .mark { width: 22cqw; height: 22cqw; border-radius: 50%; background: conic-gradient(#e7b94a, #b8302a, #e7b94a); border: 1.6cqw solid #f4eecb; }
+  .back { position: absolute; inset: 0; }
+  .back svg { width: 100%; height: 100%; display: block; }
+  .shine { position: absolute; inset: 0; background: linear-gradient(115deg, #0000 30%, #fff3 45%, #0000 60%); pointer-events: none; }
 </style>

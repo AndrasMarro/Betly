@@ -4,6 +4,7 @@
   import { account } from '../lib/account.svelte';
   import { CARD_SET_1, CARD_GROUPS, type CardGroup, type SetCardDef } from '../lib/cardSet1';
   import { collection, loadCollection, toCard, disenchant, disenchantDupes, craft, DUST } from '../lib/cards.svelte';
+  import { trades, loadTrades } from '../lib/trades.svelte';
   import BetlyCard from '../components/BetlyCard.svelte';
 
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
@@ -25,7 +26,8 @@
   const dupes = $derived(CARD_SET_1.reduce((n, d) => n + Math.max(0, own(d.id) - 1), 0));
   const cw = $derived(Math.max(104, Math.min(190, Math.floor((innerWidth - 60) / 2))));
 
-  $effect(() => { if (account.user) loadCollection(); });
+  $effect(() => { if (account.user) { loadCollection(); loadTrades(); } });
+  const inbox = $derived(trades.list.filter((t) => t.dir === 'in' && t.status === 'open').length);
 
   async function run(f: () => Promise<unknown>) {
     if (busy) return;
@@ -47,6 +49,7 @@
     <div class="row">
       <span class="dust" title={L('Splitter', 'Shards')}>◈ {collection.dust}</span>
       <a class="btn" href="#/packs">{L('Packs', 'Packs')}</a>
+      <a class="btn tr" href="#/trades">{L('Tausch', 'Trade')}{#if inbox}<span class="mark" aria-label={L(`${inbox} offene Angebote`, `${inbox} open offers`)}>{inbox}</span>{/if}</a>
     </div>
   </div>
 
@@ -125,6 +128,8 @@
   .cell.ghost { border: 2px dashed var(--line-2); border-radius: 12px; background: var(--bg-2); display: grid; place-items: center; opacity: .6; }
   .no { font-family: 'Geist Mono Variable', ui-monospace, monospace; font-size: 1.4rem; color: var(--muted); }
   .qty { position: absolute; top: -6px; right: -6px; background: var(--accent); color: var(--accent-ink); font-size: .78rem; font-weight: 700; padding: 3px 9px; border-radius: 999px; }
+  .tr { position: relative; }
+  .mark { margin-left: 6px; background: var(--accent); color: var(--accent-ink); font-size: .72rem; font-weight: 700; padding: 1px 7px; border-radius: 999px; }
   .veil { position: fixed; inset: 0; z-index: 200; background: rgba(0, 0, 0, .86); backdrop-filter: blur(8px); display: grid; place-items: center; align-content: center; gap: 14px; padding: 10px; }
   .act { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; align-items: center; color: #fff; }
   @media (max-width: 560px) { .pg { padding: 18px 14px 40px; } .grid { gap: 16px 10px; } }

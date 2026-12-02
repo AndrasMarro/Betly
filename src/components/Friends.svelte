@@ -1,7 +1,7 @@
 <script lang="ts">
   // Friends block of the account dialog: my code and link, add by code, requests and list.
   import { myFriendCode, addFriend, myFriends, acceptFriend, removeFriend, type Friend } from '../lib/ranks.svelte';
-  import { settings } from '../lib/state.svelte';
+  import { settings, ui } from '../lib/state.svelte';
   let status = $state('');
   let tm: ReturnType<typeof setTimeout>;
   const flash = (m: string) => { status = m; clearTimeout(tm); tm = setTimeout(() => (status = ''), 4000); };
@@ -63,6 +63,7 @@
       {/each}
       {#each part('friend') as f (f.id)}
         <li><i class="av">{ini(f.name)}</i><span class="nm">{tag(f)}{#if f.guest} 👤{/if}</span><em class="badge ok">{L('Freund', 'Friend')}</em>
+          <a class="btn sm" href="#/trades?to={f.uid}" onclick={() => (ui.account = false)}>{L('Tauschen', 'Trade')}</a>
           <button class="btn icon sm ghost" onclick={() => act(() => removeFriend(f.id))} aria-label={L('Entfernen', 'Remove')} title={L('Entfernen', 'Remove')}>×</button></li>
       {/each}
       {#each part('outgoing') as f (f.id)}

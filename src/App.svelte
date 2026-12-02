@@ -59,6 +59,7 @@
     admin: () => import('./pages/Admin.svelte'),
     packs: () => import('./pages/Packs.svelte'),
     album: () => import('./pages/Album.svelte'),
+    trades: () => import('./pages/Trades.svelte'),
     'cards-preview': () => import('./pages/CardsPreview.svelte'),
     friend: () => import('./pages/FriendLink.svelte'),
     soon: () => import('./pages/Soon.svelte'),
@@ -135,7 +136,7 @@
       {#each links as [id, key]}
         <a href="#/{id}" class:on={activeCat === id}>{t(key)}</a>
       {/each}
-      <a href="#/packs" class:on={section === 'packs' || section === 'album'}>{settings.lang === 'de' ? 'Karten' : 'Cards'}</a>
+      <a href="#/packs" class:on={section === 'packs' || section === 'album'}>{settings.lang === 'de' ? 'Karten' : 'Cards'}<span class="beta">Beta</span></a>
     </div>
     <div class="tools">
       <button class="balance" onclick={() => (ui.credits = true)} aria-label={t('nav.credits')} title={fmt(wallet.balance, true)}>
@@ -221,6 +222,7 @@
   .links { display: flex; gap: 4px; padding: 4px; border-radius: 999px; border: 1px solid var(--line); }
   .links a { text-decoration: none; font-size: 0.85rem; padding: 7px 14px; border-radius: 999px; color: var(--muted); transition: color 0.2s, background 0.2s; }
   .links a:hover { color: var(--text); }
+  .beta { margin-left: 6px; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--line-2); font-size: .62rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); vertical-align: 1px; }
   .links a.on { background: var(--surface-2); color: var(--text); }
   .tools { display: flex; gap: 6px; align-items: center; }
   .music.off { opacity: 0.4; }
