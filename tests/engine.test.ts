@@ -2722,7 +2722,8 @@ import { newRun as crNewRun, tick as crTick, type CInput, type Run as CrRun } fr
   assert.equal(MAX_MULT_ARCADE, 10000);
   assert.equal(crashPoint(1 - 1e-12), 10000);
   assert.equal(rkMult(1e6), 10000);
-  assert.equal(crashStep(9999, 1e9, 0.999999999, 0.999999999), 10000);
+  assert.equal(crashStep(9999, 1e9, 0, 0.999999999), 10000);
+  assert.equal(crashStep(10000, 10000), 10000, 'der Flug endet an der Grenze, sonst fliegt die Rakete ewig');
   assert.equal(coinMult(60), 10000);
   assert.equal(hopMult('extreme', 15), 10000);
   assert.equal(hiloMult(Array(30).fill(0.5)), 10000);

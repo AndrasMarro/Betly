@@ -14,6 +14,7 @@ export const crashPoint = (u = Math.random()) => cap(Math.max(1, r2(EDGE / (1 - 
  * multiplier if it explodes in (prev, m], otherwise null. Same distribution as crashPoint().
  */
 export function crashStep(prev: number, m: number, u = Math.random(), v = Math.random()) {
+  if (prev >= MAX_MULT_ARCADE) return MAX_MULT_ARCADE; // the flight ends at the cap (Rocket pays everyone still in at the cap)
   if (u < 1 - prev / m) return cap(Math.max(prev, r2(prev / (1 - v * (1 - prev / m)))));
   return null;
 }

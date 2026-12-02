@@ -5,7 +5,7 @@
   import BetInput from '../components/BetInput.svelte';
   import RoomBar from '../components/RoomBar.svelte';
   import Sprite from '../components/Sprite.svelte';
-  import { multAt, secAt, crashStep, bustAtStart } from '../games/arcade';
+  import { multAt, secAt, crashStep, bustAtStart, MAX_MULT_ARCADE } from '../games/arcade';
   import { Room } from '../lib/net.svelte';
   import { settings, wallet, settle, stake, risk, fmt } from '../lib/state.svelte';
   import { short } from '../lib/chips';
@@ -109,7 +109,10 @@
   }
   function boom() {
     clearInterval(ticker);
-    for (const p of share.players) if (p.bet && !p.cash && p.auto && p.auto <= crashAt) p.cash = p.auto;
+    for (const p of share.players) {
+      if (p.bet && !p.cash && p.auto && p.auto <= crashAt) p.cash = p.auto;
+      else if (p.bet && !p.cash && crashAt >= MAX_MULT_ARCADE) p.cash = MAX_MULT_ARCADE; // reached the cap: everyone still in is paid
+    }
     share.phase = 'boom';
     share.crash = crashAt;
     share.history = [crashAt, ...share.history].slice(0, 16);
