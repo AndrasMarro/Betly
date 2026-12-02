@@ -18,6 +18,26 @@
   --glow: rgba(90, 140, 255, 0.14); --hero-red: #ff5a6a;
   color-scheme: dark;
 }
+[data-theme='ember'] {
+  --bg: #0f0a07; --bg-2: #17100b; --surface: #1e150f; --surface-2: #281c13;
+  --line: rgba(255, 190, 120, 0.10); --line-2: rgba(255, 190, 120, 0.2);
+  --text: #f6ebdd; --muted: rgba(246, 235, 221, 0.58);
+  --accent: #ff7a1a; --accent-ink: #1a0d03; --gold: #e0a24a;
+  --felt: #3a1d12; --felt-2: #24100a; --felt-line: rgba(255, 200, 150, 0.3);
+  --pocket-red: #d6401f; --pocket-black: #1a1210; --pocket-green: #5f8a3a;
+  --glow: rgba(255, 122, 26, 0.14); --hero-red: #ff6a3a;
+  color-scheme: dark;
+}
+[data-theme='jade'] {
+  --bg: #061312; --bg-2: #0a1c1a; --surface: #0f2624; --surface-2: #153331;
+  --line: rgba(140, 230, 210, 0.10); --line-2: rgba(140, 230, 210, 0.2);
+  --text: #e6f4ef; --muted: rgba(230, 244, 239, 0.58);
+  --accent: #2fd1a0; --accent-ink: #03150f; --gold: #c9a95c;
+  --felt: #0c4a45; --felt-2: #062f2c; --felt-line: rgba(190, 255, 235, 0.3);
+  --pocket-red: #c9433f; --pocket-black: #0a1716; --pocket-green: #1f9e72;
+  --glow: rgba(47, 209, 160, 0.13); --hero-red: #ff6a64;
+  color-scheme: dark;
+}
 [data-theme='ivory'] {
   --bg: #f6f4ef; --bg-2: #efece5; --surface: #ffffff; --surface-2: #f3f1ec;
   --line: rgba(20, 20, 25, 0.09); --line-2: rgba(20, 20, 25, 0.18);
@@ -129,3 +149,11 @@ dialog[open] { animation: pop 0.45s cubic-bezier(0.16, 1, 0.3, 1); }
 .rise { animation: rise 0.5s var(--spring-snappy) both; animation-delay: calc(var(--i, 0) * 70ms); }
 @keyframes rise { from { opacity: 0; transform: translateY(10px); } }
 @media (prefers-reduced-motion: reduce) { .rise { animation: fade-in 0.2s both; } @keyframes fade-in { from { opacity: 0; } } }
+
+/* profile frames (shop): ring around a round avatar */
+.pfp { border-radius: 50%; flex: none; position: relative; }
+.pfp.frame-silver { box-shadow: 0 0 0 2px #cfd5dc, 0 0 0 3.5px #6b7480, 0 0 6px rgba(220, 230, 245, 0.35); }
+.pfp.frame-gold { box-shadow: 0 0 0 2px #f3d27a, 0 0 0 3.5px #9a6b17, 0 0 10px rgba(255, 215, 110, 0.55); }
+.pfp.frame-neon { box-shadow: 0 0 0 2px #ff3da6, 0 0 0 3.5px #19e6ff, 0 0 12px rgba(255, 61, 166, 0.65), 0 0 18px rgba(25, 230, 255, 0.35); animation: pfp-neon 2.4s var(--ease-snap) infinite alternate; }
+@keyframes pfp-neon { from { opacity: 0.82; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .pfp.frame-neon { animation: none; } }

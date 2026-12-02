@@ -12,7 +12,8 @@ const load = <T extends object>(key: string, def: T): T => {
   }
 };
 
-export type Theme = 'noir' | 'midnight' | 'ivory';
+export type Theme = 'noir' | 'midnight' | 'ivory' | 'ember' | 'jade';
+export type CardBack = 'tin' | 'copper' | 'night' | 'gold';
 export type Lang = 'de' | 'en';
 
 export const settings = $state(
@@ -32,6 +33,8 @@ export const settings = $state(
     cards: ((): 'classic' | 'de' | 'fr' | 'intl' | 'ru' => { try { return (localStorage.getItem('betly:jass-deck') as 'de') || 'de'; } catch { return 'de'; } })(),
     // the 52-card games have their own choice and start on the drawn standard cards
     cards52: 'classic' as Deck,
+    // card back skin (non-default ones need to be bought in the shop)
+    cardback: 'tin' as CardBack,
   }),
 );
 

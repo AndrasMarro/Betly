@@ -33,6 +33,7 @@
   }
   const ini = (n: string) => (n.trim()[0] ?? '?').toUpperCase();
   const tag = (f: Friend) => (f.code ? `${f.name}#${f.code}` : f.name);
+  const fr = (f: Friend) => (f.frame?.startsWith('frame-') ? f.frame : '');
   const part = (s: Friend['state']) => list?.filter((f) => f.state === s) ?? [];
 </script>
 
@@ -57,17 +58,17 @@
   {#if list}
     <ul>
       {#each part('incoming') as f (f.id)}
-        <li><i class="av">{ini(f.name)}</i><span class="nm">{tag(f)}</span><em class="badge req">{L('Anfrage', 'Request')}</em>
+        <li><i class="av pfp {fr(f)}">{ini(f.name)}</i><span class="nm">{tag(f)}</span><em class="badge req">{L('Anfrage', 'Request')}</em>
           <button class="btn icon sm" onclick={() => act(() => acceptFriend(f.id))} aria-label={L('Annehmen', 'Accept')} title={L('Annehmen', 'Accept')}>✓</button>
           <button class="btn icon sm ghost" onclick={() => act(() => removeFriend(f.id))} aria-label={L('Ablehnen', 'Decline')} title={L('Ablehnen', 'Decline')}>×</button></li>
       {/each}
       {#each part('friend') as f (f.id)}
-        <li><i class="av">{ini(f.name)}</i><span class="nm">{tag(f)}{#if f.guest} 👤{/if}</span><em class="badge ok">{L('Freund', 'Friend')}</em>
+        <li><i class="av pfp {fr(f)}">{ini(f.name)}</i><span class="nm">{tag(f)}{#if f.guest} 👤{/if}</span><em class="badge ok">{L('Freund', 'Friend')}</em>
           <a class="btn sm" href="#/trades?to={f.uid}" onclick={() => (ui.account = false)}>{L('Tauschen', 'Trade')}</a>
           <button class="btn icon sm ghost" onclick={() => act(() => removeFriend(f.id))} aria-label={L('Entfernen', 'Remove')} title={L('Entfernen', 'Remove')}>×</button></li>
       {/each}
       {#each part('outgoing') as f (f.id)}
-        <li><i class="av">{ini(f.name)}</i><span class="nm">{tag(f)}</span><em class="badge">{L('gesendet', 'sent')}</em>
+        <li><i class="av pfp {fr(f)}">{ini(f.name)}</i><span class="nm">{tag(f)}</span><em class="badge">{L('gesendet', 'sent')}</em>
           <button class="btn icon sm ghost" onclick={() => act(() => removeFriend(f.id))} aria-label={L('Zurücknehmen', 'Withdraw')} title={L('Zurücknehmen', 'Withdraw')}>×</button></li>
       {/each}
     </ul>

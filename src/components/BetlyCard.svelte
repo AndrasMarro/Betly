@@ -11,13 +11,24 @@
 </script>
 
 <script lang="ts">
-  import { settings } from '../lib/state.svelte';
+  import { settings, type CardBack } from '../lib/state.svelte';
+  import { owns } from '../lib/shop.svelte';
   const ART = Object.fromEntries(
     Object.entries(import.meta.glob('../assets/cards/*.webp', { eager: true, import: 'default' }))
       .map(([k, v]) => [k.split('/').pop()!.replace('.webp', ''), v as string])
   );
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
-  let { card, back = false, strength = 12, width = 300 }: { card: CardData; back?: boolean; strength?: number; width?: number } = $props();
+  // `back` shows the back side; `skin` picks the material (default: the owned choice from the settings, else tin)
+  let { card, back = false, skin, strength = 12, width = 300 }: { card: CardData; back?: boolean; skin?: CardBack; strength?: number; width?: number } = $props();
+  const sk = $derived<CardBack>(skin ?? (settings.cardback !== 'tin' && owns('back-' + settings.cardback) ? settings.cardback : 'tin'));
+  // [flute a, flute b, plate light, mid, dark, edge, medal light, medal dark, rivet light, rivet mid, rivet dark, ring, disc, label]
+  const PAL: Record<CardBack, string[]> = {
+    tin: ['#c79a5c', '#a67a44', '#aab3bd', '#6f7a86', '#4a535e', '#2b3139', '#2d3640', '#10151b', '#f1f3f5', '#8a949f', '#3d454e', '#d9dee3', '#b8302a', '#1a2028'],
+    copper: ['#7a4a2a', '#5c3519', '#e0a070', '#b0653a', '#6e3a20', '#3a1d0e', '#4a5e50', '#1c2a24', '#ffd9b8', '#c0764a', '#6a3a22', '#5fb89a', '#3f8f78', '#2a140a'],
+    night: ['#1a2442', '#101a33', '#34508c', '#1c2d5c', '#0d1733', '#050a1a', '#1a2750', '#070c1f', '#e8eeff', '#8fa6e0', '#34457a', '#aebbe8', '#3a2f7a', '#aebbe8'],
+    gold: ['#8a6a1c', '#6b4f10', '#fbe7a1', '#d9a937', '#8c6414', '#4a3208', '#6a4a10', '#2a1c04', '#fffbe0', '#e8c25a', '#8a6414', '#fff0b0', '#b8302a', '#3a2606'],
+  };
+  const pal = $derived(PAL[sk]);
 
   const TYPES: Record<CardType, [string, string, string]> = {
     tank: ['Panzer', 'Tank', '#6b7a3a'], arcade: ['Arcade', 'Arcade', '#19c7c0'], slot: ['Slot', 'Slot', '#b8302a'],
@@ -92,28 +103,28 @@
       <div class="back">
         <svg viewBox="0 0 100 140" preserveAspectRatio="none" aria-hidden="true">
           <defs>
-            <linearGradient id="bk-tin" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#aab3bd"/><stop offset=".5" stop-color="#6f7a86"/><stop offset="1" stop-color="#4a535e"/></linearGradient>
-            <pattern id="bk-flute" width="5" height="5" patternUnits="userSpaceOnUse"><rect width="5" height="5" fill="#c79a5c"/><rect width="2.2" height="5" fill="#a67a44"/></pattern>
-            <radialGradient id="bk-med" cx=".4" cy=".35" r=".8"><stop offset="0" stop-color="#2d3640"/><stop offset="1" stop-color="#10151b"/></radialGradient>
-            <radialGradient id="bk-rv" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#f1f3f5"/><stop offset=".6" stop-color="#8a949f"/><stop offset="1" stop-color="#3d454e"/></radialGradient>
+            <linearGradient id="bk-{sk}-tin" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color={pal[2]}/><stop offset=".5" stop-color={pal[3]}/><stop offset="1" stop-color={pal[4]}/></linearGradient>
+            <pattern id="bk-{sk}-flute" width="5" height="5" patternUnits="userSpaceOnUse"><rect width="5" height="5" fill={pal[0]}/><rect width="2.2" height="5" fill={pal[1]}/></pattern>
+            <radialGradient id="bk-{sk}-med" cx=".4" cy=".35" r=".8"><stop offset="0" stop-color={pal[6]}/><stop offset="1" stop-color={pal[7]}/></radialGradient>
+            <radialGradient id="bk-{sk}-rv" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color={pal[8]}/><stop offset=".6" stop-color={pal[9]}/><stop offset="1" stop-color={pal[10]}/></radialGradient>
           </defs>
-          <rect width="100" height="140" fill="url(#bk-flute)"/>
-          <rect x="5" y="5" width="90" height="130" rx="5" fill="url(#bk-tin)" stroke="#2b3139" stroke-width=".8"/>
+          <rect width="100" height="140" fill="url(#bk-{sk}-flute)"/>
+          <rect x="5" y="5" width="90" height="130" rx="5" fill="url(#bk-{sk}-tin)" stroke={pal[5]} stroke-width=".8"/>
           <rect x="9" y="9" width="82" height="122" rx="3" fill="none" stroke="#fff6" stroke-width=".5"/>
           <rect x="11.5" y="11.5" width="77" height="117" rx="2" fill="none" stroke="#0005" stroke-width=".6" stroke-dasharray="1.6 1.6"/>
-          <g transform="translate(50 70)" fill="none" stroke="#1a2028" stroke-opacity=".55" stroke-width=".35">
+          <g transform="translate(50 70)" fill="none" stroke={pal[13]} stroke-opacity=".55" stroke-width=".35">
             {#each Array(18) as _, i}<ellipse rx="34" ry="12" transform="rotate({i * 10})"/>{/each}
           </g>
-          <circle cx="50" cy="70" r="27" fill="url(#bk-med)" stroke="#d9dee3" stroke-width="1.6"/>
+          <circle cx="50" cy="70" r="27" fill="url(#bk-{sk}-med)" stroke={pal[11]} stroke-width="1.6"/>
           <circle cx="50" cy="70" r="22" fill="none" stroke="#e7b94a" stroke-width=".6"/>
-          <circle cx="50" cy="70" r="14" fill="#b8302a" stroke="#f4eecb" stroke-width="1.4"/>
+          <circle cx="50" cy="70" r="14" fill={pal[12]} stroke="#f4eecb" stroke-width="1.4"/>
           <path d="M50 58 l3.4 8.6 9.2.6 -7.1 5.9 2.3 9 -7.8 -5 -7.8 5 2.3 -9 -7.1 -5.9 9.2 -.6z" fill="#f4eecb" stroke="#00000055" stroke-width=".4"/>
-          <path id="bk-arc" d="M33 70a17 17 0 0 1 34 0" fill="none"/>
-          <text font-size="4.4" font-weight="900" letter-spacing="1.1" fill="#e7b94a" text-anchor="middle" font-family="Trebuchet MS, sans-serif"><textPath href="#bk-arc" startOffset="50%">BETLY</textPath></text>
+          <path id="bk-{sk}-arc" d="M33 70a17 17 0 0 1 34 0" fill="none"/>
+          <text font-size="4.4" font-weight="900" letter-spacing="1.1" fill="#e7b94a" text-anchor="middle" font-family="Trebuchet MS, sans-serif"><textPath href="#bk-{sk}-arc" startOffset="50%">BETLY</textPath></text>
           {#each [[14,14],[86,14],[14,126],[86,126],[50,14],[50,126],[14,70],[86,70]] as [x,y]}
-            <circle cx={x} cy={y} r="2.6" fill="url(#bk-rv)" stroke="#2b3139" stroke-width=".4"/><circle cx={x - .6} cy={y - .7} r=".7" fill="#fff9"/>
+            <circle cx={x} cy={y} r="2.6" fill="url(#bk-{sk}-rv)" stroke={pal[5]} stroke-width=".4"/><circle cx={x - .6} cy={y - .7} r=".7" fill="#fff9"/>
           {/each}
-          <text x="50" y="122" font-size="4" font-weight="800" letter-spacing="1" fill="#1a2028" fill-opacity=".75" text-anchor="middle" font-family="Courier New, monospace">BTL-01</text>
+          <text x="50" y="122" font-size="4" font-weight="800" letter-spacing="1" fill={pal[13]} fill-opacity=".75" text-anchor="middle" font-family="Courier New, monospace">BTL-01</text>
         </svg>
         <div class="shine"></div>
       </div>

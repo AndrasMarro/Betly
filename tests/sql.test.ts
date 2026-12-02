@@ -1117,4 +1117,89 @@ async function best(db: PGlite, uid: string, score: number) {
   assert.equal((await call(g, `select * from public.dust`)).rows.length, 1);
 }
 
+// ---------- shop (012) ----------
+{
+  const db = await fresh(true);
+  const call = (u: string | null, sql: string, args: unknown[] = []) => as(db, u, () => db.query(sql, args));
+  await db.exec(readFileSync(new URL('012_shop.sql', dir), 'utf8')); // running it twice changes nothing
+  const bal = async (u: string) => Number((await one<{ b: string }>(db, `select balance::text b from public.wallets where user_id = $1`, [u])).b);
+  const ledgerSum = async (u: string) => Number((await one<{ s: string }>(db, `select sum(delta)::text s from public.ledger where user_id = $1`, [u])).s);
+  const fund = async (u: string, amt: number) => { await db.query(`update public.wallets set balance = balance + $2 where user_id = $1`, [u, amt]); await db.query(`insert into public.ledger (user_id, delta, reason) values ($1, $2, 'import')`, [u, amt]); };
+  const buy = (u: string, item: string, req: string | null = crypto.randomUUID()) => call(u, `select public.buy_item($1, $2) r`, [item, req]).then((r) => (r.rows[0] as { r: { item: string; balance: number } }).r);
+  const a = await user(db), b = await user(db), g = await user(db, { anon: true });
+  await fund(a, 50000);
+
+  // closed to anon, no direct writes
+  for (const f of [`shop_list()`, `buy_item('theme-ember', null)`, `set_cosmetic('title', null)`]) await assert.rejects(call(null, `select * from public.${f}`), /permission denied/, f);
+  await assert.rejects(call(a, `insert into public.owned_items (user_id, item_id) values ($1, 'theme-ember')`, [a]));
+  await assert.rejects(call(a, `update public.shop_items set price = 1`));
+  await assert.rejects(call(a, `update public.profiles set frame = 'frame-gold' where id = $1`, [a]));
+  assert.equal((await call(null, `select * from public.shop_items`)).rows.length, 12);
+
+  // purchase: -price, ownership, ledger
+  const before = await bal(a);
+  const r1 = await buy(a, 'title-lucky');
+  assert.deepEqual([r1.item, Number(r1.balance), await bal(a)], ['title-lucky', before - 10000, before - 10000]);
+  assert.equal((await q(db, `select 1 from public.owned_items where user_id = $1 and item_id = 'title-lucky'`, [a])).length, 1);
+  assert.equal((await one<{ delta: string }>(db, `select delta::text from public.ledger where user_id = $1 and reason = 'shop'`, [a])).delta, '-10000.00');
+  const list = (await call(a, `select * from public.shop_list()`)).rows as { id: string; kind: string; owned: boolean }[];
+  assert.equal(list.length, 12); assert.deepEqual(list.filter((x) => x.owned).map((x) => x.id), ['title-lucky']);
+  assert.deepEqual(list.map((x) => x.kind), [...list.map((x) => x.kind)].sort());
+
+  // second purchase: owned, nothing booked
+  await assert.rejects(buy(a, 'title-lucky'), /owned/);
+  assert.equal(await bal(a), before - 10000);
+
+  // unknown / inactive: item
+  await assert.rejects(buy(a, 'nope'), /item/);
+  await db.exec(`update public.shop_items set active = false where id = 'frame-neon'`);
+  await assert.rejects(buy(a, 'frame-neon'), /item/);
+  assert.ok(!((await call(a, `select id from public.shop_list()`)).rows as { id: string }[]).some((x) => x.id === 'frame-neon'));
+  await db.exec(`update public.shop_items set active = true where id = 'frame-neon'`);
+
+  // too little credits: funds, nothing booked
+  await assert.rejects(buy(b, 'theme-jade'), /funds/);
+  assert.equal(await bal(b), 10000); assert.equal((await q(db, `select 1 from public.owned_items where user_id = $1`, [b])).length, 0);
+  assert.equal((await q(db, `select 1 from public.ledger where user_id = $1 and reason = 'shop'`, [b])).length, 0);
+
+  // same request twice: one booking
+  const req = crypto.randomUUID(), b0 = await bal(a);
+  await buy(a, 'back-gold', req); const again = await buy(a, 'back-gold', req);
+  assert.equal(again.item, 'back-gold'); assert.equal(await bal(a), b0 - 8000);
+  assert.equal((await q(db, `select 1 from public.ledger where user_id = $1 and delta = -8000`, [a])).length, 1);
+  await assert.rejects(call(b, `select public.buy_item('back-night', $1)`, [req])); // a's request id is not reusable by b
+  assert.equal((await q(db, `select 1 from public.owned_items where user_id = $1`, [b])).length, 0);
+
+  // guest: guest, nothing booked
+  await fund(g, 50000);
+  await assert.rejects(buy(g, 'back-night'), /guest/);
+  assert.equal((await q(db, `select 1 from public.owned_items where user_id = $1`, [g])).length, 0);
+
+  // set_cosmetic: only bought, only the right kind
+  await assert.rejects(call(a, `select public.set_cosmetic('title', 'title-dealer')`), /item/); // not bought
+  await assert.rejects(call(a, `select public.set_cosmetic('frame', 'title-lucky')`), /item/); // wrong kind
+  await assert.rejects(call(a, `select public.set_cosmetic('title', 'back-gold')`), /item/);
+  await assert.rejects(call(a, `select public.set_cosmetic('theme', 'theme-ember')`), /kind/);
+  await assert.rejects(call(b, `select public.set_cosmetic('title', 'title-lucky')`), /item/); // a's item is not b's
+  await call(a, `select public.set_cosmetic('title', 'title-lucky')`);
+  await buy(a, 'frame-gold'); await call(a, `select public.set_cosmetic('frame', 'frame-gold')`);
+  assert.deepEqual((await call(null, `select title, frame from public.profiles where id = $1`, [a])).rows[0], { title: 'title-lucky', frame: 'frame-gold' }); // readable by everyone
+  await call(a, `select public.set_cosmetic('frame', null)`); await call(a, `select public.set_cosmetic('title', null)`);
+  assert.deepEqual(await one(db, `select title, frame from public.profiles where id = $1`, [a]), { title: null, frame: null });
+
+  // friends and ranks list frame
+  await call(a, `select public.set_cosmetic('frame', 'frame-gold')`);
+  await db.query(`insert into public.friends (from_id, to_id, accepted) values ($1, $2, true)`, [a, b]);
+  assert.equal(((await call(b, `select * from public.my_friends()`)).rows[0] as { frame: string }).frame, 'frame-gold');
+  const run = await one<{ id: string }>(db, `insert into public.runs (user_id, board, seed, version, status, score, finished_at) values ($1, 'g2048', 1, 'x', 'verified', 5, now()) returning id`, [a]);
+  await db.query(`insert into public.best_scores (board, period, user_id, score, run_id, achieved_at) values ('g2048', 'all', $1, 5, $2, now())`, [a, run.id]);
+  assert.equal(((await call(null, `select * from public.top_scores('g2048', 'all')`)).rows[0] as { frame: string }).frame, 'frame-gold');
+
+  // others' ownership is not readable; books balance
+  assert.equal((await call(b, `select item_id from public.owned_items`)).rows.length, 0);
+  assert.equal((await call(a, `select item_id from public.owned_items`)).rows.length, 3);
+  await assert.rejects(call(a, `select request_id from public.owned_items`), /permission denied/);
+  for (const u of [a, b, g]) assert.equal(await ledgerSum(u), await bal(u));
+}
+
 console.log('sql checks passed');

@@ -5,6 +5,8 @@
   import Friends from './Friends.svelte';
   import DeckSelect from './DeckSelect.svelte';
   import { JASS, FULL } from '../lib/decks';
+  import CardIcon from './CardIcon.svelte';
+  import { shop, owns, loadShop } from '../lib/shop.svelte';
   import { account, signIn, signOut, deleteAccount, exportData } from '../lib/account.svelte';
 
   let credits: HTMLDialogElement, prefs: HTMLDialogElement, gate: HTMLDialogElement, acct: HTMLDialogElement;
@@ -45,7 +47,11 @@
     if (claimBonus()) sfx('win');
     now = Date.now();
   }
-  const themes: Theme[] = ['noir', 'midnight', 'ivory'];
+  const themes: Theme[] = ['noir', 'midnight', 'ivory', 'ember', 'jade'];
+  const locked = (th: Theme) => (th === 'ember' || th === 'jade') && !owns('theme-' + th);
+  $effect(() => { if (ui.settings && account.user && !account.user.guest) loadShop(); });
+  // a saved theme that is not owned (any more) falls back; only once the shop answered, so offline nothing flips
+  $effect(() => { if (shop.loaded && locked(settings.theme)) settings.theme = 'noir'; });
 </script>
 
 {#snippet google(onclick: () => void)}
@@ -122,9 +128,13 @@
     <div class="field">{t('settings.theme')}
       <div class="themes">
         {#each themes as th}
-          <button class="th" data-theme={th} class:on={settings.theme === th} onclick={() => (settings.theme = th)}>
-            <span class="sw"></span>{t(('theme.' + th) as any)}
-          </button>
+          {@const lk = locked(th)}
+          <div class="thc">
+            <button class="th" data-theme={th} class:on={settings.theme === th} class:lk disabled={lk} onclick={() => (settings.theme = th)}>
+              <span class="sw">{#if lk}<CardIcon name="lock" size={16} />{/if}</span>{t(('theme.' + th) as any)}
+            </button>
+            {#if lk}<a class="shoplink" href="#/shop" onclick={() => (ui.settings = false)}>{settings.lang === 'de' ? 'Im Laden' : 'In the shop'}</a>{/if}
+          </div>
         {/each}
       </div>
     </div>
@@ -194,7 +204,11 @@
   .seg button { flex: 1; border: 0; background: none; min-height: 36px; border-radius: 999px; }
   .seg button.on { background: var(--text); color: var(--bg); }
   .themes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-  .th { display: grid; gap: 8px; justify-items: start; padding: 10px; border-radius: 14px; border: 1px solid var(--line-2); background: var(--bg); color: var(--text); font-size: 0.8rem; }
+  .thc { display: grid; gap: 4px; align-content: start; }
+  .th { width: 100%; display: grid; gap: 8px; justify-items: start; padding: 10px; border-radius: 14px; border: 1px solid var(--line-2); background: var(--bg); color: var(--text); font-size: 0.8rem; }
+  .th.lk { opacity: 0.6; cursor: default; }
+  .th.lk .sw { display: grid; place-items: center; color: var(--text); }
+  .shoplink { font-size: 0.75rem; color: var(--accent); text-align: center; padding: 4px; }
   .th.on { outline: 2px solid var(--accent); outline-offset: 1px; }
   .sw { width: 100%; height: 34px; border-radius: 8px; background: linear-gradient(135deg, var(--bg) 0 50%, var(--felt) 50% 80%, var(--accent) 80%); border: 1px solid var(--line-2); }
   .links a { color: var(--muted); }

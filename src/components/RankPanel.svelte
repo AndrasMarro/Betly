@@ -3,6 +3,7 @@
   import { topScores, myRank, rankTick, periods, report, say, type ScoreRow, type Period } from '../lib/ranks.svelte';
   import { boardName, fmtScore, isDaily } from '../lib/rankLabels';
   import { settings } from '../lib/state.svelte';
+  import { itemName } from '../lib/shop.svelte';
   import type { BoardId } from '../games/ranks';
   let { board, open = $bindable(false), showArchive = false }: { board: BoardId; open: boolean; showArchive?: boolean } = $props();
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
@@ -70,7 +71,7 @@
     {:else}
       <ol>
         {#each rows as r (r.rank + r.name)}
-          <li class:me={r.me} class:win={wk && period === 'week' && r.rank === 1}><b class="mono">{r.rank}</b><span class="nm">{r.name}{#if r.guest}<i title={L('Gast', 'Guest')} aria-label={L('Gast', 'Guest')}>👤</i>{/if}{#if r.title}<em>{r.title}</em>{/if}</span><span class="mono sc">{fmtScore(board, r.score)}{#if !r.me}<button class="flag" title={L('Melden', 'Report')} aria-label={L('Melden', 'Report')} onclick={() => { rep = r; reason = ''; }}>⚑</button>{/if}</span></li>
+          <li class:me={r.me} class:win={wk && period === 'week' && r.rank === 1}><b class="mono">{r.rank}</b><span class="nm"><i class="pfp av {r.frame?.startsWith('frame-') ? r.frame : ''}">{(r.name.trim()[0] ?? '?').toUpperCase()}</i>{r.name}{#if r.guest}<i title={L('Gast', 'Guest')} aria-label={L('Gast', 'Guest')}>👤</i>{/if}{#if r.title}<em>{itemName(r.title)}</em>{/if}</span><span class="mono sc">{fmtScore(board, r.score)}{#if !r.me}<button class="flag" title={L('Melden', 'Report')} aria-label={L('Melden', 'Report')} onclick={() => { rep = r; reason = ''; }}>⚑</button>{/if}</span></li>
         {/each}
         {#if outside && mine}
           <li class="me gap"><b class="mono">{mine.rank}</b><span class="nm">{settings.name}</span><span class="mono sc">{fmtScore(board, mine.score)}</span></li>
@@ -108,6 +109,7 @@
   li.gap { margin-top: 6px; }
   b { color: var(--muted); }
   .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .nm i.av { display: inline-grid; place-items: center; width: 22px; height: 22px; margin: 0 8px 0 3px; vertical-align: middle; font-size: 0.7rem; font-weight: 600; opacity: 1; background: var(--text); color: var(--bg); }
   .nm i { font-style: normal; margin-left: 6px; font-size: 0.75rem; opacity: 0.7; }
   .nm em { font-style: normal; margin-left: 8px; font-size: 0.7rem; color: var(--gold); }
   .sc { font-weight: 600; }
