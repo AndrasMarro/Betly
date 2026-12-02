@@ -13,9 +13,9 @@ export type Engine = { decode(b: Uint8Array): Promise<Replay>; playReplay(r: Rep
 export type Run = { id: string; board: string; seed: number | string; version: string; score: number | null; replay: string | null; started_at: string };
 /** The slice of supabase-js that is used (so tests can inject a fake). */
 export type Client = {
-  from(t: 'runs'): { select(c: string): { eq(c: string, v: string): { order(c: string): { limit(n: number): PromiseLike<{ data: Run[] | null; error: unknown }> } } } };
+  from(t: 'runs'): { select(c: string): { eq(c: string, v: string): { is(c: string, v: null): { order(c: string): { limit(n: number): PromiseLike<{ data: Run[] | null; error: unknown }> } } } } };
   from(t: 'boards'): { select(c: string): PromiseLike<{ data: { id: string; timed: boolean }[] | null; error: unknown }> };
-  rpc(fn: 'verify_run', a: { p_id: string; p_ok: boolean; p_score: number | null; p_reason: string | null }): PromiseLike<{ error: unknown }>;
+  rpc(fn: 'verify_run', a: { p_id: string; p_ok: boolean; p_score: number | null; p_reason: string | null }): PromiseLike<{ data?: string | null; error: unknown }>;
 };
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -48,19 +48,20 @@ export async function loadEngine(version: string): Promise<Engine | null> {
   } finally { if (!ok) dispose(); }
 }
 
-/** Checks every pending run (up to 200) and reports the verdict. Returns how many were verified and rejected. */
+/** Checks every pending run without a reason (up to 200; 'review' runs wait for release_run) and reports the verdict. Returns how many were verified, rejected and sent to review. */
 export async function verifyAll(client: Client, load: (version: string) => Promise<Engine | null> = loadEngine, log: (s: string) => void = console.log) {
-  const { data, error } = await client.from('runs').select('id, board, seed, version, score, replay, started_at').eq('status', 'pending').order('started_at').limit(200);
+  const { data, error } = await client.from('runs').select('id, board, seed, version, score, replay, started_at').eq('status', 'pending').is('reason', null).order('started_at').limit(200);
   if (error) throw new Error('runs: ' + JSON.stringify(error));
   const timedRes = await client.from('boards').select('id, timed');
   if (timedRes.error) throw new Error('boards: ' + JSON.stringify(timedRes.error));
   const timed = new Set((timedRes.data ?? []).filter((b) => b.timed).map((b) => b.id));
   const byVersion = new Map<string, Run[]>();
   for (const r of data ?? []) byVersion.set(r.version, [...(byVersion.get(r.version) ?? []), r]);
-  const n = { verified: 0, rejected: 0 };
+  const n = { verified: 0, rejected: 0, review: 0 };
   const report = async (id: string, ok: boolean, score: number | null, reason: string | null) => {
-    const { error } = await client.rpc('verify_run', { p_id: id, p_ok: ok, p_score: score, p_reason: reason });
+    const { data: status, error } = await client.rpc('verify_run', { p_id: id, p_ok: ok, p_score: score, p_reason: reason });
     if (error) { log(`verify_run ${id}: ${JSON.stringify(error)}`); return; }
+    if (status === 'pending') { n.review++; log(`review ${id}`); return; } // outlier: waits for release_run
     if (ok) n.verified++; else { n.rejected++; log(`rejected ${id}: ${reason}`); }
   };
   for (const [version, runs] of byVersion) {
@@ -84,7 +85,7 @@ export async function verifyAll(client: Client, load: (version: string) => Promi
       }
     } finally { engine?.dispose?.(); }
   }
-  log(`verified ${n.verified}, rejected ${n.rejected}`);
+  log(`verified ${n.verified}, rejected ${n.rejected}, review ${n.review}`);
   return n;
 }
 

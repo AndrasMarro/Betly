@@ -9,11 +9,13 @@ const fx = (n: string) => JSON.parse(readFileSync(new URL(`./replays/${n}.json`,
 const hex = async (r: unknown) => '\\x' + Buffer.from(await encode(r as never)).toString('hex');
 
 const calls: any[] = [];
+let filter: unknown[] = [];
+let verdict: (id: string) => string | null = () => 'verified';
 const mock = (runs: Run[]): Client => ({
   from: ((t: string) => (t === 'boards'
     ? { select: async () => ({ data: [{ id: 'ms-easy', timed: true }, { id: 'snake', timed: false }], error: null }) }
-    : { select: () => ({ eq: () => ({ order: () => ({ limit: async () => ({ data: runs, error: null }) }) }) }) })) as Client['from'],
-  rpc: async (_f, a) => { calls.push(a); return { error: null }; },
+    : { select: () => ({ eq: (...e: unknown[]) => ({ is: (...i: unknown[]) => { filter = [e, i]; return { order: () => ({ limit: async () => ({ data: runs, error: null }) }) }; } }) }) })) as Client['from'],
+  rpc: async (_f, a) => { calls.push(a); return { data: verdict(a.p_id), error: null }; },
 });
 const engine: Engine = { decode, playReplay };
 const load = async (v: string) => (v === 'gone' ? null : engine);
@@ -43,7 +45,8 @@ assert.equal(by.old.p_reason, 'old version');
 assert.equal(by.none.p_reason, 'no replay');
 assert.equal(by.junk.p_reason, 'crash');
 assert.equal(by.daily.p_ok, true, 'Tagesbrett mit Zürcher Tag des Starts');
-assert.deepEqual(n, { verified: 2, rejected: 6 });
+assert.deepEqual(n, { verified: 2, rejected: 6, review: 0 });
+assert.deepEqual(filter, [['status', 'pending'], ['reason', null]], 'only pending runs without a reason');
 
 // timed board: the server time is the score, the recording only has to be valid
 {
@@ -57,6 +60,16 @@ assert.deepEqual(n, { verified: 2, rejected: 6 });
   await verifyAll(mock([await run('a', snake, { version: 'boom' }), await run('b', snake)]), async (v) => { if (v === 'boom') throw new Error('kaputt'); return engine; }, (l) => logs.push(l));
   assert.deepEqual(calls.map((c) => c.p_id), ['b']);
   assert.ok(logs.some((l) => l.includes('kaputt')));
+}
+
+// a 'pending' answer from verify_run counts as review
+{
+  verdict = (id) => (id === 'ok' ? 'pending' : 'verified');
+  const logs: string[] = [];
+  const m = await verifyAll(mock([await run('ok', snake), await run('ok2', snake)]), load, (l) => logs.push(l));
+  assert.deepEqual(m, { verified: 1, rejected: 0, review: 1 });
+  assert.ok(logs.includes('verified 1, rejected 0, review 1'));
+  verdict = () => 'verified';
 }
 
 // the real loader: the current version comes from the checkout, a tag that does not exist gives null

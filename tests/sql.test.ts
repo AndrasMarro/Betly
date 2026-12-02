@@ -6,11 +6,11 @@ import { PGlite } from '@electric-sql/pglite';
 
 const dir = new URL('../supabase/migrations/', import.meta.url);
 
-/** A fresh database: the auth stub, then every migration in order. */
-async function fresh(): Promise<PGlite> {
+/** A fresh database: the auth stub, then the migrations in order. The 003/004 checks stop before 005 (it turns replay checking on for all boards); `fresh(true)` loads everything. */
+async function fresh(all = false): Promise<PGlite> {
   const db = new PGlite();
   await db.exec(readFileSync(new URL('./sql/auth-stub.sql', import.meta.url), 'utf8'));
-  for (const f of readdirSync(dir).filter((n) => n.endsWith('.sql')).sort()) await db.exec(readFileSync(new URL(f, dir), 'utf8'));
+  for (const f of readdirSync(dir).filter((n) => n.endsWith('.sql') && (all || n < '005')).sort()) await db.exec(readFileSync(new URL(f, dir), 'utf8'));
   return db;
 }
 /** Run `fn` as a signed-in user (uid), as a visitor without login (null) or as the service role ('service'). Role and claim are reset afterwards. */
@@ -314,6 +314,113 @@ const top = (db: PGlite, uid: string | null, board: string, period = 'all') => a
   await play(db, a, 'tetris', 123);
   await db.exec(readFileSync(new URL('004_verify.sql', dir), 'utf8'));
   assert.equal((await top(db, a, 'tetris'))[0].score, 123);
+}
+
+// ---------- 005: Replay-Prüfung scharf ----------
+{
+  const db = await fresh(true);
+  assert.deepEqual(await q(db, `select id from public.boards where verify <> 'replay'`), [{ id: 'words-daily' }]);
+}
+{
+  const db = await fresh(true); const a = await user(db), b = await user(db), c = await user(db);
+  const pending = async (uid: string, board: string, score: number, secs = 60) => {
+    const r = await start(db, uid, board); await age(db, r.id, secs);
+    assert.equal((await finish(db, uid, r.id, score)).status, 'pending');
+    return r.id;
+  };
+  const verify = (id: string, score: number) => as(db, 'service', async () => (await one<{ v: string }>(db, `select public.verify_run($1, true, $2, null) v`, [id, score])).v);
+  const release = (id: string, ok: boolean) => as(db, 'service', async () => (await one<{ v: string }>(db, `select public.release_run($1, $2) v`, [id, ok])).v);
+  const row = (id: string) => one<{ status: string; reason: string | null }>(db, `select status, reason from public.runs where id = $1`, [id]);
+  const best = (uid: string, board: string) => q<{ score: number }>(db, `select score from public.best_scores where user_id = $1 and board = $2 and period = 'all'`, [uid, board]);
+  // without other players there is no alarm
+  assert.equal(await verify(await pending(a, 'g2048', 100), 100), 'verified');
+  assert.equal(await verify(await pending(a, 'memory-16-normal', 100), 100), 'verified');
+  // desc: more than twice the best of the others
+  const hi = await pending(b, 'g2048', 201);
+  assert.equal(await verify(hi, 201), 'pending');
+  assert.deepEqual(await row(hi), { status: 'pending', reason: 'review' });
+  assert.equal((await best(b, 'g2048')).length, 0);
+  assert.equal(await verify(hi, 201), 'pending', 'a review run is not judged again');
+  assert.deepEqual(await row(hi), { status: 'pending', reason: 'review' });
+  assert.equal(await verify(await pending(b, 'g2048', 200), 200), 'verified', 'exactly twice is fine');
+  // asc: less than half of the best of the others
+  const lo = await pending(b, 'memory-16-normal', 49);
+  assert.equal(await verify(lo, 49), 'pending');
+  assert.equal((await row(lo)).reason, 'review');
+  assert.equal(await verify(await pending(b, 'memory-16-normal', 50), 50), 'verified');
+  // a banned leader does not count
+  assert.equal(await verify(await pending(a, 'tetris', 100), 100), 'verified');
+  await as(db, 'service', () => db.query(`update public.profiles set banned = true where id = $1`, [a]));
+  assert.equal(await verify(await pending(c, 'tetris', 5000), 5000), 'verified');
+  // release_run: only the service role
+  for (const who of [a, b, null]) await assert.rejects(as(db, who, () => db.query(`select public.release_run($1, true)`, [hi])), /permission denied/);
+  await assert.rejects(as(db, 'service', () => db.query(`select public.release_run(gen_random_uuid(), true)`)), /run/);
+  assert.equal(await release(hi, false), 'rejected');
+  assert.deepEqual(await row(hi), { status: 'rejected', reason: 'review' });
+  assert.equal(await release(hi, true), 'rejected', 'a second call changes nothing');
+  assert.equal(await release(lo, true), 'verified');
+  assert.deepEqual(await row(lo), { status: 'verified', reason: null });
+  assert.deepEqual(await best(b, 'memory-16-normal'), [{ score: 49 }]);
+  const plain = await pending(b, 'tetris', 10); // pending without review stays untouched
+  assert.equal(await release(plain, true), 'pending');
+  assert.deepEqual(await row(plain), { status: 'pending', reason: null });
+  // purge_replays
+  const old = await pending(b, 'snake', 5), young = await pending(b, 'snake', 6), oldPending = await pending(b, 'snake', 7);
+  await as(db, 'service', () => db.query(`update public.runs set replay = '\x0102' where id in ($1, $2, $3)`, [old, young, oldPending]));
+  await verify(old, 5); await verify(young, 6);
+  await as(db, 'service', () => db.query(`update public.runs set finished_at = now() - interval '31 days' where id in ($1, $2)`, [old, oldPending]));
+  for (const who of [a, null]) await assert.rejects(as(db, who, () => db.query(`select public.purge_replays()`)), /permission denied/);
+  const has = (id: string) => one<{ n: boolean }>(db, `select replay is not null n from public.runs where id = $1`, [id]).then((x) => x.n);
+  assert.equal(await as(db, 'service', async () => (await one<{ n: number }>(db, `select public.purge_replays() n`)).n), 1);
+  assert.deepEqual([await has(old), await has(young), await has(oldPending)], [false, true, true]);
+  assert.equal(await as(db, 'service', async () => (await one<{ n: number }>(db, `select public.purge_replays() n`)).n), 0);
+}
+// 005: verdicts of verify_run, own best, top = 0
+{
+  const db = await fresh(true); const a = await user(db), b = await user(db);
+  const pending = async (uid: string, board: string, score: number) => {
+    const r = await start(db, uid, board); await age(db, r.id, 60);
+    assert.equal((await finish(db, uid, r.id, score)).status, 'pending');
+    return r.id;
+  };
+  const vr = (id: string, ok: boolean, score: number | null, reason: string | null = null) =>
+    as(db, 'service', async () => (await one<{ v: string }>(db, `select public.verify_run($1, $2, $3, $4) v`, [id, ok, score, reason])).v);
+  const row = (id: string) => one<{ status: string; reason: string | null }>(db, `select status, reason from public.runs where id = $1`, [id]);
+  // rejections
+  const x1 = await pending(a, 'snake', 10), x2 = await pending(a, 'snake', 10), x3 = await pending(a, 'snake', 10);
+  assert.equal(await vr(x1, false, null, 'old version'), 'rejected');
+  assert.deepEqual(await row(x1), { status: 'rejected', reason: 'old version' });
+  assert.equal(await vr(x2, false, null), 'rejected');
+  assert.equal((await row(x2)).reason, 'replay');
+  assert.equal(await vr(x3, true, 11), 'rejected');
+  assert.equal((await row(x3)).reason, 'score');
+  assert.equal((await q(db, `select 1 from public.best_scores where board = 'snake'`)).length, 0);
+  const x4 = await pending(a, 'snake', 10);
+  for (const who of [a, b, null]) await assert.rejects(as(db, who, () => db.query(`select public.verify_run($1, true, 10, null)`, [x4])), /permission denied/);
+  await assert.rejects(as(db, 'service', () => db.query(`select public.verify_run(gen_random_uuid(), true, 1, null)`)), /run/);
+  assert.equal(await vr(x4, true, 10), 'verified');
+  assert.equal(await vr(x4, false, null, 'x'), 'verified');
+  assert.deepEqual(await row(x4), { status: 'verified', reason: null });
+  // own best does not count: A at 300, B at 200 -> A's 400 is fine, 401 is more than twice B's 200
+  assert.equal(await vr(await pending(a, 'crossy', 300), true, 300), 'verified');
+  assert.equal(await vr(await pending(b, 'crossy', 200), true, 200), 'verified');
+  assert.equal(await vr(await pending(a, 'crossy', 400), true, 400), 'verified');
+  const c401 = await pending(a, 'crossy', 401);
+  assert.equal(await vr(c401, true, 401), 'pending');
+  assert.equal((await row(c401)).reason, 'review');
+  // alone on a board, doubling is fine
+  assert.equal(await vr(await pending(a, 'g2048', 100), true, 100), 'verified');
+  assert.equal(await vr(await pending(a, 'g2048', 300), true, 300), 'verified');
+  // top = 0: no alarm
+  assert.equal(await vr(await pending(b, 'tetris', 0), true, 0), 'verified');
+  assert.equal(await vr(await pending(a, 'tetris', 500), true, 500), 'verified');
+}
+// 005 can be run again at any time
+{
+  const db = await fresh(true); const a = await user(db);
+  await db.exec(readFileSync(new URL('005_replay.sql', dir), 'utf8'));
+  assert.deepEqual(await q(db, `select id from public.boards where verify <> 'replay'`), [{ id: 'words-daily' }]);
+  void a;
 }
 
 console.log('sql checks passed');
