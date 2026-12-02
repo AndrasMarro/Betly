@@ -2,6 +2,7 @@
   import { settings, wallet, ui, claimBonus, bonusReadyIn, resetWallet, fmt, BROKE, type Theme } from '../lib/state.svelte';
   import { t } from '../lib/i18n';
   import { sfx } from '../lib/sfx';
+  import Friends from './Friends.svelte';
   import DeckSelect from './DeckSelect.svelte';
   import { JASS, FULL } from '../lib/decks';
   import { account, signIn, signOut, deleteAccount, exportData } from '../lib/account.svelte';
@@ -62,6 +63,7 @@
       </div>
       <p class="small muted">{t('acc.synced')}</p>
       <label class="field">{t('settings.name')}<input bind:value={settings.name} maxlength="20" /></label>
+      {#if ui.account}<Friends />{/if}
       <div class="acc">
         <button class="btn sm" onclick={exportData}>{t('acc.export')}</button>
         <button class="btn sm" disabled={account.busy} onclick={signOut}>{t('acc.signOut')}</button>

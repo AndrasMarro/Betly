@@ -9,6 +9,7 @@
   import { visit } from './lib/mine.svelte';
   import { VERSION } from './lib/version';
   import { menuMusic, setVolumes } from './lib/sfx';
+  import { note } from './lib/ranks.svelte';
   import { account, hasSession } from './lib/account.svelte';
   let avatarOk = $state(true);
 
@@ -56,6 +57,8 @@
     classic: () => import('./pages/Lobby.svelte'),
     arcade: () => import('./pages/Lobby.svelte'),
     ranks: () => import('./pages/Ranks.svelte'),
+    admin: () => import('./pages/Admin.svelte'),
+    friend: () => import('./pages/FriendLink.svelte'),
     soon: () => import('./pages/Soon.svelte'),
     impressum: () => import('./pages/Legal.svelte'),
     datenschutz: () => import('./pages/Legal.svelte'),
@@ -118,6 +121,7 @@
 <svelte:window onhashchange={onhash} onbeforeunload={(e) => { if (risk.amt > 0) e.preventDefault(); }} />
 
 {#if forfeit}<div class="toast" role="status" aria-live="polite" transition:fade>{t('round.forfeit')}</div>{/if}
+{#if note.msg}<div class="toast" role="status" aria-live="polite" transition:fade>{note.msg}</div>{/if}
 {#if capMsg}<div class="toast" role="status" aria-live="polite" transition:fade>{capMsg}</div>{/if}
 
 <nav class="nav">

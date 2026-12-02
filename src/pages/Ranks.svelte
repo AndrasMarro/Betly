@@ -45,7 +45,7 @@
     <div class="seg">{#each DIFFS as [d, lb]}<button class:on={mDiff === d} onclick={() => (mDiff = d as typeof mDiff)}>{lb}</button>{/each}</div>
   </div>
 </section>
-<RankPanel board={sel} bind:open />
+<RankPanel board={sel} bind:open showArchive />
 
 <style>
   .rk { display: grid; gap: 12px; padding: 40px 0 60px; }

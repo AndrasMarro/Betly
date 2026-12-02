@@ -423,4 +423,91 @@ const top = (db: PGlite, uid: string | null, board: string, period = 'all') => a
   void a;
 }
 
+// ---------- 006: Freunde, Wochen-Archiv, Moderation ----------
+/** A finished run and its all-time best, written directly (the replay check would keep real runs pending). */
+async function best(db: PGlite, uid: string, score: number) {
+  const r = await one<{ id: string }>(db, `insert into public.runs (user_id, board, seed, version, status, score, finished_at) values ($1, 'g2048', 1, 'x', 'verified', $2, now()) returning id`, [uid, score]);
+  await db.query(`insert into public.best_scores (board, period, user_id, score, run_id, achieved_at) values ('g2048', 'all', $1, $2, $3, now())`, [uid, score, r.id]);
+}
+{
+  const db = await fresh(true); const a = await user(db), b = await user(db), c = await user(db);
+  const code = (u: string) => as(db, u, async () => (await one<{ c: string }>(db, `select public.my_friend_code() c`)).c);
+  const add = (u: string, c: string) => as(db, u, async () => (await one<{ r: string }>(db, `select public.add_friend($1) r`, [c])).r);
+  const fr = (u: string) => as(db, u, () => q<{ id: string; uid: string; state: string }>(db, `select * from public.my_friends()`));
+  const call = (u: string | null, sql: string, args: unknown[] = []) => as(db, u, () => db.query(sql, args));
+  // request, own code, unknown code, repeat
+  assert.equal(await add(a, ` ${(await code(b)).toLowerCase()} `), 'sent');
+  await assert.rejects(add(a, await code(a)), /self/);
+  await assert.rejects(add(a, 'ZZZZZZ'), /code/);
+  assert.equal(await add(a, await code(b)), 'already');
+  assert.deepEqual((await fr(a)).map((f) => f.state), ['outgoing']);
+  assert.deepEqual((await fr(b)).map((f) => f.state), ['incoming']);
+  const id = (await fr(b))[0].id;
+  // a stranger and the sender cannot accept; the receiver can
+  await assert.rejects(call(c, `select public.accept_friend($1)`, [id]), /friend/);
+  await assert.rejects(call(a, `select public.accept_friend($1)`, [id]), /friend/);
+  // the list shows only me and accepted friends, not open requests
+  await best(db, a, 100); await best(db, b, 50); await best(db, c, 200);
+  const fl = (u: string | null) => as(db, u, () => q<{ rank: number; uid: string }>(db, `select rank, uid from public.top_scores('g2048', 'all', 10, 'friends')`));
+  assert.deepEqual((await fl(a)).map((r) => r.uid), [a]); // b has not accepted yet
+  await call(b, `select public.accept_friend($1)`, [id]);
+  assert.deepEqual(await fl(a), [{ rank: 1, uid: a }, { rank: 2, uid: b }]); // c is not a friend, ranks inside the set
+  assert.deepEqual((await fl(null)), []);
+  assert.equal((await as(db, null, () => q(db, `select * from public.top_scores('g2048', 'all', 10)`))).length, 3);
+  await assert.rejects(call(a, `select * from public.top_scores('g2048', 'all', 10, 'x')`), /scope/);
+  // counter-request accepts; a stranger cannot remove; both sides can
+  assert.equal(await add(c, await code(a)), 'sent');
+  assert.equal(await add(a, await code(c)), 'accepted');
+  const cid = (await fr(c))[0].id;
+  await assert.rejects(call(b, `select public.remove_friend($1)`, [cid]), /friend/);
+  await call(c, `select public.remove_friend($1)`, [cid]);
+  assert.equal((await fr(a)).length, 1);
+  await call(a, `select public.remove_friend($1)`, [id]);
+  assert.equal((await fr(a)).length, 0);
+  // no login
+  await assert.rejects(call(null, `select public.my_friend_code()`));
+  await assert.rejects(call(null, `select * from public.my_friends()`));
+  // periods: weeks only, newest first
+  await db.exec(`insert into public.best_scores (board, period, user_id, score, run_id, achieved_at)
+    select board, p, user_id, score, run_id, achieved_at from public.best_scores, (values ('2026-W01'), ('2026-W20')) v(p) where period = 'all' and user_id = '${a}'`);
+  await db.exec(`insert into public.best_scores (board, period, user_id, score, run_id, achieved_at)
+    select board, '2026-12-01', user_id, score, run_id, achieved_at from public.best_scores where period = 'all' and user_id = '${a}'`);
+  assert.deepEqual((await as(db, null, () => q<{ periods: string }>(db, `select * from public.periods('g2048')`))).map((r) => r.periods), ['2026-W20', '2026-W01']);
+}
+{
+  const db = await fresh(true); const a = await user(db), b = await user(db), c = await user(db);
+  const call = (u: string | null, sql: string, args: unknown[] = []) => as(db, u, () => db.query(sql, args));
+  // report: self, unknown target, limit of 10 per 24 h
+  await assert.rejects(call(a, `select public.report($1, 'x')`, [a]), /self/);
+  await assert.rejects(call(a, `select public.report(gen_random_uuid(), 'x')`), /target/);
+  for (let i = 0; i < 10; i++) await call(a, `select public.report($1, 'spam')`, [b]);
+  await assert.rejects(call(a, `select public.report($1, 'spam')`, [b]), /limit/);
+  // moderation is for admins only
+  for (const sql of [`select public.ban($1)`, `select public.unban($1)`, `select public.close_report(1)`, `select * from public.admin_reports()`])
+    await assert.rejects(call(a, sql, [b].slice(0, sql.includes('$1') ? 1 : 0)), /admin/);
+  await assert.rejects(call(null, `select public.ban($1)`, [b]));
+  assert.equal((await as(db, a, () => one<{ v: boolean }>(db, `select public.is_admin() v`))).v, false);
+  await db.query(`insert into public.admins (user_id) values ($1)`, [c]);
+  assert.equal((await as(db, c, () => one<{ v: boolean }>(db, `select public.is_admin() v`))).v, true);
+  assert.equal((await call(c, `select * from public.admin_reports()`)).rows.length, 10);
+  await call(c, `select public.close_report(1)`);
+  assert.equal((await call(c, `select * from public.admin_reports()`)).rows.length, 9);
+  // a ban removes the target from the lists
+  await best(db, b, 100);
+  assert.equal((await top(db, null, 'g2048')).length, 1);
+  await call(c, `select public.ban($1)`, [b]);
+  assert.equal((await top(db, null, 'g2048')).length, 0);
+  await call(c, `select public.unban($1)`, [b]);
+  assert.equal((await top(db, null, 'g2048')).length, 1);
+  // purge_guests: only old guests without runs; nobody may call it
+  const old = await user(db, { anon: true }), withRun = await user(db, { anon: true }), fresh1 = await user(db, { anon: true }), oldReg = await user(db);
+  await db.query(`update auth.users set created_at = now() - interval '100 days' where id in ($1, $2, $3)`, [old, withRun, oldReg]);
+  await db.query(`insert into public.runs (user_id, board, seed, version) values ($1, 'g2048', 1, 'x')`, [withRun]);
+  await assert.rejects(call(a, `select public.purge_guests()`));
+  await assert.rejects(call(null, `select public.purge_guests()`));
+  assert.equal((await one<{ n: number }>(db, `select public.purge_guests() n`)).n, 1);
+  const left = (await q<{ id: string }>(db, `select id from auth.users`)).map((x) => x.id);
+  assert.ok(!left.includes(old) && left.includes(withRun) && left.includes(fresh1) && left.includes(oldReg));
+}
+
 console.log('sql checks passed');
