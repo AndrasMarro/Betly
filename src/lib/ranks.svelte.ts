@@ -103,7 +103,7 @@ export function myRank(board: BoardId, period: Period | string): Promise<{ rank:
 }
 
 // ---- friends, week archive, reports, admin ----
-export type Friend = { id: string; uid: string; name: string; guest: boolean; title: string | null; state: 'friend' | 'incoming' | 'outgoing' };
+export type Friend = { id: string; uid: string; name: string; code?: string | null; guest: boolean; title: string | null; state: 'friend' | 'incoming' | 'outgoing' };
 export type Report = { id: string; created_at: string; reason: string; reporter_name: string; target: string; target_name: string; target_banned: boolean };
 
 /** One toast line for pages that have no place of their own for it; App.svelte shows it. */

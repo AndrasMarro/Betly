@@ -57,6 +57,7 @@
     arcade: () => import('./pages/Lobby.svelte'),
     ranks: () => import('./pages/Ranks.svelte'),
     admin: () => import('./pages/Admin.svelte'),
+    'cards-preview': () => import('./pages/CardsPreview.svelte'),
     friend: () => import('./pages/FriendLink.svelte'),
     soon: () => import('./pages/Soon.svelte'),
     impressum: () => import('./pages/Legal.svelte'),
@@ -134,7 +135,7 @@
       {/each}
     </div>
     <div class="tools">
-      <button class="balance" onclick={() => (ui.credits = true)} aria-label={t('nav.credits')}>
+      <button class="balance" onclick={() => (ui.credits = true)} aria-label={t('nav.credits')} title={fmt(wallet.balance, true)}>
         <span class="chip" data-v="1000" style="--size:22px"></span>
         <span class="mono">{fmt(wallet.balance)}</span>
         <span class="plus" class:ready={bonusReady}>+</span>

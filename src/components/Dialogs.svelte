@@ -10,6 +10,8 @@
   let credits: HTMLDialogElement, prefs: HTMLDialogElement, gate: HTMLDialogElement, acct: HTMLDialogElement;
   let draft = $state('');
   let now = $state(Date.now());
+  let menu = $state(false), showMail = $state(false), myCode = $state('');
+  $effect(() => { if (!ui.account) { menu = false; showMail = false; } });
 
   $effect(() => { if (ui.credits) credits.showModal(); else credits.close(); });
   $effect(() => { if (ui.settings) prefs.showModal(); else prefs.close(); });
@@ -55,20 +57,31 @@
 
 <dialog bind:this={acct} onclose={() => (ui.account = false)} onclick={(e) => e.target === acct && (ui.account = false)}>
   <div class="dlg">
-    <header><h2>{t('acc.title')}</h2><button class="btn icon sm ghost" onclick={() => (ui.account = false)} aria-label={t('close')}>×</button></header>
+    <header><h2>{t('acc.title')}</h2>
+      <span class="hbtns">
+        {#if account.user && !account.user.guest}<button class="btn icon sm ghost" onclick={() => (menu = !menu)} aria-label={t('acc.menu')} aria-expanded={menu}>
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" /></svg>
+        </button>{/if}
+        <button class="btn icon sm ghost" onclick={() => (ui.account = false)} aria-label={t('close')}>×</button></span></header>
     {#if account.user && !account.user.guest}
       <div class="who">
-        {#if account.user.avatar}<img src={account.user.avatar} alt="" referrerpolicy="no-referrer" />{/if}
-        <div><strong>{account.user.name ?? settings.name}</strong><span class="small muted">{account.user.email}</span></div>
+        {#if account.user.avatar}<img src={account.user.avatar} alt="" referrerpolicy="no-referrer" />{:else}<i class="ph">{(settings.name[0] ?? '?').toUpperCase()}</i>{/if}
+        <strong class="tag">{settings.name}<span class="muted">#{myCode || '…'}</span></strong>
       </div>
+      {#if menu}
+        <div class="menu" role="menu">
+          <button class="mi" role="menuitem" onclick={() => (showMail = !showMail)}>
+            {t('acc.email')}: <span class="mono">{showMail ? account.user.email : '••••••@••••'}</span>
+          </button>
+          <button class="mi" role="menuitem" onclick={() => { menu = false; exportData(); }}>{t('acc.export')}</button>
+          <button class="mi" role="menuitem" disabled={account.busy} onclick={signOut}>{t('acc.signOut')}</button>
+          <button class="mi danger" role="menuitem" disabled={account.busy} onclick={deleteAccount}>{t('acc.delete')}</button>
+        </div>
+      {/if}
       <p class="small muted">{t('acc.synced')}</p>
       <label class="field">{t('settings.name')}<input bind:value={settings.name} maxlength="20" /></label>
-      {#if ui.account}<Friends />{/if}
-      <div class="acc">
-        <button class="btn sm" onclick={exportData}>{t('acc.export')}</button>
-        <button class="btn sm" disabled={account.busy} onclick={signOut}>{t('acc.signOut')}</button>
-        <button class="btn sm ghost danger" disabled={account.busy} onclick={deleteAccount}>{t('acc.delete')}</button>
-      </div>
+      <p class="small muted">{settings.lang === 'de' ? 'Freunde finden dich über deinen Tag (Name#Code).' : 'Friends find you through your tag (Name#Code).'}</p>
+      {#if ui.account}<Friends bind:code={myCode} />{/if}
     {:else}
       {@render google(signIn)}
       <p class="small muted">{t('acc.why')}</p>
@@ -82,7 +95,7 @@
     <header><h2>{t('credits.title')}</h2><button class="btn icon sm ghost" onclick={() => (ui.credits = false)} aria-label={t('close')}>×</button></header>
     <div class="bal">
       <span class="eyebrow">{t('credits.balance')}</span>
-      <strong class="mono">{fmt(wallet.balance)}</strong>
+      <strong class="mono">{fmt(wallet.balance, true)}</strong>
     </div>
     <button class="btn primary big" disabled={wait > 0} onclick={claim}>
       {#if wait > 0}{t('credits.next')} <span class="mono">{mmss(wait)}</span>{:else}{t('credits.bonus')}{/if}
@@ -90,8 +103,8 @@
     {#if wallet.balance < BROKE}<p class="small accent">{t('credits.broke')}</p>{/if}
     <p class="small muted">{t('credits.info')}</p>
     <dl class="stats">
-      <div><dt>{t('credits.biggest')}</dt><dd class="mono">{fmt(wallet.biggestWin)}</dd></div>
-      <div><dt>{t('credits.rounds')}</dt><dd class="mono">{fmt(wallet.rounds)}</dd></div>
+      <div><dt>{t('credits.biggest')}</dt><dd class="mono">{fmt(wallet.biggestWin, true)}</dd></div>
+      <div><dt>{t('credits.rounds')}</dt><dd class="mono">{fmt(wallet.rounds, true)}</dd></div>
     </dl>
   </div>
 </dialog>
@@ -121,6 +134,7 @@
       <span class="small muted">Blackjack, Hold'em, Baccarat, Three Card, Hi-Lo</span>
       <DeckSelect supported={FULL} which="cards52" lang={settings.lang} />
     </div>
+    <label class="switch"><span>{settings.lang === 'de' ? 'Kurze Zahlen (10k, 1,25 Mio.)' : 'Short numbers (10k, 1.25M)'}</span><input type="checkbox" bind:checked={settings.short} /></label>
     <label class="switch"><span>{t('settings.bots')}</span><input type="checkbox" bind:checked={settings.bots} /></label>
     <label class="switch"><span>{t('settings.sound')}</span><input type="checkbox" bind:checked={settings.sound} /></label>
     <label class="vol" class:off={!settings.sound}><span>{t('settings.sfxVol')}</span><input type="range" min="0" max="1" step="0.05" bind:value={settings.sfxVol} disabled={!settings.sound} onchange={() => sfx('chip')} /><b class="mono">{Math.round(settings.sfxVol * 100)}</b></label>
@@ -184,12 +198,18 @@
   .th.on { outline: 2px solid var(--accent); outline-offset: 1px; }
   .sw { width: 100%; height: 34px; border-radius: 8px; background: linear-gradient(135deg, var(--bg) 0 50%, var(--felt) 50% 80%, var(--accent) 80%); border: 1px solid var(--line-2); }
   .links a { color: var(--muted); }
-  .acc { display: flex; flex-wrap: wrap; gap: 8px; }
+  .hbtns { display: flex; gap: 4px; }
+  .menu { display: grid; border: 1px solid var(--line-2); border-radius: 14px; background: var(--bg-2); overflow: hidden; }
+  .mi { text-align: left; background: none; border: 0; border-bottom: 1px solid var(--line-2); color: var(--text); padding: 12px 14px; min-height: 44px; font: inherit; overflow-wrap: anywhere; }
+  .mi:last-child { border-bottom: 0; }
+  .mi:hover:not(:disabled) { background: var(--bg); }
+  .mi.danger { color: var(--accent); }
+  .ph { width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; font-style: normal; font-weight: 600; background: var(--text); color: var(--bg); }
+  .tag { font-size: 1.1rem; overflow-wrap: anywhere; }
   .google { display: inline-flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 44px; }
   .danger { color: var(--accent); }
   .who { display: flex; align-items: center; gap: 12px; }
   .who img { width: 48px; height: 48px; border-radius: 50%; }
-  .who div { display: grid; gap: 2px; }
   .or { display: flex; align-items: center; gap: 10px; }
   .or::before, .or::after { content: ''; flex: 1; border-top: 1px solid var(--line-2); }
 </style>

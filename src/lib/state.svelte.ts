@@ -26,6 +26,8 @@ export const settings = $state(
     musicVol: 0.5,
     name: 'Player-' + Math.floor(1000 + Math.random() * 9000),
     accepted: false,
+    // compact numbers (10k, 1.25M) instead of full ones
+    short: false,
     // card deck for Jass and Durak (older saves: the Jass choice)
     cards: ((): 'classic' | 'de' | 'fr' | 'intl' | 'ru' => { try { return (localStorage.getItem('betly:jass-deck') as 'de') || 'de'; } catch { return 'de'; } })(),
     // the 52-card games have their own choice and start on the drawn standard cards
@@ -220,8 +222,15 @@ export function claimLotto(day: string) {
   });
 }
 
-export const fmt = (n: number) =>
-  new Intl.NumberFormat(settings.lang === 'de' ? 'de-CH' : 'en-US', { maximumFractionDigits: 2 }).format(n);
+/** Number for display. `full` forces the exact value (credits window); short numbers are for display only, never for inputs. */
+export const fmt = (n: number, full = false) => {
+  const de = settings.lang === 'de';
+  const nf = (x: number, d: number) => new Intl.NumberFormat(de ? 'de-CH' : 'en-US', { maximumFractionDigits: d }).format(x);
+  const a = Math.abs(n);
+  if (full || !settings.short || a < 1000) return nf(n, 2);
+  const [div, suf] = a >= 1e9 ? [1e9, de ? ' Mrd.' : 'B'] : a >= 1e6 ? [1e6, de ? ' Mio.' : 'M'] : [1e3, 'k'];
+  return nf(Math.trunc((n / div) * 100) / 100, 2) + suf;
+};
 
 export const ui = $state({ search: false, credits: false, settings: false, account: false, signedIn: false, nameAsk: null as null | ((ok: boolean) => void), welcome: false, capped: null as null | { amt: number; id: number } });
 

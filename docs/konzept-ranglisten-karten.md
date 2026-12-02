@@ -256,65 +256,143 @@ Voraussetzung ist das Server-Guthaben aus 2.3. Ohne das lassen sich Packs und Ma
 
 ### 4.1 Idee und eigener Stil
 
-«Betly-Karten»: Sammelkarten zu den eigenen Betly-Spielen. Damit sie nicht wie ein bestehendes Sammelkartenspiel aussehen, gilt:
+«Betly-Karten»: Sammelkarten zu den eigenen Betly-Spielen. Der Aufbau folgt dem allgemeinen Sammelkarten-Standard (Kopfzeile, Bildfenster, Werte, Fusszeile). Der Look ist eigen: **Pappe und Blech**, passend zu den Pappkameraden.
 
-- Look **Pappe und Blech**, passend zu den Pappkameraden: ein Rahmen wie ausgeschnittener Karton mit Klebeband-Ecken, Werte als gestempelte Zahlen.
-- Keine Energie- oder Element-Symbole, keine Lebenspunkte oben rechts, keine bekannten Rahmenformen oder Kartenrücken.
-- Seltenheit zeigt sich am Material: Wellpappe → Packpapier → Blech → Kupfer → Goldfolie. Folieneffekt per CSS (`background-blend-mode` + Neigung per Maus/Gyro, `prefers-reduced-motion` beachten).
-- Rahmen, Name, Werte und Seltenheit zeichnet **der Code** (SVG/CSS). Gemini liefert nur das Bild im Fenster. So bleiben alle Karten einheitlich, und Übersetzung DE/EN kostet nichts.
+**Abgrenzung (Projektregel «keine Nachbauten»):**
 
-**Vorgaben für die Gemini-Bilder:**
+- Kein «KP/HP», keine Lebenspunkte oben rechts, keine Energie- oder Element-Symbole.
+- Keine bekannten Rahmenformen, Logos, Kartenrücken oder Markennamen. Rahmen, Stempel, Schriften und Symbole sind eigene Entwürfe.
+- Die Typ-Namen (Panzer, Arcade, Slot, Derby, Karten, Kritzel, Ort) sind Betly-Spiele, keine fremden Typen.
 
-- Format 5:7, Export 600 × 840 px, WebP mit Qualität 80, Ziel unter 60 KB.
+**Aufbau einer Karte (5:7, von oben nach unten):**
+
+| Zone | Inhalt |
+|---|---|
+| Kopfzeile | Name links, **Stärke** als gestempelte Zahl rechts, daneben der **Typ-Stempel** in der Farbwelt des Typs |
+| Bildfenster | 5:7-Motiv (Bild 600 × 840 px), bei Full-Art vollflächig hinter dem Rahmen |
+| Werte | **Tempo, Glück, Köpfchen, Panzerung** (je 0 bis 9, gestempelt) und ein **Kurztext** (1 bis 2 Zeilen) |
+| Fusszeile | Nummer (`014/080`), Set-Kürzel `BTL-01`, Seltenheits-Symbol |
+
+**Typ-Farbwelten:**
+
+| Typ | Farbwelt | Spiele |
+|---|---|---|
+| Panzer | oliv | Pappkameraden |
+| Arcade | neon-türkis | Crossy, Snake, Rocket, Tower, Hop, Mines u. a. |
+| Slot | rot-gold | Spielautomaten |
+| Derby | grasgrün | Pferderennen |
+| Karten | bordeaux | Kartentische, Würfel, Chips |
+| Kritzel | tinte-blau | Kritzelpost, Memory |
+| Ort | grau | Lobby, Arena, Lotto, Rangliste |
+
+**Seltenheits-Symbole:** Kreis (Common), Raute (Uncommon), Stern (Holo-Rare), Doppelstern (Full-Art), Krone (Gold/Secret).
+
+**Seltenheit und Neige-Effekt:** Der Rahmen zeigt das Material, das Bild den Effekt. Alles per SVG/CSS, Neigung per Maus (3D-Tilt) und Gyro. Bei `prefers-reduced-motion` entfällt die Neigung, der Glanz steht fest.
+
+| Stufe (`rarity`) | Rahmen | Effekt beim Neigen |
+|---|---|---|
+| 0 Common | Wellpappe, matt | keiner, nur leichte Neigung |
+| 1 Uncommon | Packpapier | dezenter Lichtstreifen über dem Rahmen |
+| 2 Holo-Rare | Blechrahmen | Regenbogen- und Metall-Holo im Bildfenster |
+| 3 Full-Art / Ultra-Rare | Bild läuft vollflächig, schmaler Blechsteg | kräftiges Holo über das ganze Bild, dazu Relief (Prägung per Normalen-Verlauf) |
+| 4 Gold / Secret | Goldrahmen | Goldglanz, wandernder Lichtreflex, Secret-Nummer (z. B. `081/080`) |
+
+Rahmen, Name, Werte, Kurztext und Seltenheit zeichnet **der Code**. Gemini liefert nur das Bild im Fenster. So bleiben alle Karten einheitlich, und Übersetzung DE/EN läuft über i18n.
+
+**Vorgaben für die Gemini-Bilder** (Stil-Satz und Motivliste in `docs/karten-motive.md`):
+
+- Format 5:7 hochkant, Export 600 × 840 px, WebP mit Qualität 80, Ziel unter 60 KB.
 - Ablage `src/assets/cards/<id>.webp`, geladen über `import.meta.glob` wie bei `Cases.svelte`.
-- Ein fester Stil-Satz für alle Bilder, z. B. «handgemachtes Diorama aus Karton und Blech, warmes Licht, schlichter Hintergrund, keine Schrift».
+- Ein fester Stil-Satz für alle Bilder, keine Schrift im Bild.
 - Keine echten Personen, keine Figuren oder Logos fremder Spiele. Jedes Bild vor dem Einbau von Hand ansehen.
 
-### 4.2 Kartenthemen (Serie 1 «Eröffnung», 120 Karten)
+### 4.2 Kartenthemen (Serie 1 «Eröffnung», 80 + 6 Karten)
 
-| Gruppe | Beispiele (alles eigene Betly-Inhalte) | Anzahl |
-|---|---|---|
-| Pappkameraden | Jäger, Flitzer, Schatten, Kommandant, Pfeil, Scharfschütze, Pionier, Pflug, Phantom, Boss; Karten und Requisiten (Marmorsäule, Kartonstapel) | 20 |
-| Arcade-Helden | das Huhn aus Retro Crossy Run und Hop Street, die Schlange, Ballon, Rakete, Turm, Minen-Edelstein | 20 |
-| Spielautomaten | Symbole der eigenen Maschinen (Klassik, Edelsteine, Kosmos, Klee, Arsenal-Reihe) | 20 |
-| Pferderennen | die Pferde aus Derby mit Form-Werten | 12 |
-| Kartentische | die eigenen Kartendecks (Jass, Durak) als Kunstkarten, Chips, Würfel | 16 |
-| Kritzelpost und Memory | Kritzel-Monster, Memory-Motive | 16 |
-| Orte | Lobby, Panzer-Arena, Lotto-Ziehung, Tagesbonus | 10 |
-| Spezial | Wochensieger-Karten (nur über Ranglisten), Jubiläum | 6 |
+Serie 1 hat **80 reguläre Karten** (Nummern 001 bis 080) und **6 Secret-Gold-Karten** (081 bis 086, zählen nicht zu «/080»). Alles sind eigene Betly-Inhalte. Die Einzelkarten stehen in `docs/karten-motive.md`.
 
-Spätere Serien (je 60 bis 80 Karten) kommen mit neuen Spielen. Alte Serien bleiben im Album und kommen weiter aus dem Basis-Pack.
+| Gruppe | Nummern | Typ | Common | Uncommon | Holo-Rare | Full-Art | Summe | Secret-Gold |
+|---|---|---|---|---|---|---|---|---|
+| Panzer | 001–014 | Panzer | 6 | 4 | 2 | 2 | 14 | 1 |
+| Arcade | 015–026 | Arcade | 6 | 3 | 2 | 1 | 12 | 0 |
+| Slot | 027–038 | Slot | 6 | 3 | 2 | 1 | 12 | 1 |
+| Derby | 039–046 | Derby | 4 | 2 | 1 | 1 | 8 | 1 |
+| Kartentische | 047–056 | Karten | 6 | 2 | 1 | 1 | 10 | 1 |
+| Kritzelpost und Memory | 057–066 | Kritzel | 6 | 2 | 1 | 1 | 10 | 1 |
+| Orte | 067–072 | Ort | 3 | 2 | 1 | 0 | 6 | 1 |
+| Ranglisten-Spezial | 073–080 | Ort (eine Arcade) | 3 | 2 | 2 | 1 | 8 | 0 |
+| **Summe** | | | **40** | **20** | **12** | **8** | **80** | **6** |
 
-### 4.3 Seltenheiten, Drop-Raten, Packs
+Prüfung: 40 + 20 + 12 + 8 = 80. Spalte Summe: 14 + 12 + 12 + 8 + 10 + 10 + 6 + 8 = 80. Secret: 1 + 0 + 1 + 1 + 1 + 1 + 1 + 0 = 6.
 
-| Stufe | Material | Karten in Serie 1 | Chance pro Platz | Zerlegen gibt | Herstellen kostet |
-|---|---|---|---|---|---|
-| Gewöhnlich | Wellpappe | 60 | 70 % | 5 Splitter | 40 |
-| Ungewöhnlich | Packpapier | 30 | 22 % | 20 | 160 |
-| Selten | Blech | 18 | 6,5 % | 80 | 640 |
-| Episch | Kupfer | 9 | 1,3 % | 400 | 3 200 |
-| Legendär | Goldfolie | 3 | 0,2 % | 2 000 | 16 000 |
+Ranglisten-Spezialkarten (Pokale, Medaillen, Stoppuhr) kommen wie alle anderen aus Packs. Ein Wochensieger-Bonus (zusätzliche Karte oder Pack) ist später möglich.
 
-Zusätzlich hat jede Karte 1 % Chance auf eine **Glanz-Variante** (gleiche Karte, Folie, doppelter Zerlegwert).
+Spätere Serien (je 60 bis 80 Karten, Kürzel `BTL-02` …) kommen mit neuen Spielen. Alte Serien bleiben im Album und kommen weiter aus dem Basis-Pack.
 
-| Pack | Preis | Karten | Garantie |
+### 4.3 Seltenheiten, Raten, Packs
+
+**Zerlegen und Herstellen** (Splitter, Herstellen kostet das 8-fache):
+
+| Stufe | Karten in Serie 1 | Zerlegen gibt | Herstellen kostet |
 |---|---|---|---|
-| Basis | 2 500 Credits | 5 | mind. 1 × Ungewöhnlich |
-| Sammler | 10 000 | 5 | mind. 1 × Selten; Episch-Chance verdoppelt |
-| Serien-Pack | 6 000 | 5 | nur aktuelle Serie, mind. 1 × Selten |
+| Common | 40 | 5 | 40 |
+| Uncommon | 20 | 20 | 160 |
+| Holo-Rare | 12 | 80 | 640 |
+| Full-Art | 8 | 400 | 3 200 |
+| Gold / Secret | 6 | 2 000 | 16 000 |
 
-- **Mitleids-Zähler** (pro Person, im Server): spätestens nach 40 Packs ohne Legendär ist die nächste Karte legendär. Der Zähler steht sichtbar im Album.
-- **Raten offen zeigen:** Die Tabelle steht im Pack-Fenster. Jede Öffnung wird protokolliert (`pack_opens`).
-- **Einordnung:** Ein Basis-Pack kostet 2,5 Bonus-Abholungen, also etwa 40 Minuten Bonus. Das ist spürbar, aber erreichbar. Die Werte stehen in einer Tabelle (`packs.odds jsonb`) und lassen sich ohne neuen Client-Code anpassen.
+**Pack-Aufbau (5 Karten):**
+
+| Platz | Inhalt |
+|---|---|
+| 1 bis 3 | je 1 × Common |
+| 4 | mindestens Uncommon |
+| 5 (Hit-Slot) | Raten siehe unten |
+
+Platz 4 (Basis-Pack): 90 % Uncommon, 10 % Holo-Rare.
+
+**Hit-Slot, Basis-Pack:**
+
+| Ergebnis | Rate |
+|---|---|
+| Uncommon | 45 % |
+| Holo-Rare | 40 % |
+| Full-Art | 12 % |
+| Gold / Secret | 3 % |
+| **Summe** | **100 %** |
+
+Innerhalb einer Stufe wird gleichverteilt gezogen. Secret-Karten gibt es nur über den Hit-Slot und Herstellen.
+
+| Pack | Preis (Vorschlag) | Karten | Besonderheit |
+|---|---|---|---|
+| Basis | 2 500 Credits | 5 | Raten wie oben |
+| Sammler | 10 000 | 5 | Platz 4 mindestens Holo-Rare, Hit-Slot: Holo 60 %, Full-Art 32 %, Gold 8 % |
+| Serien-Pack | 6 000 | 5 | nur aktuelle Serie, Platz 4 mindestens Holo-Rare, sonst Basis-Raten |
+
+- **Mitleids-Zähler** (pro Person, im Server): Nach **25 Packs ohne Full-Art oder Gold** ist der Hit-Slot des nächsten Packs mindestens Full-Art (Rate Gold bleibt, der Rest wird Full-Art). Der Zähler steht sichtbar im Album und wird bei Full-Art oder Gold auf 0 gesetzt.
+- **Raten offen zeigen:** Die Tabellen stehen im Pack-Fenster. Jede Öffnung wird in `pack_opens` protokolliert.
+- **Server würfelt:** `open_pack` in der Datenbank mit `pgcrypto` (`gen_random_bytes`), nie im Client.
+- **Einordnung:** Ein Basis-Pack kostet 2,5 Bonus-Abholungen, also etwa 40 Minuten Bonus. Die Raten stehen in `packs.odds jsonb` und lassen sich ohne Client-Code anpassen.
 - Keine Echtgeld-Käufe, nie. Credits gibt es nur durchs Spielen und über den Bonus.
+
+**Erwartungswert (grobe Rechnung, `economist` rechnet vor Phase 5 genau nach):**
+
+Pro Basis-Pack im Mittel: 3,0 Common, 1,35 Uncommon, 0,50 Holo, 0,12 Full-Art, 0,03 Gold. Chance pro Pack für eine bestimmte Karte: Common 7,5 %, Uncommon 6,8 %, Holo 4,2 %, Full-Art 1,5 %, Gold 0,5 %. Nach der Sammelformel (Gleichverteilung, n Karten, Chance p: etwa (ln n + 0,58) / p Packs):
+
+| Ziel | Ohne Splitter | Mit Splitter (Annahme: alle Dubletten werden zerlegt, im Mittel 120 bis 150 Splitter je Pack) |
+|---|---|---|
+| 80 reguläre Karten | etwa 180 Packs (450 000 Credits), die 8 Full-Art bremsen | etwa 80 bis 90 Packs (200 000 bis 225 000 Credits) |
+| alle 86 inkl. Secret | etwa 480 Packs (1,2 Mio. Credits), die 6 Gold bremsen | etwa 230 bis 250 Packs (rund 600 000 Credits) |
+
+Annahmen: Pity wirkt kaum (Chance, 25 Packs ohne Full-Art/Gold zu bleiben, ist 1,7 %). Splitter kaufen zuerst die fehlenden Full-Art, am Ende eine bis zwei Gold. Fazit: Die Serie ist erreichbar, aber ein Langzeitziel, und Gold bleibt Prestige.
 
 ### 4.4 Dubletten und Sammelalbum
 
-- **Zerlegen:** Eine Dublette wird zu «Splittern» (Zahl aus der Tabelle). Mit Splittern stellt man eine fehlende Karte gezielt her, zum 8-fachen Preis. Knopf «Alle Dubletten zerlegen» (behält 1 Stück, auf Wunsch 2 fürs Tauschen).
-- **Album** (`#/album`): Seiten pro Gruppe, fehlende Karten als graue Kontur mit Namen. Fortschritt pro Seite und Serie.
+- **Zerlegen:** Eine Dublette wird zu Splittern (Tabelle in 4.3). Mit Splittern stellt man eine fehlende Karte gezielt her. Knopf «Alle Dubletten zerlegen» (behält 1 Stück, auf Wunsch 2 fürs Tauschen).
+- **Album** (`#/album`): Seiten pro Gruppe. Fehlende Karten erscheinen als **Schatten-Umriss** mit Nummer (z. B. `014/080`), ohne Bild, damit man sieht, was fehlt. Fortschritt pro Seite und Serie. Secret-Plätze (081 bis 086) zeigen erst nach dem ersten Fund einen Umriss.
 - **Belohnungen fürs Vervollständigen** (einmalig):
   - Seite voll: Titel (z. B. «Panzerkommandant»),
-  - Serie voll: animierter Profilrahmen und 50 000 Credits.
+  - Serie voll (80 reguläre): animierter Profilrahmen und 50 000 Credits. Die Secret-Karten sind eine eigene Zugabe (Gold-Rahmen-Variante).
+- **Tauschen:** späterer 1:1-Tausch unter Freunden, Details in 4.6 und Phase 6.
 - Karten lassen sich anklicken: grosse Ansicht mit Neigen, Kurztext, Link «Spiel öffnen».
 
 ### 4.5 Datenmodell Karten
@@ -323,18 +401,23 @@ Zusätzlich hat jede Karte 1 % Chance auf eine **Glanz-Variante** (gleiche Karte
 create table public.cards (            -- Katalog, per Migration befüllt
   id text primary key,                 -- 'tank-hunter'
   series smallint not null,
-  rarity smallint not null check (rarity between 0 and 4),
+  number smallint not null,            -- 1..86; Secret ab 81
+  secret boolean not null default false,
+  rarity smallint not null check (rarity between 0 and 4),  -- 0 common, 1 uncommon, 2 holo, 3 fullart, 4 gold
+  type text not null,                  -- 'tank','arcade','slot','derby','cards','doodle','place'
   game text,                           -- 'tanks', für «Spiel öffnen»
-  stats smallint[] not null            -- für das Duell (4.7)
-);                                     -- Namen und Texte stehen in i18n im Client
+  power smallint not null,             -- Stärke (Kopfzeile)
+  stats smallint[] not null,           -- {Tempo, Glück, Köpfchen, Panzerung}, für das Duell (4.7)
+  unique (series, number),
+  check (secret = (rarity = 4))
+);                                     -- Namen und Kurztexte stehen in i18n im Client
 
 create table public.inventory (
   user_id uuid references auth.users on delete cascade,
   card_id text references public.cards,
-  shiny boolean not null default false,
   qty integer not null check (qty >= 0),
   locked integer not null default 0 check (locked between 0 and qty),  -- in Angeboten reserviert
-  primary key (user_id, card_id, shiny)
+  primary key (user_id, card_id)
 );
 
 create table public.packs (id text primary key, price integer not null, slots smallint not null, odds jsonb not null, series smallint);
@@ -343,7 +426,9 @@ create table public.pack_opens (id uuid primary key default gen_random_uuid(), u
 create table public.dust (user_id uuid primary key references auth.users on delete cascade, amount integer not null default 0 check (amount >= 0), pity smallint not null default 0);
 ```
 
-RLS: `cards` und `packs` lesen alle. `inventory`, `dust` und `pack_opens` lesen nur die eigenen Zeilen. Für Album-Vergleiche unter Freunden gibt es die Funktion `friend_album(id)`. **Schreiben** geht nur über die Funktionen `open_pack(pack)`, `disenchant(card, shiny, n)` und `craft(card)`. Jede läuft in einer Transaktion, sperrt `wallets` und `dust` mit `for update` und bucht ins `ledger`. Gewürfelt wird mit `pgcrypto` `gen_random_bytes` statt `random()`.
+Die Glanz-Variante (`shiny`) entfällt: Der Effekt gehört jetzt zur Seltenheit. `power` und `stats` sind feste Katalogwerte (Stärke 10 bis 99, Spanne wächst mit der Seltenheit).
+
+RLS: `cards` und `packs` lesen alle. `inventory`, `dust` und `pack_opens` lesen nur die eigenen Zeilen. Für Album-Vergleiche unter Freunden gibt es die Funktion `friend_album(id)`. **Schreiben** geht nur über die Funktionen `open_pack(pack)`, `disenchant(card, n)` und `craft(card)`. Jede läuft in einer Transaktion, sperrt `wallets` und `dust` mit `for update` und bucht ins `ledger`. Gewürfelt wird mit `pgcrypto` `gen_random_bytes` statt `random()`.
 
 ### 4.6 Tauschen und Markt (sicher)
 
@@ -362,7 +447,7 @@ create table public.trades (
   id uuid primary key default gen_random_uuid(),
   from_user uuid not null references auth.users on delete cascade,
   to_user uuid not null references auth.users on delete cascade,
-  give jsonb not null,      -- [{card, shiny, qty}], max. 5 Positionen
+  give jsonb not null,      -- [{card, qty}], max. 5 Positionen
   take jsonb not null,
   status text not null default 'open' check (status in ('open','done','declined','cancelled','expired')),
   created_at timestamptz default now(), expires_at timestamptz default now() + interval '3 days'
@@ -384,16 +469,16 @@ create table public.trades (
 create table public.listings (
   id uuid primary key default gen_random_uuid(),
   seller uuid not null references auth.users on delete cascade,
-  card_id text not null references public.cards, shiny boolean not null default false,
+  card_id text not null references public.cards,
   price integer not null,
   status text not null default 'open' check (status in ('open','sold','cancelled','expired')),
   buyer uuid references auth.users, created_at timestamptz default now(), sold_at timestamptz
 );
 ```
 
-- `list_card(card, shiny, price)`:
+- `list_card(card, price)`:
   - Nur Google-Konten, mindestens 7 Tage alt, nicht gesperrt.
-  - Preis muss im **Preisband** der Seltenheit liegen, z. B. Gewöhnlich 50 bis 2 000, Legendär 20 000 bis 500 000. Das verhindert, dass man Credits als «Karte für 5 Mio.» an ein Zweitkonto verschiebt.
+  - Preis muss im **Preisband** der Seltenheit liegen, z. B. Common 50 bis 2 000, Gold 20 000 bis 500 000. Das verhindert, dass man Credits als «Karte für 5 Mio.» an ein Zweitkonto verschiebt.
   - Reserviert die Karte. Höchstens 20 offene Angebote pro Person.
 - `buy_listing(id, request_id)`: sperrt das Angebot, dann die Geldbörsen von Käufer und Verkäufer (feste Reihenfolge) und das Inventar. Danach:
   - prüft das Guthaben des Käufers,
@@ -448,7 +533,7 @@ Ein «Tag» entspricht einem Arbeitstag mit der Agenten-Aufteilung aus `CLAUDE.m
 | **2** | Replay-Aufnahme und Prüfer als GitHub Action. Reihenfolge nach Aufwand: 2048, Snake, Memory, Minesweeper (zusammen 2 Tage) → Tetris, Crossy mit festem Zeitschritt (2–3 Tage) → Panzer mit Prüfwerten (4–6 Tage). Ab hier ist der Status `verified` echt. | 8–11 Tage | v2.50–2.52 |
 | **3** | Wochen- und Tagesbretter, Archiv, Freundesliste und Freundes-Rangliste, Lobby-Streifen, Melden und Bann. | 2–3 Tage | v2.53 |
 | **4** | Server-Guthaben: `wallets`, `ledger`, `rounds`, `open_round`/`close_round`/`claim_bonus`, Umbau von `stake`/`settle`/`credit` in `state.svelte.ts`, Aufräum-Job, Übernahme des alten `saves`-Guthabens, nächtliche Ledger-Prüfung. Betrifft alle 35 Spielseiten. | 5–7 Tage | v3.0 |
-| **5** | Karten-Grundlage: Katalog, Packs, Album, Zerlegen und Herstellen, Kartenrahmen in SVG/CSS. **Parallel:** Kartenbilder mit Gemini (Nutzer). | 5–6 Tage + Bilder | v3.1 |
+| **5** | Karten-Grundlage (80+6 Karten): Katalog, Packs, Album, Zerlegen und Herstellen, Kartenrahmen in SVG/CSS. **Parallel:** Kartenbilder mit Gemini (Nutzer). | 5–6 Tage + Bilder | v3.1 |
 | **6** | Direkt-Tausch unter Freunden. | 2–3 Tage | v3.2 |
 | **7** | Markt mit Preisbändern, Gebühr und Schiebe-Erkennung. | 3–4 Tage | v3.3 |
 | **8** (optional) | Kosmetik-Shop (Lackierungen, Titel, Rahmen, Themes) | 3–4 Tage | v3.4 |

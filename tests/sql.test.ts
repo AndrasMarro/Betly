@@ -442,6 +442,7 @@ async function best(db: PGlite, uid: string, score: number) {
   assert.equal(await add(a, await code(b)), 'already');
   assert.deepEqual((await fr(a)).map((f) => f.state), ['outgoing']);
   assert.deepEqual((await fr(b)).map((f) => f.state), ['incoming']);
+  assert.equal((await fr(b) as unknown as { code: string }[])[0].code, await code(a), 'my_friends liefert den Tag-Code (008)');
   const id = (await fr(b))[0].id;
   // a stranger and the sender cannot accept; the receiver can
   await assert.rejects(call(c, `select public.accept_friend($1)`, [id]), /friend/);
