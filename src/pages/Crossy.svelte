@@ -14,6 +14,8 @@
   import RankNote from '../components/RankNote.svelte';
   import { startRun, submitRun, type Run, type Outcome } from '../lib/ranks.svelte';
   import { rng } from '../lib/daily';
+  import { recorder } from '../games/replay';
+  import { VERSION } from '../lib/version';
   import { art, coinShape, drawGround, drawRow, drawDuck as paintDuck } from '../games/crossyDraw';
 
   let best = $state(+(localStorage.getItem('betly:crossy') || 0));
@@ -38,7 +40,14 @@
   let cam = 0, shake = 0; // cam: drawn (interpolated) camera
   type Bit = { x: number; y: number; vx: number; vy: number; life: number; c: string };
   let bits: Bit[] = [];
-  const stepper = fixedStep<CInput>((ins) => engineTick(run, ins, onEv));
+  let recd: ReturnType<typeof recorder> | null = null; // replay of the ranked run
+  let cn = 0; // ticks of the ranked run
+  const RCODES: CInput[] = ['up', 'down', 'left', 'right', 'cash'];
+  const stepper = fixedStep<CInput>((ins) => {
+    const at = cn++;
+    if (recd) for (const i of ins) recd.push(at, RCODES.indexOf(i));
+    engineTick(run, ins, onEv);
+  });
 
   function reset(rnd: () => number = Math.random) {
     run = newRun(rnd);
@@ -94,6 +103,8 @@
         if (!alive || phase !== 'ready' || amt > wallet.balance) return;
         ranked = r; rres = null; rec = false;
         if (r) reset(rng(r.seed));
+        cn = 0;
+        recd = r ? recorder(VERSION, 'crossy', r.seed) : null;
         staked = amt;
         takeStake(amt);
         phase = 'play';
@@ -139,7 +150,8 @@
   function finish() {
     rec = score > best;
     const rn = ranked; ranked = null;
-    submitRun(rn, score, (o) => (rres = o));
+    const rp = recd?.done(cn); recd = null;
+    submitRun(rn, score, (o) => (rres = o), rp);
   }
   function show(text: string, big = false) { flash = { text, id: performance.now(), big }; }
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);

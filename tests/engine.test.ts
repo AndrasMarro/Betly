@@ -2311,7 +2311,80 @@ import * as TK from '../src/games/tanks.ts';
     if (board === 'ms-hard') assert.ok(!MI.play({ ...r, inputs: r.inputs.slice(1) }).ok, 'hard hochkant ohne Kennung ist ein anderes Brett');
   }
   assert.ok(!MI.play({ v: 't', board: 'ms-easy', seed: 1, ticks: 0, inputs: [] }).ok, 'leerer Lauf');
-  assert.equal(playReplay({ v: 't', board: 'tetris', seed: 1, ticks: 0, inputs: [] }).ok, false, 'Dispatcher kennt Tetris noch nicht');
+
+  // Tetris: Skript aus Zufallseingaben (fester Seed) fährt tick() bis zum Ende, aufgezeichnet wie die Seite es tut
+  const TE = await import('../src/games/tetris.ts');
+  const TR = await import('../src/games/replay/tetris.ts');
+  const tetrisRun = (seed: number): [Rp, number] => {
+    const rnd = rng(seed ^ 77), rec = RP.recorder('t', 'tetris', seed), g = TE.newGame(seed, 1), c = TE.newCtl();
+    let n = 0;
+    for (; n < 20000 && !g.over; n++) {
+      const ins: import('../src/games/tetris.ts').Input[] = [];
+      const x = rnd();
+      if (n % 12 === 0) ins.push({ k: x < 0.5 ? 'left' : 'right', touch: x < 0.1 });
+      if (n % 12 === 3) ins.push({ k: x < 0.5 ? 'cw' : 'ccw' });
+      if (n % 12 === 4) ins.push({ k: 'left', up: true }, { k: 'right', up: true });
+      if (n % 12 === 5 && x < 0.2) ins.push({ k: 'hold' });
+      if (n % 12 === 6) ins.push({ k: 'down' });
+      if (n % 12 === 7) ins.push({ k: 'down', up: true });
+      if (n % 12 === 9) ins.push({ k: 'drop' });
+      for (const i of ins) rec.push(n, ['left', 'right', 'down', 'cw', 'ccw', 'drop', 'hold'].indexOf(i.k) + (i.up ? 8 : 0) + (i.touch ? 16 : 0));
+      TE.tick(g, c, ins);
+    }
+    assert.ok(g.over, 'Tetris Bot endet');
+    return [rec.done(n), g.score];
+  };
+  {
+    const [r, score] = tetrisRun(31337);
+    assert.ok(score > 20 && r.inputs.length > 30, 'Tetris Bot spielt: ' + score);
+    const fi = r.inputs.findIndex((x) => x[1] === 5);
+    await check('tetris', r, score, TR.play, (x) => setIn(x, fi, 0));
+    assert.ok(!same(TR.play({ ...r, inputs: r.inputs.map((x) => [x[0] + 1, x[1]]) as Rp['inputs'] }), TR.play(r)), 'Tetris verschobener Tick');
+    assert.ok(!TR.play({ ...r, ticks: r.ticks - 1 }).ok, 'Tetris nicht beendet');
+    assert.ok(!TR.play({ ...r, ticks: r.ticks + 3 }).ok, 'Tetris tot vor Ende');
+    assert.ok(!TR.play({ ...r, inputs: [...r.inputs, [r.ticks, 0]], ticks: r.ticks + 1 }).ok, 'Tetris Eingabe nach Ende');
+    for (const bad of [7, 15, 32, -1, 0.5]) assert.ok(!TR.play({ ...r, inputs: [[0, bad], ...r.inputs] }).ok, 'Tetris ungültiger Code ' + bad);
+    assert.ok(!TR.play({ ...r, board: 'crossy' }).ok, 'Tetris falsches Brett');
+    assert.equal(TR.play({ ...r, checks: [[10, 0]] }).hashes.length, 2, 'Tetris Prüfwerte');
+    assert.ok(same(playReplay(r), TR.play(r)), 'Dispatcher Tetris');
+  }
+
+  // Crossy: Skript hüpft nach oben mit Seitenschritten (fester Seed) bis zum Tod; zweiter Lauf zahlt aus
+  const CE = await import('../src/games/crossy.ts');
+  const CR = await import('../src/games/replay/crossy.ts');
+  const crossyRun = (seed: number, cashAt: number): [Rp, number] => {
+    const rnd = rng(seed ^ 99), rec = RP.recorder('t', 'crossy', seed), run = CE.newRun(rng(seed));
+    run.phase = 'play';
+    let n = 0, ended = false;
+    for (; n < 30000 && !ended; n++) {
+      const ins: import('../src/games/crossy.ts').CInput[] = [];
+      if (n % 10 === 0) { const x = rnd(); ins.push(x < 0.7 ? 'up' : x < 0.85 ? 'left' : 'right'); }
+      if (cashAt && run.score >= cashAt && run.hop === 1) ins.push('cash');
+      for (const i of ins) rec.push(n, i === 'cash' ? 4 : ['up', 'down', 'left', 'right'].indexOf(i));
+      CE.tick(run, ins, (e) => { if (e.k === 'end') ended = true; });
+    }
+    assert.ok(ended, 'Crossy Bot endet');
+    return [rec.done(n), run.score];
+  };
+  {
+    const [r, score] = crossyRun(4711, 0);
+    assert.ok(score >= 3 && r.inputs.length > 10, 'Crossy Bot spielt: ' + score);
+    await check('crossy', r, score, CR.play, (x) => setIn(x, 2, (x.inputs[2][1] + 2) % 4));
+    assert.ok(!CR.play({ ...r, ticks: r.ticks - 1 }).ok, 'Crossy nicht beendet');
+    assert.ok(!CR.play({ ...r, ticks: r.ticks + 3 }).ok, 'Crossy tot vor Ende');
+    assert.ok(!CR.play({ ...r, inputs: [...r.inputs, [r.ticks, 0]], ticks: r.ticks + 1 }).ok, 'Crossy Eingabe nach Ende');
+    for (const bad of [5, -1, 0.5]) assert.ok(!CR.play({ ...r, inputs: [[0, bad], ...r.inputs] }).ok, 'Crossy ungültiger Code ' + bad);
+    assert.ok(!CR.play({ ...r, board: 'tetris' }).ok, 'Crossy falsches Brett');
+    assert.equal(CR.play({ ...r, checks: [[10, 0]] }).hashes.length, 2, 'Crossy Prüfwerte');
+    assert.ok(same(playReplay(r), CR.play(r)), 'Dispatcher Crossy');
+    const [c, cs] = crossyRun(4711, 3);
+    assert.ok(c.inputs.at(-1)![1] === 4 && cs >= 3, 'Crossy Auszahlung aufgezeichnet');
+    const cres = CR.play(c);
+    assert.ok(cres.ok && cres.score === cs, 'Crossy Auszahlung ok');
+    assert.ok(!CR.play({ ...c, inputs: c.inputs.slice(0, -1) }).ok, 'Crossy ohne Auszahlung nicht beendet');
+    assert.ok(!same(CR.play(setIn(c, 1, (c.inputs[1][1] + 1) % 4)), cres), 'Crossy Auszahlung manipulierter Zug');
+    assert.ok(same(CR.play(await RP.decode(await RP.encode(c))), cres), 'Crossy Auszahlung Roundtrip');
+  }
 
   // echte Browser-Läufe: tests/replays/*.json = { replay, score, day? }
   {
@@ -2330,7 +2403,7 @@ import * as TK from '../src/games/tanks.ts';
   const forged = { v: 't', board: 'memory-12-normal' as const, seed: 1, ticks: 12, inputs: Array.from({ length: 12 }, (_, k) => [k, 0.5 + k] as [number, number]) };
   await assert.rejects(RP.decode(await RP.encode(forged)), 'decode lehnt Bruchzahl-Codes ab');
   assert.equal(playReplay({ v: 't', board: 'ms-easy', seed: 1, ticks: 1, inputs: [[0, -3]] }).ok, false, 'negativer Code: Urteil statt Exception');
-  console.log('replay play() checks passed: 2048, snake, memory, minesweeper');
+  console.log('replay play() checks passed: 2048, snake, memory, minesweeper, tetris, crossy');
 }
 
 // Fester Zeitschritt: dieselben Eingaben mit ms-Zeitstempeln ergeben bei jeder Aufrufrate dieselbe Tick-Folge

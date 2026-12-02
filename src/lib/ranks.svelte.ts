@@ -47,6 +47,7 @@ function watchName() {
 
 /** Open a ranked run: the server hands out the seed and the start time. null on any problem or after 3 s: play on, not ranked. */
 export function startRun(board: BoardId): Promise<Run | null> {
+  if (import.meta.env.DEV && localStorage.getItem('betly:devRun')) return Promise.resolve({ id: 'dev', seed: Math.floor(Math.random() * 2 ** 31) }); // dev: no database
   return within((async () => {
     if (!(await ensureUser())) return null;
     watchName();
@@ -74,6 +75,7 @@ export async function submitRun(run: Run | null, score: number, set: (o: Outcome
   if (score <= 0) run = null; // an empty round (snake into the wall) is simply not ranked, not "rejected"
   set(run ? 'wait' : null);
   if (run && replay && import.meta.env.DEV) window.__lastReplay = { replay, score, ...(day ? { day } : {}) }; // test fixtures, dev only
+  if (run?.id === 'dev') { set(null); return; }
   if (run) {
     let bytes: Uint8Array | undefined;
     if (replay) try { bytes = await encode(replay); } catch {} // too big or no compression: send without

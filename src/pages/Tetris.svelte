@@ -27,6 +27,8 @@
   import RankBadge from '../components/RankBadge.svelte';
   import RankNote from '../components/RankNote.svelte';
   import { startRun, submitRun, type Run, type Outcome } from '../lib/ranks.svelte';
+  import { recorder } from '../games/replay';
+  import { VERSION } from '../lib/version';
   import { boardFor } from '../games/ranks';
 
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
@@ -46,6 +48,9 @@
   let ctl = T.newCtl();
   let stepper = newStepper();
   let flash: { rows: number[]; t: number } | null = null;
+  let recd: ReturnType<typeof recorder> | null = null; // replay of the ranked run
+  let rn = 0; // ticks played in the ranked run
+  const RKEYS: T.Key[] = ['left', 'right', 'down', 'cw', 'ccw', 'drop', 'hold'];
   let run: Run | null = null; // ranked run of the classic round, null = not ranked
   let starting = $state(false); // waiting for the server's seed
   let rres = $state<Outcome>(null);
@@ -166,6 +171,8 @@
     starting = false;
     rres = null;
     begin(run ? run.seed : Math.floor(Math.random() * 2 ** 31), startLevel);
+    rn = 0;
+    recd = run && b ? recorder(VERSION, b, run.seed) : null;
   }
   function startVersus() {
     if (!isHost || share.phase === 'count' || share.phase === 'play') return;
@@ -191,7 +198,7 @@
     sfx('lose');
     rec = ui.score > best;
     best = Math.max(best, ui.score);
-    if (mode === 'classic') { payCoins(); const r = run; run = null; submitRun(r, ui.score, (o) => (rres = o)); }
+    if (mode === 'classic') { payCoins(); const r = run; run = null; const rp = recd?.done(rn); recd = null; submitRun(r, ui.score, (o) => (rres = o), rp); }
     else {
       sendBoard(true);
       if (isHost) { const me = share.players.find((p) => p.id === room.myId); if (me && me.alive) eliminate(me); }
@@ -232,6 +239,8 @@
   function newStepper() {
     return fixedStep<T.Input>((inputs) => {
       if (!g || g.over) return;
+      const at = rn++;
+      if (recd) for (const i of inputs) recd.push(at, RKEYS.indexOf(i.k) + (i.up ? 8 : 0) + (i.touch ? 16 : 0));
       T.tick(g, ctl, inputs, { lock: locked, rotate: () => sfx('tick'), hold: () => { ui.hold = g!.hold; sfx('chip'); } });
       Object.assign(ui, { score: g.score, lines: g.lines, level: g.level, pending: g.pending });
     });
@@ -246,7 +255,13 @@
   function pause() {
     if (mode !== 'classic') return;
     if (phase === 'play') phase = 'pause';
-    else if (phase === 'pause') { phase = 'play'; ctl.held = {}; stepper.rebase(performance.now()); }
+    else if (phase === 'pause') {
+      phase = 'play';
+      const now = performance.now();
+      stepper.rebase(now);
+      // keys held into the pause are released through the stepper, so the replay sees it too
+      for (const [k, h] of Object.entries(ctl.held)) if (h) stepper.push(now, { k: k as T.Key, up: true, touch: h.touch });
+    }
   }
 
   const KEYS: Record<string, T.Key> = { ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right', ArrowDown: 'down', KeyS: 'down', ArrowUp: 'cw', KeyX: 'cw', KeyW: 'cw', KeyZ: 'ccw', Space: 'drop', KeyC: 'hold', ShiftLeft: 'hold', ShiftRight: 'hold' };
