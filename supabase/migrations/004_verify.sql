@@ -77,7 +77,7 @@ create or replace function public.set_app_version(p_v text) returns void
 language plpgsql security definer set search_path = '' as $$
 begin
   if p_v is null or btrim(p_v) = '' then raise exception 'version'; end if;
-  update public.app_version set v = btrim(p_v);
+  update public.app_version set v = btrim(p_v) where true; -- pg_safeupdate verlangt bei REST-Aufrufen ein WHERE
 end $$;
 revoke all on function public.set_app_version(text) from public, anon, authenticated;
 grant execute on function public.set_app_version(text) to service_role;
