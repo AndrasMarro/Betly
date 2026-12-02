@@ -5,7 +5,7 @@
   import { CARD_SET_1 } from '../lib/cardSet1';
   import { toCard } from '../lib/cards.svelte';
   import { supplies, lucky, loadSupplies, loadLucky, luckyPick } from '../lib/market.svelte';
-  import CardNav from '../components/CardNav.svelte';
+  import CardIcon from '../components/CardIcon.svelte';
   import BetlyCard from '../components/BetlyCard.svelte';
 
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
@@ -17,7 +17,7 @@
   const wait = (ms: number) => new Promise<void>((r) => { timer = setTimeout(r, still ? 0 : ms); });
 
   let innerWidth = $state(400);
-  const cw = $derived(Math.max(84, Math.min(150, Math.floor((innerWidth - 56 - 4 * 10) / 5))));
+  const cw = $derived(Math.max(84, Math.min(190, Math.floor((innerWidth - 56 - 4 * 10) / 5))));
 
   let phase = $state<'show' | 'shuffle' | 'choose' | 'reveal'>('show');
   let busy = $state(false);
@@ -74,26 +74,30 @@
     }
     if (alive) busy = false;
   }
+  const RC = ['#9aa3ad', '#6fd08c', '#6fb4ff', '#c58bff', '#ffc933'];
+  const RN = ['Common', 'Uncommon', 'Holo-Rare', 'Full-Art', 'Gold / Secret'];
+  const RK = ['common', 'uncommon', 'holo', 'ultra', 'gold'];
   function again() { phase = 'show'; won = null; chosen = -1; up = up.map(() => true); }
 </script>
 
 <svelte:window bind:innerWidth />
 
-<section class="wrap pg">
-  <div class="top"><h1>{L('Glücksgriff', 'Lucky pick')}</h1></div>
-  <CardNav current="lucky" />
+<section class="pg">
 
   {#if !account.user}
     <p class="hint">{L('Melde dich an, um zu greifen.', 'Sign in to play.')}</p>
   {:else}
-    <p class="hint">
-      {L('Fünf Karten liegen offen. Der Griff kostet 1 Energie. Die Karten werden gemischt, du tippst eine an.', 'Five cards lie face up. A pick costs 1 energy. They get shuffled, then you tap one.')}
-    </p>
-    <p class="en mono">
-      ⚡ {energy}/3{#if supplies.v && energy < 3} · {L('nächste Energie in', 'next energy in')} {nextIn}{/if}
-    </p>
+    <div class="cpanel head rise">
+      <h2 class="chead"><span class="ico"><CardIcon name="lucky" size={18} /></span>{L('Glücksgriff', 'Lucky pick')}</h2>
+      <div class="en">
+        <span class="big"><CardIcon name="energy" size={26} /><b class="mono">{energy}</b><span class="of mono">/3</span></span>
+        <span class="pips" aria-hidden="true">{#each [0, 1, 2] as k}<i class:on={k < energy}></i>{/each}</span>
+        {#if supplies.v && energy < 3}<span class="nxt"><CardIcon name="clock" size={15} />{L('nächste Energie in', 'next energy in')} <b class="mono">{nextIn}</b></span>{/if}
+      </div>
+      <p class="hint">{L('Fünf Karten liegen offen. Der Griff kostet 1 Energie. Die Karten werden gemischt, du tippst eine an.', 'Five cards lie face up. A pick costs 1 energy. They get shuffled, then you tap one.')}</p>
+    </div>
 
-    <div class="felt">
+    <div class="felt rise" style="--i:1">
       <div class="row" style="--cw:{cw}px" class:mixing={phase === 'shuffle'}>
         {#each cards as id, i (i)}
           <div class="slot" class:win={phase === 'reveal' && i === chosen && up[i]} class:dim={phase === 'reveal' && i !== chosen} style="--dx:{(2 - i) * (cw + 10)}px;--n:{i}">
@@ -108,12 +112,13 @@
     </div>
 
     {#if phase === 'reveal' && won && up.every(Boolean)}
-      <p class="sum">{L(DEF[won.card].name[0], DEF[won.card].name[1])}{won.isNew ? ' · ' + L('Neu im Album', 'New in your album') : ''}</p>
+      {@const rr = RK.indexOf(DEF[won.card].rarity)}
+      <p class="sum"><span class="rchip" style="--rc:{RC[rr]}">{RN[rr]}</span><b>{L(DEF[won.card].name[0], DEF[won.card].name[1])}</b>{#if won.isNew}<span class="rchip new"><CardIcon name="spark" size={14} />{L('Neu im Album', 'New in your album')}</span>{/if}</p>
     {/if}
     <div class="ctl">
       {#if phase === 'show'}
-        <button class="btn primary" onclick={mix} disabled={busy || energy < 1 || !lucky.v}>{L('Mischen · 1 ⚡', 'Shuffle · 1 ⚡')}</button>
-        {#if energy < 1}<span class="hint">{L('Keine Energie. Hol dir welche über die Tagesaufgaben (Reiter Packs).', 'No energy. Earn some with the daily quests (Packs tab).')}</span>{/if}
+        <button class="btn primary mixbtn" onclick={mix} disabled={busy || energy < 1 || !lucky.v}><CardIcon name="energy" size={20} />{L('Mischen · 1', 'Shuffle · 1')}</button>
+        {#if energy < 1}<span class="hint">{L('Hol dir Energie über die', 'Get energy from the')} <a href="#/packs">{L('Tagesaufgaben', 'daily quests')}</a>.</span>{/if}
       {:else if phase === 'choose'}
         <span class="hint">{L('Tippe eine Karte an.', 'Tap a card.')}</span>
       {:else if phase === 'reveal'}
@@ -124,11 +129,24 @@
 </section>
 
 <style>
-  .pg { padding: 24px 20px 60px; background: var(--surface); border: 1px solid var(--line); border-radius: 20px; margin-block: 20px 48px; }
-  h1 { margin: 0; font-size: 1.5rem; letter-spacing: -0.02em; }
-  .hint { color: var(--muted); margin: 14px 0 0; max-width: 68ch; }
-  .en { margin: 10px 0 0; font-size: .9rem; }
-  .felt { margin-top: 18px; padding: 26px 12px; border-radius: 18px; background: radial-gradient(ellipse at 50% 30%, #1d5a45, #0f3527 75%); border: 1px solid #0007; box-shadow: inset 0 0 40px #0008; overflow: hidden; }
+  .pg { padding: 6px 0 0; }
+  .hint { color: var(--muted); margin: 10px 0 0; max-width: 68ch; }
+  .hint a { color: var(--accent); font-weight: 700; }
+  .head { margin-bottom: 0; }
+  .head .chead { margin-bottom: 10px; }
+  .en { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; }
+  .big { display: inline-flex; align-items: center; gap: 8px; color: #ffd24a; font-size: 2rem; line-height: 1; }
+  .big b { font-weight: 700; } .of { font-size: 1rem; color: var(--muted); }
+  .pips { display: inline-flex; gap: 6px; }
+  .pips i { width: 12px; height: 12px; border-radius: 50%; border: 2px solid #ffd24a88; transition: opacity .2s var(--ease-snap); }
+  .pips i.on { background: #ffd24a; border-color: #ffd24a; box-shadow: 0 0 8px #ffd24a88; }
+  .nxt { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: .85rem; }
+  .mixbtn { display: inline-flex; align-items: center; gap: 8px; min-height: 52px; padding: 12px 28px; font-size: 1.1rem; font-weight: 800; transition: transform .2s var(--ease-snap), opacity .2s var(--ease-snap); }
+  .mixbtn:active:not(:disabled) { transform: scale(.97); }
+  .mixbtn :global(svg) { color: #ffd24a; }
+  .rchip { display: inline-flex; align-items: center; gap: 5px; padding: 4px 12px; border-radius: 999px; font-size: .8rem; font-weight: 800; color: var(--rc, var(--text)); border: 1px solid var(--rc, var(--line-2)); background: color-mix(in srgb, var(--rc, #888) 14%, transparent); }
+  .rchip.new { --rc: #ffd24a; }
+  .felt { margin-top: 14px; padding: 26px 12px; border-radius: 18px; background: radial-gradient(ellipse at 50% 30%, #1d5a45, #0f3527 75%); border: 1px solid #0007; box-shadow: inset 0 0 40px #0008; overflow: hidden; }
   .row { display: flex; gap: 10px; justify-content: center; }
   .slot { transition: opacity .4s, filter .4s; }
   .slot.dim { opacity: .55; filter: saturate(.7); }
@@ -141,19 +159,21 @@
   }
   .flip { position: relative; padding: 0; border: 0; background: none; perspective: 800px; border-radius: 10px; cursor: default; display: block; }
   .flip.go:not(:disabled) { cursor: pointer; }
-  .flip.go:not(:disabled):hover { transform: translateY(-6px); }
+  .flip:active:not(:disabled) { transform: scale(.97); }
+  @media (hover: hover) { .flip.go:not(:disabled):hover { transform: translateY(-6px); } }
   .flip { transition: transform .15s; }
   /* same flip trick as the pack opening: visibility is switched halfway through the turn */
   .face { position: absolute; inset: 0; backface-visibility: hidden; transition: transform .6s, visibility 0s .3s; display: block; }
   .face.front { transform: rotateY(180deg); visibility: hidden; }
   .face.back.hide { transform: rotateY(-180deg); visibility: hidden; }
   .face.front.show { transform: rotateY(0); visibility: visible; }
-  .sum { margin: 16px 0 0; font-weight: 600; text-align: center; }
+  .sum { margin: 16px 0 0; display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; align-items: center; }
   .ctl { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; align-items: center; margin-top: 16px; }
   .ctl .hint { margin: 0; }
   @media (prefers-reduced-motion: reduce) {
+    .mixbtn, .pips i { transition: none; }
     .face, .slot, .flip { transition: none; }
     .mixing .slot { animation: none; }
   }
-  @media (max-width: 560px) { .pg { padding: 18px 12px 40px; } .row { gap: 6px; } .felt { padding: 18px 6px; } }
+  @media (max-width: 560px) { .row { gap: 6px; } .felt { padding: 18px 6px; } }
 </style>

@@ -57,11 +57,6 @@
     arcade: () => import('./pages/Lobby.svelte'),
     ranks: () => import('./pages/Ranks.svelte'),
     admin: () => import('./pages/Admin.svelte'),
-    packs: () => import('./pages/Packs.svelte'),
-    album: () => import('./pages/Album.svelte'),
-    trades: () => import('./pages/Trades.svelte'),
-    market: () => import('./pages/Market.svelte'),
-    lucky: () => import('./pages/Lucky.svelte'),
     'cards-preview': () => import('./pages/CardsPreview.svelte'),
     friend: () => import('./pages/FriendLink.svelte'),
     soon: () => import('./pages/Soon.svelte'),
@@ -70,6 +65,8 @@
     haftung: () => import('./pages/Legal.svelte'),
   };
   import Home from './pages/Home.svelte';
+  import Cards, { CARD_ROUTES } from './pages/Cards.svelte';
+  const isCards = (s?: string) => !!s && CARD_ROUTES.includes(s);
 
   let forfeit = $state(false);
   let capMsg = $state('');
@@ -96,7 +93,7 @@
       forfeit = true;
       setTimeout(() => (forfeit = false), 3000);
     }
-    scrollTo(0, 0);
+    if (!(isCards(prev.slice(1)) && isCards(section))) scrollTo(0, 0);
     visit(hash.slice(2).split(/[?/]/)[0]);
   }
 
@@ -138,7 +135,7 @@
       {#each links as [id, key]}
         <a href="#/{id}" class:on={activeCat === id}>{t(key)}</a>
       {/each}
-      <a href="#/packs" class:on={['packs', 'album', 'trades', 'market', 'lucky'].includes(section ?? '')}>{settings.lang === 'de' ? 'Karten' : 'Cards'}<span class="beta">Beta</span></a>
+      <a href="#/packs" class:on={isCards(section)}>{settings.lang === 'de' ? 'Karten' : 'Cards'}<span class="beta">Beta</span></a>
     </div>
     <div class="tools">
       <button class="balance" onclick={() => (ui.credits = true)} aria-label={t('nav.credits')} title={fmt(wallet.balance, true)}>
@@ -169,10 +166,12 @@
 </nav>
 
 <main>
-  {#key path}
+  {#key isCards(section) ? 'cards' : path}
     <div in:fade={{ duration: 220 }}>
       {#if !section}
         <Home />
+      {:else if isCards(section)}
+        <Cards id={arg} page={section} />
       {:else if pages[section]}
         {#await pages[section]() then m}
           <m.default id={arg} page={section} />

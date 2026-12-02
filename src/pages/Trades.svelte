@@ -1,4 +1,7 @@
 <script lang="ts">
+  import SegTabs from '../components/SegTabs.svelte';
+  import CardIcon from '../components/CardIcon.svelte';
+  import { supplies } from '../lib/market.svelte';
   import { onDestroy } from 'svelte';
   import { settings } from '../lib/state.svelte';
   import { account, signIn } from '../lib/account.svelte';
@@ -6,7 +9,6 @@
   import { CARD_SET_1 } from '../lib/cardSet1';
   import { loadCollection, toCard } from '../lib/cards.svelte';
   import { trades, loadTrades, offerTrade, acceptTrade, declineTrade, cancelTrade, friendAlbum, myFree, type Item, type Trade } from '../lib/trades.svelte';
-  import CardNav from '../components/CardNav.svelte';
   import BetlyCard from '../components/BetlyCard.svelte';
 
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
@@ -66,7 +68,7 @@
   function bump(sel: Record<string, number>, id: string, max: number) {
     const n = sel[id] ?? 0;
     if (n === 0 && cnt(sel) >= MAX) return;
-    sel[id] = n >= Math.min(max, 10) ? 0 : n + 1;
+    sel[id] = n >= Math.min(max, 10) || sum(sel) >= MAX * 2 ? 0 : n + 1; // server: at most 10 cards per side
   }
   async function send() {
     if (!to) return;
@@ -76,13 +78,22 @@
     mode = 'list'; tab = 'out';
   }
   const ok = $derived(cnt(give) + cnt(want) > 0);
+  const sum = (o: Record<string, number>) => items(o).reduce((n, i) => n + i.qty, 0);
+  const tokens = $derived(supplies.v?.tokens);
+  const ini = (n: string) => (n.trim()[0] ?? '?').toUpperCase();
+  let now = $state(Date.now());
+  $effect(() => { const id = setInterval(() => (now = Date.now()), 30000); return () => clearInterval(id); });
+  function left(iso: string) {
+    const m = Math.max(0, Math.floor((new Date(iso).getTime() - now) / 60000));
+    return m >= 1440 ? `${Math.floor(m / 1440)} ${L('T', 'd')}` : m >= 60 ? `${Math.floor(m / 60)} h` : `${m} min`;
+  }
 </script>
 
 {#snippet cards(its: Item[])}
   <div class="mini">
     {#each its as it}
       {@const d = byId.get(it.card)}
-      {#if d}<span class="m"><BetlyCard card={toCard(d)} width={64} strength={0} />{#if it.qty > 1}<b>×{it.qty}</b>{/if}</span>{/if}
+      {#if d}<span class="m"><BetlyCard card={toCard(d)} width={60} strength={0} />{#if it.qty > 1}<b>×{it.qty}</b>{/if}</span>{/if}
     {:else}<span class="none">{L('nichts', 'nothing')}</span>{/each}
   </div>
 {/snippet}
@@ -93,69 +104,98 @@
       <button class="cell" class:on={sel[d.id] > 0} onclick={() => bump(sel, d.id, pool[d.id])} aria-label={L(d.name[0], d.name[1])} aria-pressed={sel[d.id] > 0}>
         <BetlyCard card={toCard(d)} width={72} strength={0} />
         <span class="own">{pool[d.id]}</span>
-        {#if sel[d.id] > 0}<b class="sel">×{sel[d.id]}</b>{/if}
+        {#if sel[d.id] > 0}<b class="sel">×{sel[d.id]}</b><span class="tick"><CardIcon name="check" size={14} /></span>{/if}
       </button>
-    {:else}<p class="hint">{L('Keine freien Karten.', 'No free cards.')}</p>{/each}
+    {:else}<p class="none">{L('Keine freien Karten.', 'No free cards.')}</p>{/each}
   </div>
 {/snippet}
 
-<section class="wrap pg">
-  <div class="top">
-    <h1>{L('Tausch', 'Trade')}</h1>
+{#snippet empty(text: string)}
+  <div class="cpanel empty rise">
+    <CardIcon name="trade" size={30} />
+    <p>{text}</p>
+    <a href="#/cards-guide" class="lnk"><CardIcon name="guide" size={15} /> {L('So funktioniert Tauschen', 'How trading works')}</a>
   </div>
-  <CardNav current="trades" />
+{/snippet}
 
+<section class="pg">
   {#if !account.user}
-    <p class="hint">{L('Melde dich an, um zu tauschen.', 'Sign in to trade.')}</p>
+    {@render empty(L('Melde dich an, um zu tauschen.', 'Sign in to trade.'))}
   {:else if st && !st.ok}
-    <p class="hint">
-      {#if st.reason === 'guest'}
-        {L('Tauschen geht nur mit einem Google-Konto.', 'Trading needs a Google account.')}
-        <button class="btn" onclick={() => signIn()}>{L('Mit Google anmelden', 'Sign in with Google')}</button>
-      {:else if st.reason === 'young'}
-        {L(`Tauschen ab ${date(st.ready_at)}.`, `Trading unlocks on ${date(st.ready_at)}.`)}
-      {:else}
-        {L('Tauschen ist für dieses Konto gesperrt.', 'Trading is disabled for this account.')}
-      {/if}
-    </p>
+    <div class="cpanel empty rise">
+      <CardIcon name="lock" size={30} />
+      <p>
+        {#if st.reason === 'guest'}
+          {L('Tauschen geht nur mit einem Google-Konto.', 'Trading needs a Google account.')}
+        {:else if st.reason === 'young'}
+          {L(`Tauschen ab ${date(st.ready_at)}.`, `Trading unlocks on ${date(st.ready_at)}.`)}
+        {:else}
+          {L('Tauschen ist für dieses Konto gesperrt.', 'Trading is disabled for this account.')}
+        {/if}
+      </p>
+      {#if st.reason === 'guest'}<button class="btn primary" onclick={() => signIn()}>{L('Mit Google anmelden', 'Sign in with Google')}</button>{/if}
+      <a href="#/cards-guide" class="lnk"><CardIcon name="guide" size={15} /> {L('So funktioniert Tauschen', 'How trading works')}</a>
+    </div>
     {#if trades.list.length}{@render history()}{/if}
-  {:else if mode === 'list'}
-    <div class="bar">
-      <div class="tabs" role="tablist">
-        <button role="tab" aria-selected={tab === 'in'} class:on={tab === 'in'} onclick={() => (tab = 'in')}>{L('Eingang', 'Inbox')}{#if inbox} <span class="mark">{inbox}</span>{/if}</button>
-        <button role="tab" aria-selected={tab === 'out'} class:on={tab === 'out'} onclick={() => (tab = 'out')}>{L('Ausgang', 'Outbox')}</button>
+  {:else}
+    <div class="note cpanel rise">
+      <span class="tk"><CardIcon name="token" size={20} /></span>
+      <p>{L('Jeder Tausch kostet beiden 1 Tauschmarke.', 'Every trade costs both players 1 trade token.')}</p>
+      <span class="cprice tok">{tokens ?? '–'} <small>{L('Marken', 'tokens')}</small></span>
+    </div>
+    {#if mode === 'list'}
+      <div class="bar">
+        <SegTabs items={[{ id: 'in', label: L('Eingang', 'Inbox'), badge: inbox || '' }, { id: 'out', label: L('Ausgang', 'Outbox') }]} value={tab} onpick={(id) => (tab = id as 'in' | 'out')} />
+        <button class="btn primary" onclick={() => (mode = 'friend')}><CardIcon name="gift" size={16} /> {L('Neuer Tausch', 'New trade')}</button>
       </div>
-      <button class="btn primary" onclick={() => (mode = 'friend')}>{L('Neuer Tausch', 'New trade')}</button>
-    </div>
-    {@render history()}
-  {:else if mode === 'friend'}
-    <div class="bar"><h2>{L('Mit wem?', 'With whom?')}</h2><button class="btn ghost" onclick={() => (mode = 'list')}>{L('Zurück', 'Back')}</button></div>
-    {#each friends as f (f.id)}
-      <button class="fr" onclick={() => pickFriend(f)}>{f.name}{f.code ? `#${f.code}` : ''}{#if f.guest} 👤{/if}</button>
-    {:else}<p class="hint">{L('Noch keine bestätigten Freunde. Freunde fügst du im Konto-Fenster hinzu.', 'No confirmed friends yet. Add friends in the account dialog.')}</p>{/each}
-  {:else if to}
-    <div class="bar"><h2>{L('Tausch mit', 'Trade with')} {to.name}</h2><button class="btn ghost" onclick={() => (mode = 'list')}>{L('Abbrechen', 'Cancel')}</button></div>
-    <p class="hint">{L('Tippen wählt eine Karte, weiteres Tippen erhöht die Anzahl. Höchstens 5 Karten je Seite.', 'Tap to pick a card, tap again for more copies. At most 5 cards per side.')}</p>
-    <div class="cols">
-      <div><h3>{L('Ich gebe', 'I give')} <small>{cnt(give)}/{MAX}</small></h3>{@render picker(mine, give)}</div>
-      <div><h3>{L('Ich will', 'I want')} <small>{cnt(want)}/{MAX}</small></h3>{@render picker(theirs, want)}</div>
-    </div>
-    <button class="btn primary" disabled={busy || !ok} onclick={() => run(send)}>{L('Angebot senden', 'Send offer')}</button>
+      {@render history()}
+    {:else if mode === 'friend'}
+      <div class="bar"><h2>{L('Mit wem?', 'With whom?')}</h2><button class="btn ghost" onclick={() => (mode = 'list')}>{L('Zurück', 'Back')}</button></div>
+      <div class="frs">
+        {#each friends as f, i (f.id)}
+          <button class="fr rise" style:--i={Math.min(i, 8)} onclick={() => pickFriend(f)}><span class="av">{ini(f.name)}</span><span class="nm">{f.name}{f.code ? `#${f.code}` : ''}{#if f.guest} 👤{/if}</span><CardIcon name="trade" size={16} /></button>
+        {:else}
+          <div class="cpanel empty rise">
+            <CardIcon name="trade" size={30} />
+            <p>{L('Noch keine bestätigten Freunde. Freunde fügst du im Konto-Fenster hinzu (Menü oben rechts).', 'No confirmed friends yet. Add friends in the account dialog (menu, top right).')}</p>
+            <a href="#/cards-guide" class="lnk"><CardIcon name="guide" size={15} /> {L('So funktioniert Tauschen', 'How trading works')}</a>
+          </div>
+        {/each}
+      </div>
+    {:else if to}
+      <div class="bar"><h2>{L('Tausch mit', 'Trade with')} {to.name}</h2><button class="btn ghost" onclick={() => (mode = 'list')}>{L('Abbrechen', 'Cancel')}</button></div>
+      <p class="hint">{L('Tippen wählt eine Karte, weiteres Tippen erhöht die Anzahl. Höchstens 5 Arten und 10 Karten je Seite.', 'Tap to pick a card, tap again for more copies. At most 5 kinds and 10 cards per side.')}</p>
+      <div class="cols">
+        <div class="cpanel"><h3>{L('Ich gebe', 'I give')} <small class="mono">{cnt(give)}/{MAX} {L('Arten', 'kinds')}, {sum(give)}/{MAX * 2} {L('Karten', 'cards')}</small></h3>{@render picker(mine, give)}</div>
+        <div class="cpanel"><h3>{L('Ich will', 'I want')} <small class="mono">{cnt(want)}/{MAX} {L('Arten', 'kinds')}, {sum(want)}/{MAX * 2} {L('Karten', 'cards')}</small></h3>{@render picker(theirs, want)}</div>
+      </div>
+      <button class="btn primary" disabled={busy || !ok} onclick={() => run(send)}><CardIcon name="check" size={16} /> {L('Angebot senden', 'Send offer')}</button>
+    {/if}
   {/if}
 </section>
 
 {#snippet history()}
-  {#each list as t (t.id)}
-    <div class="tr">
-      <div class="who"><b>{t.other_name}{t.other_code ? `#${t.other_code}` : ''}</b> <em class="badge" class:live={t.status === 'open'}>{L(...STATE[t.status])}</em></div>
+  {#each list as t, i (t.id)}
+    {@const left_ = t.dir === 'in' ? t.take : t.give}
+    {@const right_ = t.dir === 'in' ? t.give : t.take}
+    <div class="tr cpanel rise" style:--i={Math.min(i, 8)}>
+      <div class="who">
+        <span class="p"><span class="av me">{ini(account.user?.name ?? '?')}</span><small>{L('Du', 'You')}</small></span>
+        <span class="mid"><CardIcon name="trade" size={20} /></span>
+        <span class="p"><span class="av">{ini(t.other_name)}</span><small>{t.other_name}{t.other_code ? `#${t.other_code}` : ''}</small></span>
+        <span class="st">
+          <em class="badge s-{t.status}">{#if t.status === 'done'}<CardIcon name="check" size={12} /> {/if}{L(...STATE[t.status])}</em>
+          {#if t.status === 'open'}<span class="tm"><CardIcon name="clock" size={13} /> {left(t.expires_at)}</span>{/if}
+        </span>
+      </div>
       <div class="sides">
-        <div><small>{t.dir === 'in' ? L('Du bekommst', 'You get') : L('Du gibst', 'You give')}</small>{@render cards(t.give)}</div>
-        <div><small>{t.dir === 'in' ? L('Du gibst', 'You give') : L('Du bekommst', 'You get')}</small>{@render cards(t.take)}</div>
+        <div><small>{L('Du gibst', 'You give')}</small>{@render cards(left_)}</div>
+        <div><small>{L('Du bekommst', 'You get')}</small>{@render cards(right_)}</div>
       </div>
       {#if t.status === 'open'}
         <div class="row">
           {#if t.dir === 'in'}
-            <button class="btn primary" disabled={busy} onclick={() => run(() => acceptTrade(t.id))}>{L('Annehmen', 'Accept')}</button>
+            <button class="btn primary" disabled={busy} onclick={() => run(() => acceptTrade(t.id))}><CardIcon name="check" size={16} /> {L('Annehmen', 'Accept')}</button>
             <button class="btn ghost" disabled={busy} onclick={() => run(() => declineTrade(t.id))}>{L('Ablehnen', 'Decline')}</button>
           {:else}
             <button class="btn ghost" disabled={busy} onclick={() => run(() => cancelTrade(t.id))}>{L('Zurückziehen', 'Withdraw')}</button>
@@ -163,40 +203,75 @@
         </div>
       {/if}
     </div>
-  {:else}<p class="hint">{trades.loaded ? L('Keine Angebote.', 'No offers.') : '…'}</p>{/each}
+  {:else}
+    {#if trades.loaded}
+      <div class="cpanel empty rise">
+        <CardIcon name="trade" size={30} />
+        <p>{tab === 'in' ? L('Keine Angebote im Eingang. Sobald dir jemand etwas vorschlägt, erscheint es hier.', 'Your inbox is empty. Offers from friends show up here.') : L('Du hast noch nichts angeboten. Starte einen neuen Tausch mit einem Freund.', 'You have not offered anything yet. Start a new trade with a friend.')}</p>
+        <a href="#/cards-guide" class="lnk"><CardIcon name="guide" size={15} /> {L('So funktioniert Tauschen', 'How trading works')}</a>
+      </div>
+    {:else}<p class="hint">…</p>{/if}
+  {/each}
 {/snippet}
 
 <style>
-  .pg { padding: 24px 20px 60px; background: var(--surface); border: 1px solid var(--line); border-radius: 20px; margin-block: 20px 48px; }
-  .top, .bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
-  .bar { margin: 18px 0 12px; }
-  h1 { margin: 0; font-size: 1.5rem; letter-spacing: -0.02em; }
+  .pg { padding: 6px 0 0; --c-t: #2dd4bf; }
+  :global([data-theme='ivory']) .pg { --c-t: #0f8f84; }
+  .note { margin-top: 18px; display: flex; align-items: center; gap: 12px; border-color: color-mix(in srgb, var(--c-t) 35%, var(--line)); background: color-mix(in srgb, var(--c-t) 7%, var(--surface)); }
+  .note p { margin: 0; flex: 1; font-size: .9rem; }
+  .tk { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; color: var(--c-t); background: color-mix(in srgb, var(--c-t) 20%, transparent); flex: none; }
+  .tok { color: var(--c-t); font-size: 1.2rem; }
+  .tok small { font: 500 .7rem var(--font, inherit); color: var(--muted); }
+  .bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0 0 12px; }
+  .bar :global(.seg) { margin-top: 0; }
+  .bar .btn { display: inline-flex; align-items: center; gap: 8px; }
+  .note + .bar { margin-top: 14px; }
   h2 { margin: 0; font-size: 1.1rem; }
-  h3 { margin: 0 0 8px; font-size: .95rem; }
-  h3 small { color: var(--muted); font-weight: 400; }
-  .hint { color: var(--muted); margin: 14px 0 0; max-width: 68ch; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  h3 { margin: 0 0 10px; font-size: .95rem; display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; align-items: baseline; }
+  h3 small { color: var(--muted); font-weight: 400; font-size: .72rem; }
+  .hint { color: var(--muted); margin: 0 0 12px; max-width: 68ch; }
   .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-  .tabs { display: flex; gap: 4px; padding: 3px; border-radius: 16px; border: 1px solid var(--line); background: var(--bg-2); }
-  .tabs button { border: 0; background: transparent; color: var(--muted); padding: 8px 14px; border-radius: 12px; font-size: .85rem; font-weight: 500; }
-  .tabs button.on { background: var(--surface-2); color: var(--text); }
-  .mark { background: var(--accent); color: var(--accent-ink); font-size: .72rem; font-weight: 700; padding: 1px 7px; border-radius: 999px; }
-  .fr { display: block; width: 100%; text-align: left; margin-bottom: 6px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line-2); background: var(--bg-2); color: var(--text); }
-  .tr { margin-top: 12px; padding: 12px; border: 1px solid var(--line-2); border-radius: 14px; background: var(--bg-2); display: grid; gap: 10px; }
-  .badge { font-style: normal; font-size: .7rem; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line-2); color: var(--muted); }
-  .badge.live { color: var(--accent); border-color: var(--accent); }
+  .row .btn { display: inline-flex; align-items: center; gap: 8px; }
+  .empty { margin-top: 14px; display: grid; justify-items: center; gap: 10px; text-align: center; color: var(--muted); padding-block: 26px; }
+  .empty p { margin: 0; max-width: 44ch; }
+  .lnk { display: inline-flex; align-items: center; gap: 6px; color: var(--accent); font-size: .85rem; font-weight: 600; text-decoration: none; }
+  .frs { display: grid; gap: 8px; }
+  .fr { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; padding: 10px 14px; border-radius: 14px; border: 1px solid var(--line); background: var(--surface); color: var(--text); cursor: pointer; font: inherit; transition: border-color .2s var(--ease-snap); }
+  .fr .nm { flex: 1; font-weight: 600; }
+  .fr:active { transform: scale(.97); }
+  .av { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; background: var(--surface-2); border: 1px solid var(--line-2); color: var(--text); flex: none; }
+  .av.me { color: var(--accent); border-color: var(--accent); }
+  .tr { margin-top: 12px; display: grid; gap: 14px; }
+  .who { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .p { display: grid; justify-items: center; gap: 3px; min-width: 0; }
+  .p small { max-width: 14ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mid { color: var(--muted); display: grid; place-items: center; }
+  .st { margin-left: auto; display: grid; justify-items: end; gap: 5px; }
+  .tm { display: inline-flex; align-items: center; gap: 4px; font-size: .75rem; color: var(--muted); }
+  .badge { display: inline-flex; align-items: center; gap: 4px; font-style: normal; font-size: .72rem; font-weight: 600; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line-2); color: var(--muted); }
+  .badge.s-open { color: var(--accent); border-color: var(--accent); }
+  .badge.s-done { color: var(--c-t); border-color: var(--c-t); }
   .sides { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .sides > div { padding: 10px; border-radius: 12px; background: var(--bg-2); border: 1px solid var(--line); }
   small { color: var(--muted); }
-  .mini { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+  .mini { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
   .m { position: relative; }
   .m b, .sel { position: absolute; top: -5px; right: -5px; background: var(--accent); color: var(--accent-ink); font-size: .7rem; padding: 1px 6px; border-radius: 999px; }
-  .none { color: var(--muted); font-size: .85rem; }
-  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; }
-  .pool { display: flex; flex-wrap: wrap; gap: 10px; max-height: 60vh; overflow-y: auto; padding: 6px; }
-  .cell { position: relative; background: none; border: 2px solid transparent; border-radius: 12px; padding: 2px; color: inherit; cursor: pointer; }
+  .none { color: var(--muted); font-size: .85rem; margin: 8px 0 0; }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 16px; }
+  .pool { display: grid; grid-template-columns: repeat(auto-fill, minmax(80px, 1fr)); gap: 10px; max-height: 60vh; overflow-y: auto; padding: 6px; justify-items: center; }
+  .cell { position: relative; background: none; border: 2px solid transparent; border-radius: 12px; padding: 2px; color: inherit; cursor: pointer; transition: border-color .2s var(--ease-snap), transform .2s var(--ease-snap); }
   .cell.on { border-color: var(--accent); }
+  .cell:active { transform: scale(.97); }
   .own { position: absolute; bottom: 4px; left: 4px; background: rgba(0, 0, 0, .7); color: #fff; font-size: .68rem; padding: 0 6px; border-radius: 999px; }
+  .tick { position: absolute; bottom: 4px; right: 4px; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: var(--accent-ink); }
+  @media (hover: hover) { .cell:not(.on):hover { transform: translateY(-3px); } .fr:hover { border-color: var(--accent); } }
   @media (max-width: 560px) {
-    .pg { padding: 18px 14px 40px; }
     .cols, .sides { grid-template-columns: 1fr; }
+    .note { flex-wrap: wrap; }
+    .bar :global(.seg) { max-width: 100%; }
+    .bar .btn { width: 100%; justify-content: center; }
+    .row .btn { flex: 1; justify-content: center; }
   }
+  @media (prefers-reduced-motion: reduce) { .cell, .fr { transition: none; } }
 </style>

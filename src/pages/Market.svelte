@@ -6,17 +6,18 @@
   import { collection, loadCollection, toCard } from '../lib/cards.svelte';
   import { market, loadMarket, marketBuy, marketSwap, type Ware } from '../lib/market.svelte';
   import { myFree } from '../lib/trades.svelte';
-  import CardNav from '../components/CardNav.svelte';
+  import CardIcon from '../components/CardIcon.svelte';
   import BetlyCard from '../components/BetlyCard.svelte';
 
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
   const DEF = Object.fromEntries(CARD_SET_1.map((d) => [d.id, d]));
   const RN = ['Common', 'Uncommon', 'Holo-Rare', 'Full-Art', 'Gold / Secret'];
+  const SYM = ['●', '◆', '★', '★★', '♛'];
   const RARITY = ['common', 'uncommon', 'holo', 'ultra', 'gold'];
   let alive = true;
   onDestroy(() => (alive = false));
   let innerWidth = $state(400);
-  const cw = $derived(innerWidth <= 560 ? Math.min(150, Math.floor((innerWidth - 70) / 2)) : 150);
+  const cw = $derived(innerWidth <= 560 ? Math.min(150, Math.floor((innerWidth - 160) / 2)) : 150);
 
   // countdown to midnight in Zurich
   let now = $state(Date.now());
@@ -60,13 +61,11 @@
 
 <svelte:window bind:innerWidth onkeydown={(e) => e.key === 'Escape' && ((got = null), (swapSlot = null))} />
 
-<section class="wrap pg">
-  <div class="top"><h1>{L('Schwarzmarkt', 'Black market')}</h1></div>
-  <CardNav current="market" />
+<section class="pg">
 
   <div class="yard">
     <div class="sign" aria-hidden="true"><span>{L('Schwarzmarkt', 'Black market')}</span></div>
-    <p class="open mono">{L('Neue Ware in', 'New stock in')} {clock}</p>
+    <p class="open"><span class="pill"><CardIcon name="clock" size={15} />{L('Neue Ware in', 'New stock in')} <b class="mono">{clock}</b></span></p>
 
     {#if !account.user}
       <p class="msg">{L('Melde dich an, um zu kaufen.', 'Sign in to shop.')}</p>
@@ -74,28 +73,36 @@
       <p class="msg">…</p>
     {:else}
       <div class="stalls" style="--cw:{cw}px">
-        {#each market.list as w (w.slot)}
-          <div class="stall" class:sold={w.bought}>
-            <span class="lbl">{w.kind === 'swap' ? L('Tauschhandel', 'Swap deal') : w.slot === 4 && w.rarity === 4 ? L('Geheimfach', 'Hidden drawer') : `${L('Ware', 'Stock')} ${w.slot}`}</span>
-            {#if secret(w)}
-              <div class="mystery" style:width="{cw}px"><span>???</span></div>
-              <b class="rar r4">{RN[4]}</b>
-            {:else}
-              <BetlyCard card={toCard(DEF[w.card_id])} width={cw} strength={6} />
-              <b class="rar r{w.rarity}">{RN[w.rarity]}</b>
-            {/if}
+        {#each market.list as w, n (w.slot)}
+          {@const hidden = w.kind !== 'swap' && w.slot === 4 && w.rarity === 4}
+          <div class="stall rise" class:sold={w.bought} class:drawer={hidden} class:swapst={w.kind === 'swap'} style="--i:{n}">
+            <span class="lbl">{w.kind === 'swap' ? L('Tauschhandel', 'Swap deal') : hidden ? L('Geheimfach', 'Hidden drawer') : `${L('Ware', 'Stock')} ${w.slot}`}</span>
+            <div class="cardbox">
+              {#if secret(w)}
+                <div class="mystery" style:width="{cw}px"><span>???</span></div>
+              {:else}
+                <BetlyCard card={toCard(DEF[w.card_id])} width={cw} strength={6} />
+              {/if}
+              {#if w.bought}<span class="stamp"><CardIcon name="check" size={16} />{L('Gekauft', 'Bought')}</span>{/if}
+            </div>
+            <b class="rar r{w.rarity}">{RN[w.rarity]}</b>
             {#if w.bought}
-              <div class="tag sold-tag">{L('Verkauft', 'Sold')}</div>
+              <div class="tag sold-tag">{L('Gekauft', 'Bought')}</div>
             {:else if w.kind === 'swap'}
+              <div class="eq mono" aria-hidden="true">{w.swap_n}× {SYM[w.swap_rarity ?? 2]} → {SYM[w.rarity]}</div>
               <div class="tag">{L(`gegen ${w.swap_n} Dubletten (${RN[w.swap_rarity ?? 2]})`, `for ${w.swap_n} duplicates (${RN[w.swap_rarity ?? 2]})`)}</div>
-              <button class="btn" disabled={busy} onclick={() => openSwap(w)}>{L('Tauschen', 'Swap')}</button>
+              <button class="btn buy" disabled={busy} onclick={() => openSwap(w)}><CardIcon name="trade" size={16} />{L('Tauschen', 'Swap')}</button>
             {:else}
+              {@const noC = wallet.balance < w.credits}
+              {@const noD = collection.dust < w.dust}
               <div class="tag">
-                <span class="mono">{fmt(w.credits)}</span> Credits<br>{L('oder', 'or')} <span class="mono">◈ {fmt(w.dust)}</span>
+                <span class="cprice"><CardIcon name="credits" size={15} />{fmt(w.credits)}</span>
+                <span class="or">{L('oder', 'or')}</span>
+                <span class="cprice dust"><CardIcon name="shard" size={15} />{fmt(w.dust)}</span>
               </div>
               <div class="pay">
-                <button class="btn" disabled={busy || wallet.balance < w.credits} onclick={() => buy(w, 'credits')}>{L('Credits', 'Credits')}</button>
-                <button class="btn" disabled={busy || collection.dust < w.dust} onclick={() => buy(w, 'dust')}>{L('Splitter', 'Shards')}</button>
+                  <button class="btn buy" class:dim={noC} disabled={busy || noC} title={noC ? L('Nicht genug Credits', 'Not enough credits') : ''} onclick={() => buy(w, 'credits')}><CardIcon name="credits" size={16} />{L('Mit Credits', 'Use credits')}</button>
+                  <button class="btn buy dust" class:dim={noD} disabled={busy || noD} title={noD ? L('Nicht genug Splitter', 'Not enough shards') : ''} onclick={() => buy(w, 'dust')}><CardIcon name="shard" size={16} />{L('Mit Splittern', 'Use shards')}</button>
               </div>
             {/if}
           </div>
@@ -148,8 +155,7 @@
 {/if}
 
 <style>
-  .pg { padding: 24px 20px 60px; background: var(--surface); border: 1px solid var(--line); border-radius: 20px; margin-block: 20px 48px; }
-  h1 { margin: 0; font-size: 1.5rem; letter-spacing: -0.02em; }
+  .pg { padding: 6px 0 0; }
   .hint { color: var(--muted); margin: 10px 0; }
   /* back alley: corrugated sheet metal wall, neon sign, chalk price tags */
   .yard { margin-top: 16px; padding: 18px 14px 22px; border-radius: 16px; color: #e8e4da;
@@ -160,19 +166,34 @@
   .sign span { display: inline-block; font: 800 clamp(1.5rem, 6vw, 2.4rem)/1.1 'Courier New', monospace; letter-spacing: .12em; text-transform: uppercase; color: #ffd6ee; padding: 6px 18px; border: 3px solid #ff3da6; border-radius: 12px;
     text-shadow: 0 0 6px #ff3da6, 0 0 18px #ff3da6, 0 0 36px #ff3da6; box-shadow: 0 0 14px #ff3da6, inset 0 0 14px #ff3da666; animation: flick 5s infinite; }
   @keyframes flick { 0%, 18%, 22%, 62%, 64%, 100% { opacity: 1 } 20%, 63% { opacity: .55 } }
-  .open { text-align: center; margin: 8px 0 18px; color: #9fe8ff; text-shadow: 0 0 8px #19c7ff88; }
+  .open { text-align: center; margin: 10px 0 18px; }
+  .pill { display: inline-flex; align-items: center; gap: 7px; padding: 6px 14px; border-radius: 999px; background: #0008; border: 1px solid #19c7ff66; color: #9fe8ff; font-size: .85rem; text-shadow: 0 0 8px #19c7ff88; }
   .msg { text-align: center; color: #cfcabd; }
   .msg.small { font-size: .82rem; margin: 18px 0 0; }
-  .stalls { display: flex; flex-wrap: wrap; gap: 18px 16px; justify-content: center; }
-  .stall { display: grid; justify-items: center; gap: 8px; width: calc(var(--cw) + 16px); padding: 10px 8px 12px; background: #0006; border: 1px solid #fff2; border-radius: 12px; }
+  .stalls { display: flex; flex-wrap: wrap; gap: 18px 16px; justify-content: center; align-items: stretch; }
+  .stall { position: relative; display: grid; grid-template-rows: auto auto auto 1fr; align-content: start; justify-items: center; gap: 8px; width: calc(var(--cw) + 16px); padding: 10px 8px 12px; background: #0006; border: 1px solid #fff2; border-radius: 12px; }
   .stall.sold :global(.card) { filter: grayscale(1) brightness(.5); }
+  .cardbox { position: relative; }
+  .stamp { position: absolute; left: 50%; top: 50%; display: inline-flex; align-items: center; gap: 5px; padding: 5px 12px; border: 2px solid #7be0a0; border-radius: 8px; color: #7be0a0; background: #000a; font: 800 .85rem 'Courier New', monospace; letter-spacing: .1em; text-transform: uppercase; transform: translate(-50%, -50%) rotate(-12deg); }
+  .stall.drawer { border-color: #ffc93399; background: linear-gradient(#ffc93318, #0006); box-shadow: 0 0 14px #ffc93344; }
+  .stall.drawer.rise { animation: rise .5s var(--spring-snappy) both, glim 3.2s ease-in-out 1s infinite; animation-delay: calc(var(--i, 0) * 70ms), 1s; }
+  @keyframes glim { 0%, 100% { opacity: 1 } 50% { opacity: .8 } }
+  .eq { font-weight: 800; font-size: 1rem; color: #ffc933; letter-spacing: .06em; padding: 3px 10px; border-radius: 8px; background: #0007; border: 1px solid #ffc93355; }
+  .tag { display: grid; gap: 4px; justify-items: center; }
+  .or { font-size: .72rem; color: #cfcabd; }
+  .cprice.dust { color: #cdb5ff; }
+  .buy { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 40px; padding: 8px 12px; font-weight: 700; background: #ffd24a; color: #1a1405; border: 1px solid #ffd24a; border-radius: 10px; transition: transform .2s var(--ease-snap), opacity .2s var(--ease-snap); }
+  .buy.dust { background: #b794ff; border-color: #b794ff; color: #170b33; }
+  .buy:active:not(:disabled) { transform: scale(.97); }
+  .buy.dim, .buy:disabled { opacity: .45; cursor: not-allowed; filter: saturate(.5); }
+  @media (hover: hover) { .buy:hover:not(:disabled) { transform: translateY(-2px); } }
   .lbl { font-size: .7rem; letter-spacing: .1em; text-transform: uppercase; color: #ffb3dd; text-align: center; }
   .rar { font-size: .72rem; letter-spacing: .04em; }
   .rar.r2 { color: #bcd7ff; } .rar.r3 { color: #fff; } .rar.r4 { color: #ffc933; }
   .mystery { aspect-ratio: 5/7; display: grid; place-items: center; border: 2px dashed #ffc93388; border-radius: 12px; background: repeating-linear-gradient(-45deg, #0000 0 8px, #ffffff0c 8px 16px); color: #ffc933; font: 800 1.6rem 'Courier New', monospace; text-shadow: 0 0 12px #ffc933; }
   .tag { background: #23282b; border: 2px dashed #e9e6dcaa; border-radius: 6px; padding: 6px 10px; text-align: center; font: 600 .85rem/1.35 'Courier New', monospace; color: #f4f1e6; transform: rotate(-1.5deg); }
   .sold-tag { color: #ff8a8a; text-transform: uppercase; letter-spacing: .1em; }
-  .pay { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; }
+  .pay { display: grid; gap: 6px; width: 100%; align-self: end; }
   .lb { position: fixed; inset: 0; z-index: 200; background: #000c; display: grid; place-items: center; padding: 20px; overflow-y: auto; }
   .dlg { background: var(--surface); border: 1px solid var(--line-2); border-radius: 16px; padding: 18px; max-width: 640px; width: 100%; display: grid; gap: 10px; justify-items: start; }
   .dlg h2 { margin: 0; font-size: 1.05rem; }
@@ -182,6 +203,6 @@
   .dgrid { display: flex; flex-wrap: wrap; gap: 10px; max-height: 50vh; overflow-y: auto; }
   .dc { display: grid; gap: 4px; justify-items: center; background: none; border: 0; padding: 4px; color: inherit; cursor: pointer; border-radius: 10px; }
   .dc:disabled { opacity: .4; cursor: default; }
-  @media (prefers-reduced-motion: reduce) { .sign span { animation: none; } }
-  @media (max-width: 560px) { .pg { padding: 18px 12px 40px; } .yard { padding: 14px 8px 18px; } .stalls { gap: 14px 8px; } }
+  @media (prefers-reduced-motion: reduce) { .sign span, .stall.drawer.rise { animation: none; } .buy { transition: none; } }
+  @media (max-width: 560px) { .yard { padding: 14px 8px 18px; } .stalls { gap: 14px 8px; } .buy { font-size: .8rem; padding: 8px 6px; } }
 </style>
