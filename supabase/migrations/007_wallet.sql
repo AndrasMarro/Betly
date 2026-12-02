@@ -222,7 +222,7 @@ begin
   end if;
   select data into s from public.saves where user_id = u and key = 'betly:wallet';
   begin v := (s::jsonb->>'balance')::numeric; exception when others then v := null; end;
-  v := least(1000000, greatest(0, round(coalesce(v, p_local, w.balance), 2)));
+  v := least(1000000, greatest(0, round(coalesce(v, w.balance), 2)));
   update public.wallets set balance = v, imported = true where user_id = u;
   if v <> w.balance then insert into public.ledger (user_id, delta, reason) values (u, v - w.balance, 'import'); end if;
   return v;

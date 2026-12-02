@@ -566,8 +566,14 @@ async function best(db: PGlite, uid: string, score: number) {
   const c = await user(db);
   for (let i = 0; i < 120; i++) await call(c, `select public.bet('dice', 1)`);
   await assert.rejects(call(c, `select public.bet('dice', 1)`), /rate/);
-  // import: once, clamped to 1 000 000, then the number stays
+  // import: the client value is ignored (009); only an old server save counts, once, clamped to 1 000 000
+  const h = await user(db);
+  assert.equal(Number((await call(h, `select public.import_wallet(1000000) v`)).rows[0].v), 10000);
+  assert.equal(await sum(h), 10000);
   const d = await user(db);
+  await db.exec(`set session_replication_role = replica`);
+  await db.query(`insert into public.saves (user_id, key, data) values ($1, 'betly:wallet', '{"balance":5000000}')`, [d]);
+  await db.exec(`set session_replication_role = origin`);
   assert.equal(Number((await call(d, `select public.import_wallet(5000000) v`)).rows[0].v), 1000000);
   assert.equal(Number((await call(d, `select public.import_wallet(50) v`)).rows[0].v), 1000000);
   assert.equal(await bal(d), 1000000);
@@ -577,7 +583,7 @@ async function best(db: PGlite, uid: string, score: number) {
   assert.equal(Number((await call(e, `select public.import_wallet(900000) v`)).rows[0].v), 9999);
   // betly:wallet in saves is ignored
   await call(e, `insert into public.saves (key, data) values ('betly:wallet', '{"balance":99999,"rounds":1}')`);
-  assert.equal((await q(db, `select * from public.saves where key = 'betly:wallet'`)).length, 0);
+  assert.equal((await q(db, `select * from public.saves where key = 'betly:wallet' and user_id = '${e}'`)).length, 0);
   await call(e, `insert into public.saves (key, data) values ('betly:snake', '{}')`);
   assert.equal((await q(db, `select * from public.saves where key = 'betly:snake'`)).length, 1);
   // the balance can never go below 0 or above 100 million, whatever the code does
@@ -601,6 +607,124 @@ async function best(db: PGlite, uid: string, score: number) {
   await db.query(`update public.wallets set balance = balance + 5 where user_id = $1`, [g]);
   assert.equal((await one<{ n: number }>(db, `select public.audit_ledger() n`)).n, 1);
   assert.equal((await one<{ user_id: string }>(db, `select user_id from public.audit_log`)).user_id, g);
+}
+
+// ---------- cards (009) ----------
+{
+  const db = await fresh(true); const a = await user(db), b = await user(db);
+  const call = (u: string | null, sql: string, args: unknown[] = []) => as(db, u, () => db.query(sql, args));
+  const bal = async (u: string) => Number((await one<{ balance: string }>(db, `select balance from public.wallets where user_id = $1`, [u])).balance);
+  const sum = async (u: string) => Number((await one<{ s: string }>(db, `select coalesce(sum(delta), 0) s from public.ledger where user_id = $1`, [u])).s);
+  const give = (u: string, n: number) => db.query(`update public.wallets set balance = balance + $2 where user_id = $1`, [u, n]).then(() => db.query(`insert into public.ledger (user_id, delta, reason) values ($1, $2, 'bonus')`, [u, n]));
+  type Res = { cards: string[]; new: boolean[]; balance: number; pity: number; dust: number };
+  const open = async (u: string, pack = 'basis', req: string = crypto.randomUUID()) => (await call(u, `select public.open_pack($1, $2) r`, [pack, req])).rows[0] as { r: Res };
+  const rar = new Map((await q<{ id: string; rarity: number }>(db, `select id, rarity from public.cards`)).map((c) => [c.id, c.rarity]));
+  await db.exec(readFileSync(new URL('009_cards.sql', dir), 'utf8')); // running it twice changes nothing
+  assert.equal(rar.size, 86);
+  assert.equal((await one<{ n: string }>(db, `select count(*)::text n from public.cards`)).n, '86');
+  // catalogue and packs are public; odds of every slot add up to 1
+  assert.equal((await as(db, null, () => q(db, `select * from public.cards`))).length, 86);
+  const packs = await as(db, null, () => q<{ id: string; odds: Record<string, number>[] }>(db, `select id, odds from public.packs`));
+  assert.equal(packs.length, 2);
+  for (const p of packs) { assert.equal(p.odds.length, 5); for (const s of p.odds) assert.ok(Math.abs(Object.values(s).reduce((x, y) => x + y, 0) - 1) < 1e-9); }
+  await assert.rejects(call(a, `insert into public.cards (id, series, number, rarity, grp) values ('x', 1, 99, 0, 'tank')`)); // number > 80 must be gold
+  await assert.rejects(call(a, `update public.packs set price = 1`));
+  // not for anon, not for strangers' data, no direct writes
+  await assert.rejects(call(null, `select public.open_pack('basis', gen_random_uuid())`), /permission denied/);
+  for (const f of [`disenchant('tank-hunter', 1)`, `disenchant_dupes(1)`, `craft('tank-hunter')`, `card_rnd()`]) await assert.rejects(call(null, `select public.${f}`), undefined, f);
+  await assert.rejects(call(a, `select public.card_rnd()`));
+  await assert.rejects(call(null, `select * from public.inventory`));
+  await assert.rejects(call(a, `insert into public.inventory (user_id, card_id, qty) values ($1, 'tank-hunter', 5)`, [a]));
+  await assert.rejects(call(a, `update public.dust set amount = 99999`));
+  await assert.rejects(call(a, `select public.open_pack('nope', gen_random_uuid())`), /pack/);
+  // too little credit: nothing booked
+  await db.query(`update public.wallets set balance = 2499 where user_id = $1`, [b]);
+  await db.query(`insert into public.ledger (user_id, delta, reason) values ($1, -7501, 'stake')`, [b]);
+  await assert.rejects(call(b, `select public.open_pack('basis', gen_random_uuid())`), /funds/);
+  assert.equal(await bal(b), 2499); assert.equal((await q(db, `select * from public.pack_opens where user_id = $1`, [b])).length, 0);
+  assert.equal((await q(db, `select * from public.dust where user_id = $1`, [b])).length, 0);
+  // the same request twice: one pack, one ledger line, same answer
+  await give(a, 50000000);
+  const req = crypto.randomUUID();
+  const r1 = await open(a, 'basis', req), r2 = await open(a, 'basis', req);
+  assert.deepEqual(r2, r1);
+  assert.equal((await q(db, `select * from public.pack_opens where user_id = $1`, [a])).length, 1);
+  assert.equal((await q(db, `select * from public.ledger where user_id = $1 and reason = 'pack'`, [a])).length, 1);
+  assert.equal(await bal(a), 10000 + 50000000 - 2500);
+  await assert.rejects(call(b, `select public.open_pack('basis', $1)`, [req])); // somebody else's request id is no replay
+  // odds over 2 000 basic packs (a pack costs 2 500, so top up as we go; the rate limit is 20 per minute, so age the history)
+  let packsN = 1, hits = 0, gold = 0, unc4 = 0, atLeastUnc = 0;
+  const stat = (r: Res) => {
+    const t = r.cards.map((c) => rar.get(c)!);
+    assert.deepEqual(t.slice(0, 3), [0, 0, 0]);
+    if (t[3] === 1) unc4++; else assert.equal(t[3], 2);
+    if (t[4] >= 3) hits++; if (t[4] === 4) gold++;
+    if (t.some((x) => x >= 1)) atLeastUnc++;
+    if (r.new.length !== 5) assert.fail('new flags');
+  };
+  stat(r1.r);
+  for (; packsN < 2000; packsN++) {
+    if (packsN % 20 === 0) await db.query(`update public.pack_opens set created_at = now() - interval '2 minutes'`);
+    stat((await open(a)).r);
+  }
+  const pct = (n: number) => (n / packsN) * 100;
+  assert.ok(Math.abs(pct(unc4) - 90) <= 3, `slot 4 uncommon ${pct(unc4)}`);
+  assert.ok(Math.abs(pct(hits) - 15) <= 3, `hit slot 3+ ${pct(hits)}`); // 12 % ultra + 3 % gold, a little more from pity
+  assert.ok(pct(gold) >= 1 && pct(gold) <= 5, `gold ${pct(gold)}`);
+  assert.equal(atLeastUnc, packsN, 'every pack has an uncommon or better');
+  assert.equal(await sum(a), await bal(a));
+  assert.equal(Number((await one<{ n: string }>(db, `select count(*)::text n from public.ledger where user_id = $1 and reason = 'pack'`, [a])).n), packsN);
+  // rate: more than 20 packs a minute
+  const c = await user(db); await give(c, 100000);
+  for (let i = 0; i < 20; i++) await open(c);
+  await assert.rejects(call(c, `select public.open_pack('basis', gen_random_uuid())`), /rate/);
+  // pity: at 25 the last slot is ultra or better, afterwards 0
+  const p = await user(db); await give(p, 100000);
+  await db.query(`insert into public.dust (user_id, pity) values ($1, 25)`, [p]);
+  const rp = (await open(p)).r;
+  assert.ok(rar.get(rp.cards[4])! >= 3); assert.equal(rp.pity, 0);
+  assert.equal((await one<{ pity: number }>(db, `select pity from public.dust where user_id = $1`, [p])).pity, 0);
+  // pity counts up without a hit and (sammler: ultra or better only in slot 5)
+  const pc = await user(db); await give(pc, 1000000);
+  let last = 0;
+  for (let i = 0; i < 40; i++) {
+    const r = (await open(pc)).r; const hit = r.cards.some((x) => rar.get(x)! >= 3);
+    assert.equal(r.pity, hit ? 0 : last + 1); assert.ok(r.pity <= 25); last = r.pity;
+    await db.query(`update public.pack_opens set created_at = now() - interval '2 minutes'`);
+  }
+  // new flags: first time true, duplicates false; inventory adds up
+  const nw = await user(db); await give(nw, 100000);
+  const seen = new Set<string>();
+  for (let i = 0; i < 6; i++) {
+    const r = (await open(nw)).r;
+    r.cards.forEach((id, k) => { assert.equal(r.new[k], !seen.has(id), `new flag for ${id}`); seen.add(id); });
+  }
+  const inv = await as(db, nw, () => q<{ card_id: string; qty: number }>(db, `select card_id, qty from public.inventory`));
+  assert.equal(inv.reduce((s, x) => s + x.qty, 0), 30); assert.equal(inv.length, seen.size);
+  // inventory and dust of others are not readable
+  assert.equal((await as(db, b, () => q(db, `select * from public.inventory`))).length, 0);
+  assert.equal((await as(db, a, () => q(db, `select * from public.inventory`))).every((x) => (x as { user_id: string }).user_id === a), true);
+  assert.equal((await as(db, b, () => q(db, `select * from public.pack_opens`))).length, 0);
+  // disenchant: more than owned -> qty; locked ones stay; the dust arrives
+  const dz = await user(db);
+  await db.query(`insert into public.inventory (user_id, card_id, qty, locked) values ($1, 'tank-hunter', 3, 1), ($1, 'rank-hall', 1, 0), ($1, 'place-jackpot', 2, 0)`, [dz]);
+  await assert.rejects(call(dz, `select public.disenchant('tank-hunter', 3)`), /qty/);
+  await assert.rejects(call(dz, `select public.disenchant('tank-hunter', 0)`), /amount/);
+  await assert.rejects(call(dz, `select public.disenchant('tank-dash', 1)`), /qty/);
+  await assert.rejects(call(b, `select public.disenchant('place-jackpot', 1)`), /qty/); // not mine
+  assert.equal((await call(dz, `select public.disenchant('tank-hunter', 2) v`)).rows[0].v, 10);
+  assert.equal((await call(dz, `select public.disenchant('rank-hall', 1) v`)).rows[0].v, 410);
+  await assert.rejects(call(dz, `select public.disenchant_dupes(0)`), /keep/);
+  await assert.rejects(call(dz, `select public.disenchant_dupes(3)`), /keep/);
+  assert.equal((await call(dz, `select public.disenchant_dupes(1) v`)).rows[0].v, 2410); // one place-jackpot (2 000) goes, tank-hunter has only the locked one
+  assert.equal((await call(dz, `select public.disenchant_dupes(1) v`)).rows[0].v, 2410); // second call changes nothing
+  assert.deepEqual((await q(db, `select card_id, qty, locked from public.inventory where user_id = $1 order by card_id`, [dz])), [
+    { card_id: 'place-jackpot', qty: 1, locked: 0 }, { card_id: 'rank-hall', qty: 0, locked: 0 }, { card_id: 'tank-hunter', qty: 1, locked: 1 }]);
+  // craft: card unknown -> card, without dust -> dust, too little -> dust, then 8x the value
+  await assert.rejects(call(dz, `select public.craft('nope')`), /card/);
+  await assert.rejects(call(b, `select public.craft('tank-hunter')`), /dust/);
+  await assert.rejects(call(dz, `select public.craft('rank-hall')`), /dust/);
+  assert.equal((await call(dz, `select public.craft('tank-dash') v`)).rows[0].v, 2410 - 40);
 }
 
 console.log('sql checks passed');

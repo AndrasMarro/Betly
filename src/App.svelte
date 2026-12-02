@@ -57,6 +57,8 @@
     arcade: () => import('./pages/Lobby.svelte'),
     ranks: () => import('./pages/Ranks.svelte'),
     admin: () => import('./pages/Admin.svelte'),
+    packs: () => import('./pages/Packs.svelte'),
+    album: () => import('./pages/Album.svelte'),
     'cards-preview': () => import('./pages/CardsPreview.svelte'),
     friend: () => import('./pages/FriendLink.svelte'),
     soon: () => import('./pages/Soon.svelte'),
@@ -133,6 +135,7 @@
       {#each links as [id, key]}
         <a href="#/{id}" class:on={activeCat === id}>{t(key)}</a>
       {/each}
+      <a href="#/packs" class:on={section === 'packs' || section === 'album'}>{settings.lang === 'de' ? 'Karten' : 'Cards'}</a>
     </div>
     <div class="tools">
       <button class="balance" onclick={() => (ui.credits = true)} aria-label={t('nav.credits')} title={fmt(wallet.balance, true)}>

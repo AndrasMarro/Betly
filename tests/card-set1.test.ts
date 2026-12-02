@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { CARD_SET_1, STAT_LABELS } from '../src/lib/cardSet1.ts';
 
 assert.equal(CARD_SET_1.length, 86, 'Serie 1 has 80 regular + 6 secret cards');
@@ -32,4 +33,11 @@ CARD_SET_1.forEach((card, i) => {
 });
 
 assert.deepEqual(counts, { common: 40, uncommon: 20, holo: 12, ultra: 8, gold: 6 });
+// 009_cards.sql inserts exactly these cards: id, number, rarity (common 0 .. gold 4), group
+const RAR = ['common', 'uncommon', 'holo', 'ultra', 'gold'];
+const sql = readFileSync(new URL('../supabase/migrations/009_cards.sql', import.meta.url), 'utf8');
+const block = sql.slice(sql.indexOf('insert into public.cards'), sql.indexOf('on conflict (id)'));
+const rows = [...block.matchAll(/\('([^']+)', (\d+), (\d+), (\d+), '([^']+)'\)/g)].map((m) => ({ id: m[1], series: +m[2], no: +m[3], rarity: RAR[+m[4]], group: m[5] }));
+assert.deepEqual(rows, CARD_SET_1.map((c) => ({ id: c.id, series: 1, no: c.no, rarity: c.rarity, group: c.group })), '009_cards.sql matches CARD_SET_1');
+
 console.log('card-set1.test.ts: all 86 cards verified');
