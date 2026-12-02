@@ -2571,3 +2571,148 @@ import { newRun as crNewRun, tick as crTick, type CInput, type Run as CrRun } fr
   }
   console.log('fixed step checks passed');
 }
+
+// dmath: deterministische sin/cos/atan2/hypot nur aus + - * / und sqrt
+{
+  const D = await import('../src/games/dmath.ts');
+  let s = 12345;
+  const R = () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296);
+  let worst = 0;
+  const near = (a: number, b: number, what: string) => { const e = Math.abs(a - b); worst = Math.max(worst, e); assert.ok(e < 1e-12, what + ' ' + a + ' vs ' + b); };
+  for (let i = 0; i < 100000; i++) {
+    const a = (R() - 0.5) * 2e4, x = (R() - 0.5) * 2e4, y = (R() - 0.5) * 2e4;
+    near(D.sin(a), Math.sin(a), 'sin ' + a); near(D.cos(a), Math.cos(a), 'cos ' + a);
+    near(D.atan2(y, x), Math.atan2(y, x), 'atan2 ' + y + ',' + x);
+    assert.ok(Math.abs(D.hypot(x, y) - Math.hypot(x, y)) <= 4e-16 * Math.hypot(x, y), 'hypot ' + x + ',' + y); // Grösse bis 1e4: ein ulp ist schon 1.8e-12, daher relativ
+  }
+  for (const a of [0, Math.PI, -Math.PI, Math.PI / 2, -Math.PI / 2, 1e4, -1e4, 1e-9, 7 * Math.PI, 1e6]) { near(D.sin(a), Math.sin(a), 'sin ' + a); near(D.cos(a), Math.cos(a), 'cos ' + a); }
+  for (const [y, x] of [[0, 1], [0, -1], [1, 0], [-1, 0], [0, 0], [1, 1], [-1, -1], [1, -1], [-1, 1], [1e-9, 1], [1e4, 1e-4], [1e-4, -1e4], [-0, -1], [5, Infinity], [Infinity, 5]]) near(D.atan2(y, x), Math.atan2(y, x), 'atan2 ' + y + ',' + x);
+  assert.ok(Object.is(D.atan2(-0, -1), -Math.PI) && D.atan2(0, 0) === 0 && Number.isNaN(D.sin(Infinity)) && Number.isNaN(D.atan2(NaN, 1)), 'dmath Sonderfälle');
+  console.log('dmath checks passed, worst error ' + worst.toExponential(2));
+}
+
+// Panzer-Replays (2.6): Bot-Läufe wie die Seite (Kampagne und Rush), play() muss denselben Score und Zustand liefern
+{
+  const RP = await import('../src/games/replay.ts');
+  const { rng } = await import('../src/lib/daily.ts');
+  const D = await import('../src/games/dmath.ts');
+  const TK = await import('../src/games/tanks.ts');
+  const TR = await import('../src/games/replay/tanks.ts');
+  const { playReplay } = await import('../src/games/replay/index.ts');
+  type Rp = import('../src/games/replay.ts').Replay;
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+  // quantize: Raster und Normierung
+  {
+    const q = TK.quantize({ mx: 0.3333, my: -0.7, aim: 7, fire: false, mine: false });
+    assert.equal(q.mx * 256, Math.round(q.mx * 256)); assert.equal(q.aim * 2048, Math.round(q.aim * 2048));
+    assert.ok(Math.abs(q.aim - (7 - 2 * Math.PI)) < 1 / 2048, 'aim normiert');
+    assert.deepEqual(TK.quantize(q), q, 'quantize idempotent');
+    assert.equal(TK.HOLD_TICKS, 21);
+  }
+
+  /** Treibt die Engine wie die Seite (Segmente, Halten, next, Leben) mit einem Bot und zeichnet auf; `quit` = Tick, an dem der Spieler beendet. */
+  function botRun(board: 'tanks-campaign' | 'tanks-rush', seed: number, quit: number, skin?: TK.Kind): { r: Rp; score: number } {
+    const camp = board === 'tanks-campaign', rnd = rng(seed), rec = RP.recorder('t', board, seed);
+    let t = 0, lives = 3, cleared = 0, mission = camp ? 0 : 1, gone: number[] = [], prev: TK.Input = { mx: 0, my: 0, aim: 0, fire: false, mine: false };
+    const skins = skin ? { a: skin } : {};
+    for (;;) {
+      if (t >= quit) break;
+      if (skin) rec.push(t, TR.skinCode(skin));
+      const w = camp ? TK.newWorld(mission, ['a'], gone, rnd, undefined, undefined, { skins }) : TK.newRushWorld(mission, ['a'], rnd, undefined, skins);
+      let out = '';
+      while (t < quit && !out) {
+        const me = w.tanks.find((x) => x.team === 'p')!, foe = w.tanks.filter((x) => x.team === 'e' && x.alive).sort((a, b) => D.hypot(a.x - me.x, a.y - me.y) - D.hypot(b.x - me.x, b.y - me.y))[0];
+        // zielt auf den Gegner oder, wenn er nicht frei steht, auf den ersten Winkel, dessen Schuss (mit einem Abprall) einen Gegner trifft
+        let aim = foe ? D.atan2(foe.y - me.y, foe.x - me.x) : 0, hit = false;
+        for (let i = 0; foe && i < 90 && !hit; i++) { const a = i === 0 ? aim : (i * Math.PI) / 45 - Math.PI, f = TK.trace(w, me.x, me.y, a, 1, 1400, me.id); if (f && f.team === 'e') { aim = a; hit = true; } }
+        const cur = TK.quantize({ mx: Math.sin(t / 40), my: Math.cos(t / 55), aim, fire: hit, mine: t % 211 === 0 });
+        for (const c of TR.inputCodes(prev, cur)) rec.push(t, c);
+        prev = { ...cur, fire: false, mine: false };
+        TK.step(w, 1 / 60, { a: cur }, rnd); t++;
+        if (TK.cleared(w)) { cleared++; if (camp && TK.bonusLife(cleared)) lives++; out = 'clear'; } else if (TK.wiped(w)) out = 'boom';
+      }
+      if (!out) break;
+      for (let h = 0; h < TK.HOLD_TICKS && t < quit; h++) { TK.step(w, 1 / 60, {}, rnd); t++; }
+      if (t >= quit) break;
+      if (out === 'boom') { lives--; gone = TK.goneSlots(w, gone); if (lives <= 0) break; } else {
+        if (camp && mission + 1 >= TK.CAMPAIGN_LEN) break;
+        rec.push(t, TR.NEXT_CODE); mission++; gone = [];
+      }
+    }
+    return { r: rec.done(t), score: cleared };
+  }
+  const setCode = (r: Rp, k: number, c: number): Rp => ({ ...r, inputs: r.inputs.map((x, j) => (j === k ? [x[0], c] : x)) as Rp['inputs'] });
+  const last = (x: ReturnType<typeof TR.play>) => x.hashes[x.hashes.length - 1][1];
+
+  for (const [board, seed0] of [['tanks-campaign', 4242], ['tanks-rush', 2]] as const) {
+    let seed: number = seed0;
+    const skin = board === 'tanks-rush' ? 'boss' : undefined; // die erste Welle ist ein Boss: nur ein Boss-Skin schafft sie mit dem einfachen Bot
+    let { r, score } = botRun(board, seed, 9000, skin);
+    for (let sd = seed + 1; score < 2 && sd < seed + 60; sd++) ({ r, score } = botRun(board, sd, 9000, skin)); // ein Seed, bei dem der Bot mehrere Missionen/Wellen schafft
+    seed = r.seed;
+    assert.ok(score >= 2 && r.inputs.some((x) => x[1] === TR.NEXT_CODE), board + ' Bot schafft mehrere Missionen: ' + score);
+    const res = TR.play(r);
+    assert.ok(res.ok, board + ' ok: ' + res.reason);
+    assert.equal(res.score, score, board + ' Score'); assert.equal(res.ticks, r.ticks);
+    assert.ok(same(TR.play(r), res) && same(playReplay(r), res), board + ' deterministisch, Dispatcher');
+    assert.ok(same(TR.play(await RP.decode(await RP.encode(r))), res), board + ' Roundtrip');
+    assert.equal(TR.play({ ...r, checks: [[100, 0], [r.ticks >> 1, 0]] }).hashes.length, 3, board + ' Prüfwerte');
+    // manipulierte Züge ändern Score oder Prüfwert
+    const noShot = TR.play({ ...r, inputs: r.inputs.filter((x, j) => j < 20 || x[1] !== TR.code(TR.T_FIRE)) });
+    assert.ok(!noShot.ok || noShot.score !== res.score || last(noShot) !== last(res), board + ' fehlende Schüsse');
+    const turned = TR.play({ ...r, inputs: r.inputs.map((x) => (Math.floor(x[1] / 16384) === TR.T_AIM ? [x[0], x[1] + 40] : x)) as Rp['inputs'] });
+    assert.ok(!turned.ok || turned.score !== res.score || last(turned) !== last(res), board + ' manipuliertes Zielen');
+    const one = TR.play(setCode(r, r.inputs.length - 1 - [...r.inputs].reverse().findIndex((x) => Math.floor(x[1] / 16384) === TR.T_MX), TR.code(TR.T_MX, 700)));
+    assert.ok(!one.ok || last(one) !== last(res), board + ' ein geänderter Zug im letzten Segment ändert den Prüfwert');
+    const wrongSeed = TR.play({ ...r, seed: r.seed + 1 });
+    assert.ok(!wrongSeed.ok || !same(wrongSeed, res), board + ' falscher Seed');
+    // next ohne Wartezustand, Eingabe im Halt, next fehlt, Eingabe nach Ende, ungültige Codes
+    assert.ok(!TR.play({ ...r, inputs: [[5, TR.NEXT_CODE], ...r.inputs] }).ok, board + ' next ohne Wartezustand');
+    const nx = r.inputs.findIndex((x) => x[1] === TR.NEXT_CODE), tn = r.inputs[nx][0];
+    assert.ok(!TR.play({ ...r, inputs: [...r.inputs.slice(0, nx), [tn - 5, TR.code(TR.T_FIRE)], ...r.inputs.slice(nx)] }).ok, board + ' Eingabe im Halt');
+    assert.ok(!TR.play({ ...r, inputs: r.inputs.filter((_, j) => j !== nx) }).ok, board + ' next fehlt');
+    assert.ok(!TR.play({ ...r, inputs: [...r.inputs, [r.ticks, TR.code(TR.T_FIRE)]] }).ok, board + ' Eingabe nach Ende');
+    assert.ok(!TR.play({ ...r, inputs: [[0, TR.code(TR.T_SKIN, 99)], ...r.inputs] }).ok, board + ' unbekannte Skin');
+    assert.ok(!TR.play({ ...r, inputs: [[0, TR.code(TR.T_FIRE, 1)], ...r.inputs] }).ok, board + ' ungültiger Code');
+    assert.ok(!TR.play({ ...r, board: 'tetris' }).ok, board + ' falsches Brett');
+    // Abbruch mitten im Halt (Auszahlen) ist erlaubt, der Score bleibt
+    const cut = TR.play({ ...r, ticks: tn - 5, inputs: r.inputs.filter((x) => x[0] < tn - 5) });
+    assert.ok(cut.ok && cut.score >= 1, board + ' Abbruch im Halt ok');
+    // 5 Minuten Spiel (18000 Ticks, ständig wechselnde Fahrt und Zielrichtung, alle 17 Ticks ein Schuss): Grösse. Nur die Aufnahme, nicht abgespielt.
+    {
+      const rec = RP.recorder('t', board, seed);
+      let prev: TK.Input = { mx: 0, my: 0, aim: 0, fire: false, mine: false };
+      for (let t = 0; t < 18000; t++) {
+        const cur = TK.quantize({ mx: Math.sin(t / 40), my: Math.cos(t / 55), aim: Math.sin(t / 23) * 3, fire: t % 17 === 0, mine: t % 211 === 0 });
+        for (const c of TR.inputCodes(prev, cur)) rec.push(t, c);
+        prev = { ...cur, fire: false, mine: false };
+      }
+      const size = (await RP.encode(rec.done(18000))).length;
+      assert.ok(size < RP.MAX_REPLAY, board + ' Replay-Grösse ' + size);
+      // Tastatur + Maus: Fahrtrichtung wechselt alle ~40 Ticks, das Ziel bewegt sich in der Hälfte der Ticks
+      const rk = RP.recorder('t', board, seed);
+      prev = { mx: 0, my: 0, aim: 0, fire: false, mine: false };
+      for (let t = 0; t < 18000; t++) {
+        const cur = TK.quantize({ mx: Math.sign(Math.sin(t / 40)), my: Math.sign(Math.cos(t / 55)), aim: Math.floor(t / 2) / 100, fire: t % 17 === 0, mine: t % 211 === 0 });
+        for (const c of TR.inputCodes(prev, cur)) rk.push(t, c);
+        prev = { ...cur, fire: false, mine: false };
+      }
+      console.log(board + ' replay 5 min: ' + (await RP.encode(rk.done(18000))).length + ' B (Tastatur+Maus), ' + size + ' B (alles jeden Tick)');
+    }
+  }
+  // Skin im Lauf
+  {
+    const { r, score } = botRun('tanks-campaign', 31, 3000, 'hunter');
+    assert.ok(r.inputs.some((x) => x[1] === TR.skinCode('hunter')));
+    const res = TR.play(r);
+    assert.ok(res.ok && res.score === score, 'Skin ok ' + res.reason);
+    assert.ok(!same(TR.play({ ...r, inputs: r.inputs.map((x) => (x[1] === TR.skinCode('hunter') ? [x[0], TR.skinCode('dozer')] : x)) as Rp['inputs'] }), res), 'andere Skin ändert den Lauf');
+  }
+  // Wer nichts tut, stirbt dreimal und das Ende liegt vor `ticks`: der Lauf ist nach dem letzten Leben zu Ende
+  {
+    const idle = TR.play({ v: 't', board: 'tanks-campaign', seed: 9, ticks: 20000, inputs: [] });
+    assert.ok(!idle.ok && /Ticks nach Ende/.test(idle.reason!), 'Leerlauf: ' + idle.reason);
+  }
+  console.log('tanks replay checks passed');
+}

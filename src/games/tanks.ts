@@ -4,6 +4,9 @@
 // Pure game logic: the page feeds inputs, calls step() and draws the world (lib/tankDraw.ts).
 import { PLAYER_PAINTS } from '../lib/tanks3d/theme.ts';
 import { rng } from '../lib/daily.ts';
+import * as D from './dmath.ts';
+
+const sq = (a: number) => a * a;
 /** Tile size and the DEFAULT (normal) arena in tiles / px. A world carries its own `cols`/`rows`: use arenaW(w) / arenaH(w), not AW / AH. */
 export const T = 40, COLS = 20, ROWS = 14, AW = COLS * T, AH = ROWS * T;
 /** The three arena sizes as [cols, rows]. A grid defines its size itself (newWorld takes cols = row length, rows = number of rows). */
@@ -176,6 +179,13 @@ export const arenaH = (w: { rows: number }) => w.rows * T;
 export type VsMode = '1v1' | '2v2' | 'ffa' | '2v1';
 export type Versus = { mode: VsMode; wins: number[]; round: number; target: number };
 export type Input = { mx: number; my: number; aim: number; fire: boolean; mine: boolean; alt?: boolean };
+/** Input as the replay stores it: mx, my in steps of 1/256, aim in steps of 1/2048 rad (normalised to (-pi, pi] first). The page only feeds quantised inputs to step(). */
+export function quantize(i: Input): Input {
+  let a = D.atan2(D.sin(i.aim), D.cos(i.aim));
+  if (a <= -Math.PI) a = Math.PI;
+  const qa = Math.round(a * 2048);
+  return { ...i, mx: Math.round(i.mx * 256) / 256, my: Math.round(i.my * 256) / 256, aim: (qa === -6434 ? 6434 : qa) / 2048 };
+}
 
 // ---------- missions: 20 x 14, '#' tin block, 'c' cardboard crate, 'o' hole, P/Q players, letters enemies ----------
 export const MISSIONS: string[][] = [
@@ -312,10 +322,10 @@ export const multFor = (cleared: number) => Math.round((1 + 0.03 * cleared + 0.0
 
 // ---------- the world ----------
 /** A fresh world for mission n (0-based; display number n + 1). Works for any n, so a cleared level can be started directly: newWorld(level - 1, ...).
- *  `players`: ids of the human tanks (1 or 2). `gone`: enemy slots already destroyed (kept on a retry). `_rnd` is unused (the generated maps are seeded by the level: the same every time).
+ *  `players`: ids of the human tanks (1 or 2). `gone`: enemy slots already destroyed (kept on a retry). `rnd` rolls the start cooldowns of the enemies (the generated maps are seeded by the level: the same every time).
  *  `custom`: own grid rows - its size (row length x number of rows) is the arena size. `opts.size` picks the size of a GENERATED mission (hand-built and boss arenas keep theirs);
  *  `opts.skins`: secret skins per player id (the human drives the tank but plays and looks like that kind, see Tank.as). */
-export function newWorld(n: number, players: string[], gone: number[] = [], _rnd = Math.random, custom?: string[], paints?: Record<string, string>, opts: { size?: SizeKey; skins?: Record<string, Kind> } = {}): World {
+export function newWorld(n: number, players: string[], gone: number[] = [], rnd = Math.random, custom?: string[], paints?: Record<string, string>, opts: { size?: SizeKey; skins?: Record<string, Kind> } = {}): World {
   const rows = custom ?? missionMap(n, undefined, opts.size);
   const grid = rows.map((r) => r.split(''));
   const w: World = { cols: grid[0].length, rows: grid.length, mission: n, grid, tanks: [], shells: [], mines: [], booms: [], tracks: [], scorch: [], t: 0, seq: 1, events: [], dirty: true, debris: [], shake: 0, flag: null };
@@ -327,7 +337,7 @@ export function newWorld(n: number, players: string[], gone: number[] = [], _rnd
     else if (KIND_OF[c]) {
       grid[y][x] = '.';
       const s = slot++;
-      if (!gone.includes(s)) w.tanks.push(mk(w, KIND_OF[c], 'e', x, y, Math.PI, s));
+      if (!gone.includes(s)) w.tanks.push(mk(w, KIND_OF[c], 'e', x, y, Math.PI, s, rnd));
     }
   }
   if (!custom && isFinalBoss(n)) for (const t of w.tanks) if (t.kind === 'boss') { t.hp = t.hpMax = FINAL_BOSS_HP; t.armor = t.armorMax = FINAL_BOSS_ARMOR; }
@@ -347,8 +357,8 @@ function skin(t: Tank, as: Kind) {
   if (hp) t.hp = t.hpMax = hp;
   if (as === 'boss') { t.armor = t.armorMax = BOSS_ARMOR; t.armorT = 0; t.flare = 0; t.flareCd = 0; }
 }
-function mk(w: World, kind: Kind, team: Team, gx: number, gy: number, a: number, spawn: number): Tank {
-  const t: Tank = { id: w.seq++, kind, team, x: gx * T + T / 2, y: gy * T + T / 2, body: a, turret: a, alive: true, cool: team === 'p' ? 0 : 1 + Math.random(), mineCool: team === 'p' ? 0 : 2, vx: 0, vy: 0, goal: [], think: 0, want: a, aimOk: false, odo: 0, seen: 0, spawn, key: 0 };
+function mk(w: World, kind: Kind, team: Team, gx: number, gy: number, a: number, spawn: number, rnd = Math.random): Tank {
+  const t: Tank = { id: w.seq++, kind, team, x: gx * T + T / 2, y: gy * T + T / 2, body: a, turret: a, alive: true, cool: team === 'p' ? 0 : 1 + rnd(), mineCool: team === 'p' ? 0 : 2, vx: 0, vy: 0, goal: [], think: 0, want: a, aimOk: false, odo: 0, seen: 0, spawn, key: 0 };
   const hp = KIND_HP[kind];
   if (hp) t.hp = t.hpMax = hp;
   if (kind === 'boss') { t.hp = bossHp(bossNo(w.mission)); t.hpMax = t.hp; t.armor = t.armorMax = BOSS_ARMOR; t.armorT = 0; t.flare = 0; t.flareCd = 0; t.mode = 'salvo'; t.modeT = BOSS_MODE_T[0]; }
@@ -369,37 +379,37 @@ function tankFits(w: World, x: number, y: number, rad: number) {
   }
   return true;
 }
-const ang = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+const ang = (a: number) => D.atan2(D.sin(a), D.cos(a));
 const turnTo = (a: number, b: number, max: number) => { const d = ang(b - a); return Math.abs(d) <= max ? b : a + Math.sign(d) * max; };
 
 /** Follows a shell from (x, y) at angle a: the first tank it would hit (or null), checking up to `len` pixels. */
 export function trace(w: World, x: number, y: number, a: number, bounces: number, len = 1400, skip = -1): Tank | null {
-  let vx = Math.cos(a) * 4, vy = Math.sin(a) * 4, b = bounces;
+  let vx = D.cos(a) * 4, vy = D.sin(a) * 4, b = bounces;
   for (let d = 0; d < len; d += 4) {
     const nx = x + vx;
     if (hard(w, nx, y)) { if (b-- <= 0) return null; vx = -vx; } else x = nx;
     const ny = y + vy;
     if (hard(w, x, ny)) { if (b-- <= 0) return null; vy = -vy; } else y = ny;
-    for (const t of w.tanks) if (t.alive && t.id !== skip && (x - t.x) ** 2 + (y - t.y) ** 2 < (radiusOf(t) + 2) ** 2) return t;
+    for (const t of w.tanks) if (t.alive && t.id !== skip && sq(x - t.x) + sq(y - t.y) < sq(radiusOf(t) + 2)) return t;
   }
   return null;
 }
 /** The flight path of a shell from (x, y) at angle a, as the same wall bounces as trace(): start, every bounce point and the end
  *  (first tank touched, the wall where it pops, or after `len` pixels). For the aiming aid; does not change the world. */
 export function shellPath(w: World, x: number, y: number, a: number, bounces: number, len = 900, skip = -1): { x: number; y: number }[] {
-  let vx = Math.cos(a) * 4, vy = Math.sin(a) * 4, b = bounces;
+  let vx = D.cos(a) * 4, vy = D.sin(a) * 4, b = bounces;
   const pts = [{ x, y }];
   for (let d = 0; d < len; d += 4) {
     const nx = x + vx;
     if (hard(w, nx, y)) { if (b-- <= 0) break; vx = -vx; pts.push({ x, y }); } else x = nx;
     const ny = y + vy;
     if (hard(w, x, ny)) { if (b-- <= 0) break; vy = -vy; pts.push({ x, y }); } else y = ny;
-    if (w.tanks.some((t) => t.alive && t.id !== skip && (x - t.x) ** 2 + (y - t.y) ** 2 < (radiusOf(t) + 2) ** 2)) break;
+    if (w.tanks.some((t) => t.alive && t.id !== skip && sq(x - t.x) + sq(y - t.y) < sq(radiusOf(t) + 2))) break;
   }
   pts.push({ x, y });
   return pts;
 }
-const muzzle = (t: Tank) => ({ x: t.x + Math.cos(t.turret) * (radiusOf(t) + 9), y: t.y + Math.sin(t.turret) * (radiusOf(t) + 9) });
+const muzzle = (t: Tank) => ({ x: t.x + D.cos(t.turret) * (radiusOf(t) + 9), y: t.y + D.sin(t.turret) * (radiusOf(t) + 9) });
 
 /** SPEC of a tank; a boss with a human at the wheel uses the BOSS_PLAYER values; a human with a skin plays the skin's SPEC (at least SKIN_MIN_SPEED fast). */
 const specOf = (t: Tank): Spec => {
@@ -407,14 +417,14 @@ const specOf = (t: Tank): Spec => {
   if (k === 'boss' && t.pid) return { ...SPEC.boss, speed: BOSS_PLAYER.speed, cd: BOSS_PLAYER.cd, max: BOSS_PLAYER.max };
   return t.as && t.pid ? { ...SPEC[k], speed: Math.max(SPEC[k].speed, SKIN_MIN_SPEED) } : SPEC[t.kind];
 };
-function fire(w: World, t: Tank) {
+function fire(w: World, t: Tank, rnd: () => number) {
   const s = specOf(t);
   if (t.cool > 0 || (t.stun ?? 0) > 0 || w.shells.filter((x) => x.owner === t.id).length >= s.max) return false;
   const m = muzzle(t);
   if (hard(w, m.x, m.y)) return false; // barrel in a wall
-  w.shells.push({ id: w.seq++, x: m.x, y: m.y, vx: Math.cos(t.turret) * s.shell, vy: Math.sin(t.turret) * s.shell, b: s.bounce, owner: t.id, team: t.team, rocket: !!s.rocket, age: 0, side: t.side, heavy: skinOf(t) === 'boss', hp: skinOf(t) === 'boss' ? HEAVY_HP : undefined });
+  w.shells.push({ id: w.seq++, x: m.x, y: m.y, vx: D.cos(t.turret) * s.shell, vy: D.sin(t.turret) * s.shell, b: s.bounce, owner: t.id, team: t.team, rocket: !!s.rocket, age: 0, side: t.side, heavy: skinOf(t) === 'boss', hp: skinOf(t) === 'boss' ? HEAVY_HP : undefined });
   t.shotAt = w.t;
-  t.cool = s.cd[0] + Math.random() * (s.cd[1] - s.cd[0]);
+  t.cool = s.cd[0] + rnd() * (s.cd[1] - s.cd[0]);
   w.events.push(s.rocket ? 'rocket' : 'fire');
   return true;
 }
@@ -423,9 +433,9 @@ function escapeRoute(w: World, t: Tank, x: number, y: number, r: number): { x: n
   const start = Math.floor(t.y / T) * w.cols + Math.floor(t.x / T), prev = new Map<number, number>([[start, -1]]), q = [start];
   while (q.length) {
     const c = q.shift()!, cx = c % w.cols, cy = Math.floor(c / w.cols);
-    const near = (d: number) => w.mines.some((m) => Math.hypot(cx * T + T / 2 - m.x, cy * T + T / 2 - m.y) < d);
+    const near = (d: number) => w.mines.some((m) => D.hypot(cx * T + T / 2 - m.x, cy * T + T / 2 - m.y) < d);
     if (c !== start && near(BLAST + 10)) continue;
-    if (Math.hypot(cx * T + T / 2 - x, cy * T + T / 2 - y) >= r && !near(BLAST + 25)) {
+    if (D.hypot(cx * T + T / 2 - x, cy * T + T / 2 - y) >= r && !near(BLAST + 25)) {
       const out: { x: number; y: number }[] = [];
       for (let k = c; k !== -1 && k !== start; k = prev.get(k)!) out.unshift({ x: (k % w.cols) * T + T / 2, y: Math.floor(k / w.cols) * T + T / 2 });
       return out;
@@ -440,8 +450,8 @@ function escapeRoute(w: World, t: Tank, x: number, y: number, r: number): { x: n
 function layMine(w: World, t: Tank) {
   const s = specOf(t);
   if (t.mineCool > 0 || w.mines.filter((m) => m.owner === t.id).length >= (s.mines ?? 0)) return;
-  if (w.mines.some((m) => (m.x - t.x) ** 2 + (m.y - t.y) ** 2 < 30 * 30)) return;
-  if (s.mineGap && !t.pid && w.mines.some((m) => m.owner === t.id && (m.x - t.x) ** 2 + (m.y - t.y) ** 2 < s.mineGap! ** 2)) return; // keeps its mines apart
+  if (w.mines.some((m) => sq(m.x - t.x) + sq(m.y - t.y) < 30 * 30)) return;
+  if (s.mineGap && !t.pid && w.mines.some((m) => m.owner === t.id && sq(m.x - t.x) + sq(m.y - t.y) < sq(s.mineGap!))) return; // keeps its mines apart
   const careful = t.kind === 'sapper' && !t.pid, out = careful ? escapeRoute(w, t, t.x, t.y, OWN_MINE_AVOID + 10) : null;
   if (careful && !out) return; // a sapper only lays a mine it can walk away from (other AI minelayers as ever)
   w.mines.push({ id: w.seq++, x: t.x, y: t.y, owner: t.id, team: t.team, t: 0, side: t.side });
@@ -454,16 +464,16 @@ function explode(w: World, x: number, y: number) {
   w.scorch.push({ x, y, r: BLAST * 0.7 });
   w.events.push('boom');
   w.shake = Math.max(w.shake, 0.35);
-  for (const t of w.tanks) if (t.alive && (t.x - x) ** 2 + (t.y - y) ** 2 < (BLAST + radiusOf(t) * 0.4) ** 2) hit(w, t, 2, t.x, t.y);
-  w.shells = w.shells.filter((s) => (s.x - x) ** 2 + (s.y - y) ** 2 > BLAST * BLAST);
+  for (const t of w.tanks) if (t.alive && sq(t.x - x) + sq(t.y - y) < sq(BLAST + radiusOf(t) * 0.4)) hit(w, t, 2, t.x, t.y);
+  w.shells = w.shells.filter((s) => sq(s.x - x) + sq(s.y - y) > BLAST * BLAST);
   // cardboard crates inside the blast are gone
   for (let gy = 0; gy < w.rows; gy++) for (let gx = 0; gx < w.cols; gx++) {
     if (w.grid[gy][gx] !== 'c') continue;
     const cx = Math.max(gx * T, Math.min(x, gx * T + T)), cy = Math.max(gy * T, Math.min(y, gy * T + T));
-    if ((cx - x) ** 2 + (cy - y) ** 2 < BLAST * BLAST * 0.8) breakCell(w, gx, gy);
+    if (sq(cx - x) + sq(cy - y) < BLAST * BLAST * 0.8) breakCell(w, gx, gy);
   }
   // other mines nearby go off too
-  const chain = w.mines.filter((m) => (m.x - x) ** 2 + (m.y - y) ** 2 < BLAST * BLAST);
+  const chain = w.mines.filter((m) => sq(m.x - x) + sq(m.y - y) < BLAST * BLAST);
   w.mines = w.mines.filter((m) => !chain.includes(m));
   for (const m of chain) explode(w, m.x, m.y);
 }
@@ -547,7 +557,7 @@ function kill(w: World, t: Tank) {
 }
 /** Leaves n scraps of kind k scattered within r around (x, y). */
 function scraps(w: World, x: number, y: number, k: string, n: number, r: number) {
-  for (let i = 0; i < n; i++) { const a = Math.random() * Math.PI * 2, d = Math.random() * r; w.debris.push({ x: x + Math.cos(a) * d, y: y + Math.sin(a) * d, a: Math.random() * 6.3, s: 3 + Math.random() * 6, k }); }
+  for (let i = 0; i < n; i++) { const a = Math.random() * Math.PI * 2, d = Math.random() * r; w.debris.push({ x: x + D.cos(a) * d, y: y + D.sin(a) * d, a: Math.random() * 6.3, s: 3 + Math.random() * 6, k }); }
   if (w.debris.length > 500) w.debris.splice(0, w.debris.length - 500);
 }
 
@@ -587,7 +597,7 @@ function salvo(w: World, t: Tank, rnd: () => number) {
   if (!t.burst) { t.burst = rnd() < 0.5 ? 2 : 3; t.shots = t.burst; w.events.push('salvo'); }
   const a = t.turret;
   t.turret = a + (t.shots! - t.burst - (t.shots! - 1) / 2) * 0.16;
-  const ok = fire(w, t);
+  const ok = fire(w, t, rnd);
   t.turret = a;
   if (!ok) return;
   t.burst--;
@@ -596,7 +606,7 @@ function salvo(w: World, t: Tank, rnd: () => number) {
 /** AI boss, rapid mode: single heavy shells, one every BOSS_RAPID_CD s. */
 function rapid(w: World, t: Tank, rnd: () => number) {
   if (w.t < 1.5 || t.cool > 0) return;
-  if (fire(w, t)) t.cool = BOSS_RAPID_CD[0] + rnd() * (BOSS_RAPID_CD[1] - BOSS_RAPID_CD[0]);
+  if (fire(w, t, rnd)) t.cool = BOSS_RAPID_CD[0] + rnd() * (BOSS_RAPID_CD[1] - BOSS_RAPID_CD[0]);
 }
 /** AI boss: rapid when the foe is close, salvo when it is far, swapping every BOSS_MODE_T s in between (a running salvo is always finished). */
 function bossMode(t: Tank, d: number, dt: number, rnd: () => number) {
@@ -613,13 +623,13 @@ function flareOn(w: World, t: Tank) {
 /** Looks `reach` px along the flight of shell `sh` (wall bounces included, as trace()): where it would pass tank t,
  *  as the distance flown and the direction it has there; null when it does not come close. */
 function incoming(w: World, t: Tank, sh: Shell, reach: number): { d: number; x: number; y: number; dx: number; dy: number } | null {
-  const sp = Math.hypot(sh.vx, sh.vy) || 1;
+  const sp = D.hypot(sh.vx, sh.vy) || 1;
   let x = sh.x, y = sh.y, vx = (sh.vx / sp) * 4, vy = (sh.vy / sp) * 4, b = sh.b;
-  const r2 = (radiusOf(t) + shellR(sh) + 14) ** 2;
+  const r2 = sq(radiusOf(t) + shellR(sh) + 14);
   for (let d = 0; d < reach; d += 4) {
     if (hard(w, x + vx, y)) { if (b-- <= 0) return null; vx = -vx; } else x += vx;
     if (hard(w, x, y + vy)) { if (b-- <= 0) return null; vy = -vy; } else y += vy;
-    if ((x - t.x) ** 2 + (y - t.y) ** 2 < r2) return { d, x, y, dx: vx / 4, dy: vy / 4 };
+    if (sq(x - t.x) + sq(y - t.y) < r2) return { d, x, y, dx: vx / 4, dy: vy / 4 };
   }
   return null;
 }
@@ -634,7 +644,7 @@ function brain(w: World, t: Tank, dt: number, rnd: () => number) {
   const s = SPEC[t.kind];
   const foes = w.tanks.filter((x) => x.alive && hostile(w, t, x));
   if (!foes.length) return;
-  const dist = (x: Tank) => Math.hypot(x.x - t.x, x.y - t.y);
+  const dist = (x: Tank) => D.hypot(x.x - t.x, x.y - t.y);
   const near = foes.reduce((a, b) => (dist(a) < dist(b) ? a : b));
   // stick to a foe for at least 2 s and only switch when the other one is clearly closer
   let foe = foes.find((x) => x.id === t.foeId);
@@ -642,19 +652,19 @@ function brain(w: World, t: Tank, dt: number, rnd: () => number) {
   if (!foe || (t.foeHold <= 0 && near !== foe && dist(near) < dist(foe) * 0.7)) { foe = near; t.foeId = near.id; t.foeHold = 2; }
   if (t.kind === 'boss') { // flare against shells arriving within half a second: at once against two, now and then against one
     let n = 0;
-    for (const sh of w.shells) if (hostile(w, t, sh) && incoming(w, t, sh, Math.hypot(sh.vx, sh.vy) * 0.5)) n++;
+    for (const sh of w.shells) if (hostile(w, t, sh) && incoming(w, t, sh, D.hypot(sh.vx, sh.vy) * 0.5)) n++;
     if (n >= 2 || (n === 1 && rnd() < dt * 2)) flareOn(w, t);
   }
   t.think -= dt;
   // aiming
   if (t.think <= 0) {
     t.think = s.aim === 'bank' ? 0.45 : 0.25;
-    const hitsFoe = (a: number) => { const r = radiusOf(t) + 9, m = { x: t.x + Math.cos(a) * r, y: t.y + Math.sin(a) * r }; const h = trace(w, m.x, m.y, a, s.bounce, 1400, t.id); return !!h && hostile(w, t, h); };
-    let want = Math.atan2(foe.y - t.y, foe.x - t.x);
+    const hitsFoe = (a: number) => { const r = radiusOf(t) + 9, m = { x: t.x + D.cos(a) * r, y: t.y + D.sin(a) * r }; const h = trace(w, m.x, m.y, a, s.bounce, 1400, t.id); return !!h && hostile(w, t, h); };
+    let want = D.atan2(foe.y - t.y, foe.x - t.x);
     if (s.aim === 'lead') {
-      const d = Math.hypot(foe.x - t.x, foe.y - t.y), time = d / s.shell;
+      const d = D.hypot(foe.x - t.x, foe.y - t.y), time = d / s.shell;
       const lead = s.lead ?? 1;
-      want = Math.atan2(foe.y + foe.vy * time * lead - t.y, foe.x + foe.vx * time * lead - t.x);
+      want = D.atan2(foe.y + foe.vy * time * lead - t.y, foe.x + foe.vx * time * lead - t.x);
     }
     if (s.noise) want += (rnd() - 0.5) * s.noise * 2;
     const hidden = !!SPEC[skinOf(foe)].stealth && foe.seen <= STEALTH_SEEN; // a cloaked foe: only a guess
@@ -680,7 +690,7 @@ function brain(w: World, t: Tank, dt: number, rnd: () => number) {
   if (ready && t.aimOk && Math.abs(ang(t.turret - t.want)) < 0.06) {
     // never fire into a friend
     const m = muzzle(t), h = trace(w, m.x, m.y, t.turret, s.bounce, 1400, t.id);
-    if (h && hostile(w, t, h)) { if (t.kind === 'scout') { if (scoutAim(w, t, dt)) fire(w, t); } else if (t.kind !== 'boss') fire(w, t); else if (t.mode === 'rapid' && !t.burst) rapid(w, t, rnd); else salvo(w, t, rnd); }
+    if (h && hostile(w, t, h)) { if (t.kind === 'scout') { if (scoutAim(w, t, dt)) fire(w, t, rnd); } else if (t.kind !== 'boss') fire(w, t, rnd); else if (t.mode === 'rapid' && !t.burst) rapid(w, t, rnd); else salvo(w, t, rnd); }
     else t.windup = undefined;
   } else t.windup = undefined;
   // mines
@@ -710,12 +720,12 @@ function brain(w: World, t: Tank, dt: number, rnd: () => number) {
     if (dodging && t.kind === 'scout') { t.dodgeT = 0.4; t.dmx = mx; t.dmy = my; }
   }
   for (const m of w.mines) if (t.kind !== 'dozer') { // stay away from mines; the sapper from friendly ones further (the fuse of an own or a team mate's mine blows up whoever stands near) and it flees from its own along a route
-    const sap = t.kind === 'sapper', d = Math.hypot(t.x - m.x, t.y - m.y), r = sap && !hostile(w, t, m) ? OWN_MINE_AVOID : BLAST + 20;
+    const sap = t.kind === 'sapper', d = D.hypot(t.x - m.x, t.y - m.y), r = sap && !hostile(w, t, m) ? OWN_MINE_AVOID : BLAST + 20;
     if (d < r && sap && m.owner === t.id && t.flee?.length) {
-      const g = t.flee[0], gd = Math.hypot(g.x - t.x, g.y - t.y);
+      const g = t.flee[0], gd = D.hypot(g.x - t.x, g.y - t.y);
       if (gd < 8) t.flee.shift(); else { mx += ((g.x - t.x) / gd) * 2; my += ((g.y - t.y) / gd) * 2; }
       dodging = true;
-    } else if (d < r) { const k = 2 * Math.min(1, (r - d) / 25), on = sap && d < 0.5, dd = d || 1; mx += (on ? Math.cos(t.body) : (t.x - m.x) / dd) * k; my += (on ? Math.sin(t.body) : (t.y - m.y) / dd) * k; dodging = true; }
+    } else if (d < r) { const k = 2 * Math.min(1, (r - d) / 25), on = sap && d < 0.5, dd = d || 1; mx += (on ? D.cos(t.body) : (t.x - m.x) / dd) * k; my += (on ? D.sin(t.body) : (t.y - m.y) / dd) * k; dodging = true; }
   }
   let hold = false, press = false;
   if (!dodging) {
@@ -728,7 +738,7 @@ function brain(w: World, t: Tank, dt: number, rnd: () => number) {
       if ((t.lunge ?? 0) > 0) { t.lunge! -= dt; sprint = true; }
       else if (t.lungeCd <= 0 && !(t.stun ?? 0) && dist(near) > 60 && dist(near) < 240) { t.lunge = DOZER_RUN; t.lungeCd = DOZER_RUN_CD; }
       let tx = near.x, ty = near.y, best = dist(near);
-      for (const m of w.mines) { const d = Math.hypot(m.x - t.x, m.y - t.y); if (hostile(w, t, m) && d < DOZER_MINE_SEEK && d < best) { best = d; tx = m.x; ty = m.y; } }
+      for (const m of w.mines) { const d = D.hypot(m.x - t.x, m.y - t.y); if (hostile(w, t, m) && d < DOZER_MINE_SEEK && d < best) { best = d; tx = m.x; ty = m.y; } }
       want = { x: tx, y: ty }; t.sprint = sprint;
       if (best < 60) { t.goal = [{ x: tx, y: ty }]; t.replan = 0.3; } // close: straight at it
     } else if (s.move === 'chase') {
@@ -738,9 +748,9 @@ function brain(w: World, t: Tank, dt: number, rnd: () => number) {
       // the boss only stands still with a clear line of fire; otherwise it creeps on to find one
       if (!press && d >= keep * 0.75 && d <= keep * 1.15 && (t.kind !== 'boss' || t.aimOk)) { t.goal = []; hold = true; }
       else if (press) { // a free spot beside the foe, on the side this tank prefers (wider and wider if cover is in the way)
-        const a0 = Math.atan2(t.y - foe.y, t.x - foe.x), side = t.id % 2 ? 1 : -1;
+        const a0 = D.atan2(t.y - foe.y, t.x - foe.x), side = t.id % 2 ? 1 : -1;
         for (const k of [0.9, 1.6, 2.4, -0.9, -1.6, -2.4]) {
-          const x = foe.x + Math.cos(a0 + side * k) * keep * 0.6, y = foe.y + Math.sin(a0 + side * k) * keep * 0.6;
+          const x = foe.x + D.cos(a0 + side * k) * keep * 0.6, y = foe.y + D.sin(a0 + side * k) * keep * 0.6;
           if (!blocked(w, x, y)) { want = { x, y }; break; }
         }
       }
@@ -758,9 +768,9 @@ function brain(w: World, t: Tank, dt: number, rnd: () => number) {
     const g = hold ? undefined : t.goal[0];
     if (t.shove !== undefined) t.shove += dt;
     if (!g && !hold && (t.shove ?? 0) >= BOSS_SHOVE_WAIT) { const d = dist(foe) || 1; mx += (foe.x - t.x) / d; my += (foe.y - t.y) / d; }
-    else if (g) { const d = Math.hypot(g.x - t.x, g.y - t.y); if (d < 6) { t.goal.shift(); if (!t.goal.length) t.replan = Math.min(t.replan, 0.2); } else { mx += (g.x - t.x) / d; my += (g.y - t.y) / d; } }
+    else if (g) { const d = D.hypot(g.x - t.x, g.y - t.y); if (d < 6) { t.goal.shift(); if (!t.goal.length) t.replan = Math.min(t.replan, 0.2); } else { mx += (g.x - t.x) / d; my += (g.y - t.y) / d; } }
   }
-  const len = Math.hypot(mx, my);
+  const len = D.hypot(mx, my);
   if (len < 0.15) { t.vx = t.vy = 0; return; } // dead zone: impulses cancel out, stand still
   const sp = t.kind === 'dozer' && t.sprint ? DOZER_SPRINT : s.speed;
   t.vx = (mx / len) * sp; t.vy = (my / len) * sp;
@@ -793,22 +803,22 @@ export function step(w: World, dt: number, inputs: Record<string, Input>, rnd = 
       const i = inputs[t.pid ?? ''];
       t.mineCool -= dt;
       if (i) {
-        const l = Math.hypot(i.mx, i.my);
+        const l = D.hypot(i.mx, i.my);
         const sp = specOf(t).speed;
         t.vx = l > 0.1 ? (i.mx / Math.max(1, l)) * sp : 0; t.vy = l > 0.1 ? (i.my / Math.max(1, l)) * sp : 0;
         t.turret = i.aim;
-        if (i.fire) fire(w, t);
+        if (i.fire) fire(w, t, rnd);
         if (i.mine) layMine(w, t);
         if (i.alt) flareOn(w, t);
       } else t.vx = t.vy = 0;
     } else brain(w, t, dt, rnd);
     if (skinOf(t) === 'dozer') { // stunned or busy defusing: slow
-      const k = ((t.stun ?? 0) > 0 ? DOZER_STUN_SLOW : 1) * (w.mines.some((m) => m.def && (m.x - t.x) ** 2 + (m.y - t.y) ** 2 < DOZER_DEFUSE_R ** 2) ? DOZER_DEFUSE_SLOW : 1);
+      const k = ((t.stun ?? 0) > 0 ? DOZER_STUN_SLOW : 1) * (w.mines.some((m) => m.def && sq(m.x - t.x) + sq(m.y - t.y) < sq(DOZER_DEFUSE_R)) ? DOZER_DEFUSE_SLOW : 1);
       t.vx *= k; t.vy *= k;
     }
     // drive: the body turns towards where it goes, the tread links roll along (key)
     if (t.vx || t.vy) {
-      const a = Math.atan2(t.vy, t.vx);
+      const a = D.atan2(t.vy, t.vx);
       const d = ang(a - t.body);
       // a tank can drive backwards: pick the nearer of both ends
       const target = Math.abs(d) > Math.PI / 2 ? a + Math.PI : a;
@@ -818,7 +828,7 @@ export function step(w: World, dt: number, inputs: Record<string, Input>, rnd = 
       const rad = radiusOf(t);
       if (tankFits(w, nx, t.y, rad)) t.x = nx;
       if (tankFits(w, t.x, ny, rad)) t.y = ny;
-      const moved = Math.hypot(t.x - ox, t.y - oy);
+      const moved = D.hypot(t.x - ox, t.y - oy);
       t.odo += moved; t.key += moved * 0.08;
       if (t.odo > 9) { t.odo = 0; w.tracks.push({ x: t.x, y: t.y, a: t.body, t: w.t }); }
       if (skinOf(t) === 'boss') press(w, t, dt, ox, oy);
@@ -830,7 +840,7 @@ export function step(w: World, dt: number, inputs: Record<string, Input>, rnd = 
   if (!w.lobby) for (const b of w.tanks) {
     if (!b.alive || (b.stun ?? 0) > 0 || (skinOf(b) !== 'boss' && skinOf(b) !== 'dozer')) continue;
     for (const v of w.tanks) {
-      if (v === b || !v.alive || !hostile(w, b, v) || (b.ram?.[v.id] ?? 0) > 0 || Math.hypot(v.x - b.x, v.y - b.y) > radiusOf(b) + radiusOf(v) + 2) continue;
+      if (v === b || !v.alive || !hostile(w, b, v) || (b.ram?.[v.id] ?? 0) > 0 || D.hypot(v.x - b.x, v.y - b.y) > radiusOf(b) + radiusOf(v) + 2) continue;
       (b.ram ??= {})[v.id] = RAM_CD;
       w.events.push('ram'); w.shake = Math.max(w.shake, 0.3);
       hit(w, v, 1, (v.x + b.x) / 2, (v.y + b.y) / 2);
@@ -839,7 +849,7 @@ export function step(w: World, dt: number, inputs: Record<string, Input>, rnd = 
   }
   // a dozer within reach of a mine defuses it in DOZER_DEFUSE_T s (gone without a bang, the dozer is stunned); a mine shot meanwhile still blows up
   w.mines = w.mines.filter((m) => {
-    const ds = w.tanks.filter((d) => d.alive && skinOf(d) === 'dozer' && (m.x - d.x) ** 2 + (m.y - d.y) ** 2 < DOZER_DEFUSE_R ** 2);
+    const ds = w.tanks.filter((d) => d.alive && skinOf(d) === 'dozer' && sq(m.x - d.x) + sq(m.y - d.y) < sq(DOZER_DEFUSE_R));
     if (!ds.length) { m.def = 0; return true; } // progress only resets when no dozer at all is in reach
     m.def = (m.def ?? 0) + dt;
     if (m.def < DOZER_DEFUSE_T) return true;
@@ -849,7 +859,7 @@ export function step(w: World, dt: number, inputs: Record<string, Input>, rnd = 
   // tanks push each other apart
   for (const a of w.tanks) for (const b of w.tanks) {
     if (a.id >= b.id || !a.alive || !b.alive) continue;
-    const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy), min = radiusOf(a) + radiusOf(b);
+    const dx = b.x - a.x, dy = b.y - a.y, d = D.hypot(dx, dy), min = radiusOf(a) + radiusOf(b);
     if (d > 0 && d < min) {
       const p = (min - d) / 2, ux = dx / d, uy = dy / d;
       if (tankFits(w, a.x - ux * p, a.y - uy * p, radiusOf(a))) { a.x -= ux * p; a.y -= uy * p; }
@@ -859,26 +869,26 @@ export function step(w: World, dt: number, inputs: Record<string, Input>, rnd = 
   // shells
   const dead = new Set<number>();
   for (const b of w.tanks) if (b.alive && (b.flare ?? 0) > 0) for (const s of w.shells) { // flare: hostile shells close to the boss are destroyed
-    if (dead.has(s.id) || !hostile(w, b, s) || (s.x - b.x) ** 2 + (s.y - b.y) ** 2 > FLARE_R * FLARE_R) continue;
+    if (dead.has(s.id) || !hostile(w, b, s) || sq(s.x - b.x) + sq(s.y - b.y) > FLARE_R * FLARE_R) continue;
     dead.add(s.id); w.booms.push({ x: s.x, y: s.y, t: 0, big: false }); w.events.push('pop');
   }
   for (const s of w.shells) {
     s.age += dt;
-    const n = Math.ceil((Math.hypot(s.vx, s.vy) * dt) / 3);
+    const n = Math.ceil((D.hypot(s.vx, s.vy) * dt) / 3);
     for (let k = 0; k < n && !dead.has(s.id); k++) {
       const sx = (s.vx * dt) / n, sy = (s.vy * dt) / n;
       if (hard(w, s.x + sx, s.y)) { if (s.heavy && heavyHit(w, s.x + sx, s.y)) { dead.add(s.id); w.booms.push({ x: s.x, y: s.y, t: 0, big: false }); w.events.push('pop'); break; } if (s.b-- <= 0) { dead.add(s.id); w.booms.push({ x: s.x, y: s.y, t: 0, big: false }); w.events.push('pop'); break; } s.vx = -s.vx; w.events.push('bounce'); } else s.x += sx;
       if (hard(w, s.x, s.y + sy)) { if (s.heavy && heavyHit(w, s.x, s.y + sy)) { dead.add(s.id); w.booms.push({ x: s.x, y: s.y, t: 0, big: false }); w.events.push('pop'); break; } if (s.b-- <= 0) { dead.add(s.id); w.booms.push({ x: s.x, y: s.y, t: 0, big: false }); w.events.push('pop'); break; } s.vy = -s.vy; w.events.push('bounce'); } else s.y += sy;
       for (const t of w.tanks) {
         if (!t.alive || (t.id === s.owner && s.age < 0.25)) continue;
-        if ((t.x - s.x) ** 2 + (t.y - s.y) ** 2 < (radiusOf(t) + shellR(s)) ** 2) {
+        if (sq(t.x - s.x) + sq(t.y - s.y) < sq(radiusOf(t) + shellR(s))) {
           if (t.armorMax && hostile(w, t, s) && (t.inv ?? 0) > 0) { // armour still ringing: the shell glances off
-            const nx = s.x - t.x, ny = s.y - t.y, d = Math.hypot(nx, ny) || 1, dot = (s.vx * nx + s.vy * ny) / d;
+            const nx = s.x - t.x, ny = s.y - t.y, d = D.hypot(nx, ny) || 1, dot = (s.vx * nx + s.vy * ny) / d;
             if (dot < 0) { s.vx -= 2 * dot * nx / d; s.vy -= 2 * dot * ny / d; }
             const r = radiusOf(t) + shellR(s) + 1; s.x = t.x + nx / d * r; s.y = t.y + ny / d * r; s.age = 0;
             w.events.push('bounce'); break;
           }
-          if (skinOf(t) === 'dozer' && Math.abs(ang(Math.atan2(s.y - t.y, s.x - t.x) - t.body)) < DOZER_SHIELD) { // front shield: the shell is swallowed
+          if (skinOf(t) === 'dozer' && Math.abs(ang(D.atan2(s.y - t.y, s.x - t.x) - t.body)) < DOZER_SHIELD) { // front shield: the shell is swallowed
             dead.add(s.id); w.booms.push({ x: s.x, y: s.y, t: 0, big: false }); w.events.push('clang');
             t.clangs = (t.clangs ?? 0) + 1; t.clangT = DOZER_STUN_WINDOW;
             if (t.clangs >= DOZER_STUN_HITS) stunDozer(w, t);
@@ -888,7 +898,7 @@ export function step(w: World, dt: number, inputs: Record<string, Input>, rnd = 
           dead.add(s.id); break;
         } // the boss shrugs off its escort's shells
       }
-      for (const m of w.mines) if ((m.x - s.x) ** 2 + (m.y - s.y) ** 2 < (MINE_R + shellR(s)) ** 2) { dead.add(s.id); m.t = 1e9; }
+      for (const m of w.mines) if (sq(m.x - s.x) + sq(m.y - s.y) < sq(MINE_R + shellR(s))) { dead.add(s.id); m.t = 1e9; }
     }
     // a tank with stealth shows itself for a moment when it fires
     if (s.age < dt * 1.5) { const o = w.tanks.find((t) => t.id === s.owner); if (o) o.seen = 1; }
@@ -896,7 +906,7 @@ export function step(w: World, dt: number, inputs: Record<string, Input>, rnd = 
   // shells shoot each other down
   for (const a of w.shells) for (const b of w.shells) {
     if (a.id >= b.id || dead.has(a.id) || dead.has(b.id)) continue;
-    if ((a.x - b.x) ** 2 + (a.y - b.y) ** 2 < (shellR(a) + shellR(b) + 2) ** 2) {
+    if (sq(a.x - b.x) + sq(a.y - b.y) < sq(shellR(a) + shellR(b) + 2)) {
       if (!a.heavy !== !b.heavy) { // a normal shell against a heavy one: the normal one is gone, the heavy one takes a hit
         const [n, h] = a.heavy ? [b, a] : [a, b];
         dead.add(n.id); h.hp = (h.hp ?? HEAVY_HP) - 1;
@@ -911,7 +921,7 @@ export function step(w: World, dt: number, inputs: Record<string, Input>, rnd = 
   const going: Mine[] = [];
   for (const m of w.mines) {
     m.t += dt;
-    const near = m.t > 0.6 && w.tanks.some((t) => t.alive && hostile(w, t, m) && skinOf(t) !== 'dozer' && (t.x - m.x) ** 2 + (t.y - m.y) ** 2 < (42 + radiusOf(t) - TANK_R) ** 2);
+    const near = m.t > 0.6 && w.tanks.some((t) => t.alive && hostile(w, t, m) && skinOf(t) !== 'dozer' && sq(t.x - m.x) + sq(t.y - m.y) < sq(42 + radiusOf(t) - TANK_R));
     if (near || m.t > 10) going.push(m);
   }
   if (going.length) { w.mines = w.mines.filter((m) => !going.includes(m)); for (const m of going) explode(w, m.x, m.y); }
@@ -922,6 +932,8 @@ export function step(w: World, dt: number, inputs: Record<string, Input>, rnd = 
 }
 /** The round is decided and the scene holds still (after HOLD_S): nothing may fly or blow up any more. */
 export const HOLD_S = 0.35;
+/** HOLD_S in fixed ticks of 1/60 s (the replay steps exactly this many times after a decided round). */
+export const HOLD_TICKS = Math.round(HOLD_S * 60);
 export function freezeWorld(w: World) { w.shells = []; w.mines = []; }
 export const cleared = (w: World) => !w.lobby && !w.test && !w.tanks.some((t) => t.alive && t.team === 'e');
 export const wiped = (w: World) => !w.lobby && !w.tanks.some((t) => t.alive && t.team === 'p');
@@ -965,7 +977,7 @@ export function newVersusWorld(mode: VsMode, map: number, humans: string[], pain
   const mine = humans.slice(0, seats.length).map((pid) => (pid ? pick(paints[pid]) : ''));
   seats.forEach(({ slot, side }, i) => {
     const [gx, gy] = at[slot], human = !!mine[i], boss = mode === '2v1' && side === 1;
-    const t = mk(w, boss ? 'boss' : human ? 'player' : 'bot', human ? 'p' : 'e', gx, gy, Math.atan2(arenaH(w) / 2 - (gy * T + T / 2), arenaW(w) / 2 - (gx * T + T / 2)), human ? -1 - i : i);
+    const t = mk(w, boss ? 'boss' : human ? 'player' : 'bot', human ? 'p' : 'e', gx, gy, D.atan2(arenaH(w) / 2 - (gy * T + T / 2), arenaW(w) / 2 - (gx * T + T / 2)), human ? -1 - i : i, rnd);
     if (human) t.pid = humans[i];
     if (human && !boss && skins?.[humans[i]]) skin(t, skins[humans[i]]); // a human boss in 2v1 keeps being the boss
     if (boss) t.hp = t.hpMax = BOSS_PLAYER.hp; // armour comes from mk()
@@ -1046,7 +1058,7 @@ export function lessonWorld(i: number, players: string | string[], paints?: Reco
 }
 export function lessonDone(i: number, w: World) {
   const l = LESSONS[i];
-  if (l.goal === 'reach') return !!w.flag && w.tanks.some((t) => t.team === 'p' && t.alive && Math.hypot(t.x - w.flag!.x, t.y - w.flag!.y) < 26);
+  if (l.goal === 'reach') return !!w.flag && w.tanks.some((t) => t.team === 'p' && t.alive && D.hypot(t.x - w.flag!.x, t.y - w.flag!.y) < 26);
   if (l.goal === 'crates') return !w.grid.some((r) => r.includes('c'));
   return cleared(w);
 }

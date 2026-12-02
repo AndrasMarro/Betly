@@ -14,7 +14,7 @@
   import FullscreenButton, { fs, toggleFullscreen, canFullscreen } from '../components/FullscreenButton.svelte';
   import { Room } from '../lib/net.svelte';
   import type { ComponentProps } from 'svelte';
-  import { newWorld, step, isFinalBoss, FINAL_BOSS_HP, cleared as isCleared, wiped, goneSlots, enemyCount, missionMap, multFor, bonusLife, lessonWorld, lessonDone, LESSONS, NAMES, SPEC, KIND_HP, AW, AH, arenaW, arenaH, CAMPAIGN_LEN, missionSize, newTestWorld, isBossMission, bossNo, rushHp, newRushWorld, rushBosses, BOSS_PLAYER, bossHp, missionOfNormal, freezeWorld, HOLD_S, newVersus, newVersusWorld, newLobbyWorld, SCOUT_AT, DOZER_AT, HEAVY_HP, FLARE_CD, roundWinner, matchWinner, VS_MAPS, type World, type Input, type Kind, type Versus, type VsMode } from '../games/tanks';
+  import { newWorld, step, isFinalBoss, FINAL_BOSS_HP, cleared as isCleared, wiped, goneSlots, enemyCount, missionMap, multFor, bonusLife, lessonWorld, lessonDone, LESSONS, NAMES, SPEC, KIND_HP, AW, AH, arenaW, arenaH, CAMPAIGN_LEN, missionSize, newTestWorld, isBossMission, bossNo, rushHp, newRushWorld, rushBosses, BOSS_PLAYER, bossHp, missionOfNormal, freezeWorld, HOLD_TICKS, quantize, newVersus, newVersusWorld, newLobbyWorld, SCOUT_AT, DOZER_AT, HEAVY_HP, FLARE_CD, roundWinner, matchWinner, VS_MAPS, type World, type Input, type Kind, type Versus, type VsMode } from '../games/tanks';
   import { PLAYER_PAINTS, TANK_PAINT } from '../lib/tanks3d/theme';
   import { drawStatic, drawWorld, drawAim, drawTank } from '../lib/tankDraw';
   import { createView, tankPictures, type View3D } from '../lib/tanks3d';
@@ -24,6 +24,9 @@
   import RankNote from '../components/RankNote.svelte';
   import { startRun, submitRun, type Run, type Outcome } from '../lib/ranks.svelte';
   import { boardFor } from '../games/ranks';
+  import { recorder } from '../games/replay';
+  import { inputCodes, skinCode, NEXT_CODE } from '../games/replay/tanks';
+  import { VERSION } from '../lib/version';
   import { rng } from '../lib/daily';
   import { bgm, startBgm, stopBgm, setBgmLevel, setBgmSilent, setBgmPlay, dipBgm, bgmCounts, duckBgm, alignBeat, beatMs, countMs, siren, COUNT_BEATS } from '../lib/tanks3d/bgm.svelte';
 
@@ -126,15 +129,18 @@
   let rres = $state<Outcome>(null);
   let rec = $state(false);
   let bestAtStart = 0;
+  // replay of the ranked run: n = step() calls so far (the tick), prevIn = last quantised input, segFirst = the next step() opens a segment, nextPend = it follows next()
+  let recd: ReturnType<typeof recorder> | null = null, n = 0, prevIn: Input = { mx: 0, my: 0, aim: 0, fire: false, mine: false, alt: false }, segFirst = false, nextPend = false, hold = 0;
   /** Closes the ranked run with the mission (campaign) or the waves (rush) reached. Zero waves is not worth a score. */
   function finishRanked() {
     const rn = run;
     if (!rn) return;
     run = null;
+    const rp = recd?.done(n); recd = null;
     const score = share.cleared; // missions (campaign, ranked only from mission 1) or waves (rush) actually cleared
     if (score < 1) { rres = null; return; }
     rec = score > bestAtStart;
-    submitRun(rn, score, (o) => (rres = o));
+    submitRun(rn, score, (o) => (rres = o), rp);
   }
   async function start(coop: boolean, tut = false, rush = false, level = 0) {
     if (!isHost || starting || (coop && !guest) || (STAKES && !tut && bet > wallet.balance)) return;
@@ -148,6 +154,8 @@
       if (run) rnd = rng(run.seed);
       bestAtStart = rush ? bestRush : best;
     }
+    recd = run ? recorder(VERSION, b!, run.seed) : null;
+    n = 0; nextPend = false; prevIn = { mx: 0, my: 0, aim: 0, fire: false, mine: false, alt: false };
     if (fsPref) toggleFullscreen(stage, true);
     gone = [];
     Object.assign(share, { vs: null, rush: rush ? 1 : 0, run: share.run + 1, hostPid: room.myId, mission: tut || rush ? 0 : level, lesson: 0, tut, test: '', won: false, lives: 3, cleared: 0, coop, cashed: false, stakes: tut || !STAKES ? {} : { [room.myId]: bet, ...(coop && guest ? { [guest.id]: guest.stake } : {}) } });
@@ -201,6 +209,7 @@
       share.enemies = share.tut ? world.tanks.filter((t) => t.team === 'e').length : enemyCount(missionMap(share.mission));
       share.left = world.tanks.filter((t) => t.team === 'e').length;
     }
+    segFirst = true;
     share.roster = world.tanks.map((t) => [t.kind, t.team, t.side ?? -1, t.paint ?? '', t.id]);
     sentDeb = sentSc = null; sentDebN = sentScN = -1;
     sentGrid = -1;
@@ -211,6 +220,7 @@
   }
   function setPhase(p: Phase) {
     if (world && (p === 'between' || p === 'over')) freezeWorld(world); // nothing keeps flying once the round is decided
+    hold = 0;
     share.phase = p; phaseAt = performance.now(); onPhase(); push();
     if (p === 'over') finishRanked();
   }
@@ -238,9 +248,16 @@
     if (share.phase === 'warn' && now - phaseAt > WARN_MS) setPhase('count');
     if (share.phase === 'count' && now - phaseAt > countMs()) setPhase('play');
     if (share.phase === 'play') {
-      const inputs: Record<string, Input> = { [room.myId]: myInput() };
+      const mine = quantize(myInput());
+      if (recd) {
+        if (segFirst) { if (nextPend) recd.push(n, NEXT_CODE); recd.push(n, skinCode(skinsNow()[room.myId])); nextPend = false; }
+        for (const c of inputCodes(prevIn, mine)) recd.push(n, c);
+        prevIn = mine;
+      }
+      segFirst = false;
+      const inputs: Record<string, Input> = { [room.myId]: mine };
       if ((share.coop || share.vs) && guest) { inputs[guest.id] = { ...guestIn, fire: guestIn.f > seenF, mine: guestIn.m > seenM, alt: guestIn.a > seenA }; seenF = guestIn.f; seenM = guestIn.m; seenA = guestIn.a; }
-      step(world, dt, inputs, rnd);
+      step(world, dt, inputs, rnd); n++;
       fireQueued = mineQueued = flareQueued = false;
       share.left = world.tanks.filter((t) => t.team === 'e' && t.alive).length;
       const won = share.vs ? roundWinner(world) : null;
@@ -258,10 +275,10 @@
         if (share.tut) sfx('win');
       } else if (wiped(world)) setPhase('boom');
     } else if (share.phase === 'boom' || share.phase === 'clear') {
-      if (now - phaseAt < HOLD_S * 1000) step(world, dt, {}, rnd); // let the explosion play out, then the scene holds still: no shell, no mine, no step
+      if (hold < HOLD_TICKS) { step(world, dt, {}, rnd); hold++; n++; } // let the explosion play out, then the scene holds still: no shell, no mine, no step
       else freezeWorld(world);
     }
-    if (share.phase === 'boom' && now - phaseAt > 1900) {
+    if (share.phase === 'boom' && hold >= HOLD_TICKS && now - phaseAt > 1900) { // the hold is counted in ticks: a slow frame rate may not cut it short
       if (share.tut) begin();
       else {
         share.lives--;
@@ -269,9 +286,9 @@
         if (share.lives > 0) begin(); else { setPhase('over'); afterState(); }
       }
     }
-    if (share.phase === 'clear' && share.vs && now - phaseAt > 2400) {
+    if (share.phase === 'clear' && hold >= HOLD_TICKS && share.vs && now - phaseAt > 2400) {
       if (matchWinner(share.vs) >= 0) setPhase('over'); else { share.vs.round++; begin(); }
-    } else if (share.phase === 'clear' && now - phaseAt > 2000) {
+    } else if (share.phase === 'clear' && hold >= HOLD_TICKS && now - phaseAt > 2000) {
       if (share.tut && share.lesson + 1 >= LESSONS.length) { trained = true; setPhase('over'); }
       else if (!share.tut && !share.rush && !share.vs && share.mission + 1 >= CAMPAIGN_LEN) { share.won = true; share.cashed = true; setPhase('over'); afterState(); } // the last level: the campaign is won (a stake is paid out)
       else setPhase('between');
@@ -280,6 +297,7 @@
   function next() {
     if (!isHost || share.phase !== 'between') return;
     if (share.tut) share.lesson++; else if (share.rush) { share.rush++; share.mission = share.rush - 1; } else { share.mission++; gone = []; }
+    nextPend = true;
     begin();
   }
   function cashOut() {
