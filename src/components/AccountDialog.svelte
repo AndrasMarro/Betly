@@ -6,7 +6,7 @@
   import { myFriendCode, friendList, loadFriends } from '../lib/ranks.svelte';
   import { collection, loadCollection } from '../lib/cards.svelte';
   import { CARD_SET_1 } from '../lib/cardSet1';
-  import { WEAPONS, RCOLOR, armory, loadArmory } from '../lib/weapons.svelte';
+  import { WEAPONS, RCOLOR } from '../lib/weapons.svelte';
   import Avatar from './Avatar.svelte';
   import SegTabs from './SegTabs.svelte';
   import Friends from './Friends.svelte';
@@ -14,6 +14,7 @@
 
   const img = (m: Record<string, unknown>) => Object.fromEntries(Object.entries(m).map(([k, v]) => [k.split('/').pop()!.replace('.webp', ''), v as string]));
   const CARDS = img(import.meta.glob('../assets/cards/*.webp', { eager: true, import: 'default' }));
+  const AV = img(import.meta.glob('../assets/avatars/*.webp', { eager: true, import: 'default' }));
   const SHOTS = img(import.meta.glob('../assets/cases/*.webp', { eager: true, import: 'default' }));
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
 
@@ -27,7 +28,7 @@
 
   $effect(() => { if (ui.account) acct.showModal(); else acct.close(); });
   $effect(() => { if (!ui.account) { showMail = false; pick = false; tab = 'profile'; editing = false; pmsg = ''; q = ''; } });
-  $effect(() => { if (ui.account && account.user && !account.user.guest) { myFriendCode().then((c) => (myCode = c ?? '')); loadCollection(); loadArmory(); loadFriends(); } });
+  $effect(() => { if (ui.account && account.user && !account.user.guest) { myFriendCode().then((c) => (myCode = c ?? '')); loadCollection(); loadFriends(); } });
 
   // ---- name: free once per 7 days, else 10 000 credits ----
   const PRICE = 10_000;
@@ -70,28 +71,50 @@
     try { await navigator.clipboard.writeText(v); say(L('Link kopiert', 'Link copied')); } catch { say(myCode); }
   }
 
-  // ---- showcase: click order = display order ----
-  let sc = $state<string[]>([]), sw = $state<string[]>([]), kind = $state<'cards' | 'weapons'>('cards'), sq = $state(''), smsg = $state(''), sbusy = $state(false), dirtyBase = $state('');
-  const key = (a: string[], b: string[]) => a.join() + '|' + b.join();
-  // take the saved showcase over once the profile is loaded, and again after each save
-  $effect(() => { const u = account.user; if (u?.picReady) { const k = key(u.showCards ?? [], u.showWeapons ?? []); if (k !== dirtyBase) { sc = [...(u.showCards ?? [])]; sw = [...(u.showWeapons ?? [])]; dirtyBase = k; } } });
-  const dirty = $derived(key(sc, sw) !== dirtyBase);
-  const myWeapons = $derived(WEAPONS.filter((w) => (armory.qty[w.id] ?? 0) > 0).sort((a, b) => b.rarity - a.rarity));
-  const wShown = $derived(myWeapons.filter((w) => find({ name: [w.name] }, sq)));
-  const cShown = $derived(mine.filter((c) => find(c, sq)));
-  function toggle(list: string[], id: string, max: number) { const i = list.indexOf(id); if (i >= 0) list.splice(i, 1); else if (list.length < max) list.push(id); }
-  async function saveSc() {
-    sbusy = true; smsg = '';
-    const e = await saveShowcase(sc, sw);
-    sbusy = false;
-    if (e) smsg = e; else say(L('Showcase gespeichert', 'Showcase saved'));
-  }
-  const cname = (id: string) => CARD_SET_1.find((c) => c.id === id)?.name[settings.lang === 'de' ? 0 : 1] ?? id;
-  const wname = (id: string) => WEAPONS.find((w) => w.id === id)?.name ?? id;
+  // ---- showcase: shown here only, edited in the showroom ----
+  const scIds = $derived(account.user?.showCards ?? []), swIds = $derived(account.user?.showWeapons ?? []);
+  const toShowroom = () => { ui.account = false; location.hash = '#/showroom'; };
+  const picking = $derived(pick && !!account.user && !account.user.guest);
 </script>
 
 <dialog class="ad" bind:this={acct} onclose={() => (ui.account = false)} onclick={(e) => e.target === acct && (ui.account = false)}>
   <div class="dlg">
+    {#if picking}
+      <div class="view">
+        <header class="ph">
+          <button class="btn icon sm ghost" onclick={() => { pick = false; q = ''; pmsg = ''; }} aria-label={L('Zurück', 'Back')}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7" /></svg></button>
+          <h2>{L('Profilbild', 'Profile picture')}</h2>
+          <button class="btn icon sm ghost" onclick={() => (ui.account = false)} aria-label={t('close')}>×</button>
+        </header>
+        <div class="prow">
+          <button class="opt" class:on={!account.user!.avatarCard && !account.user!.upload} onclick={() => choose(null)}>
+            <Avatar google={account.user!.picReady ? account.user!.avatar : null} name={settings.name} size={44} />
+            <span>{account.user!.avatar ? L('Google-Bild', 'Google picture') : L('Initiale', 'Initial')}</span>
+          </button>
+          <button class="btn sm up" disabled={busy} onclick={() => file?.click()}>
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5M5 20h14" /></svg>
+            {busy ? '…' : L('Eigenes Bild hochladen', 'Upload your own picture')}
+          </button>
+          <input bind:this={file} type="file" accept="image/*" hidden onchange={onFile} />
+        </div>
+        <label class="fld q"><span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="11" cy="11" r="7" /><path d="M16.5 16.5L21 21" /></svg></span>
+          <input bind:value={q} placeholder={L('Karte suchen', 'Search cards')} aria-label={L('Karte suchen', 'Search cards')} /></label>
+        {#if pmsg}<p class="small accent" role="alert">{pmsg}</p>{/if}
+        {#if !collection.loaded}<p class="small muted">…</p>
+        {:else if !mine.length}<p class="small muted">{L('Du besitzt noch keine Karten. Öffne ein Pack im Tresor.', 'You have no cards yet. Open a pack in the vault.')}</p>
+        {:else if !shown.length}<p class="small muted">{L('Nichts gefunden.', 'Nothing found.')}</p>
+        {:else}
+          <div class="grid">
+            {#each shown as c (c.id)}
+              <button class="opt c" class:on={!account.user!.upload && account.user!.avatarCard === c.id} onclick={() => choose(c.id)} aria-label={c.name[settings.lang === 'de' ? 0 : 1]} title={c.name[settings.lang === 'de' ? 0 : 1]}>
+                <img src={AV[c.id]} alt="" width="64" height="64" loading="lazy" />
+              </button>
+            {/each}
+          </div>
+        {/if}
+      </div>
+    {:else}
+    <div class="view">
     <header><h2>{t('acc.title')}</h2>
       <span class="hbtns">
         {#if account.user && !account.user.guest}
@@ -109,7 +132,7 @@
         <button class="btn icon sm ghost" onclick={() => (ui.account = false)} aria-label={t('close')}>×</button></span></header>
     {#if account.user && !account.user.guest}
       <div class="who">
-        <button class="avb" onclick={() => (pick = !pick)} aria-label={L('Bild ändern', 'Change picture')} aria-expanded={pick}>
+        <button class="avb" onclick={() => (pick = true)} aria-label={L('Bild ändern', 'Change picture')}>
           <Avatar avatar={account.user.avatarCard} upload={account.user.upload} google={account.user.picReady ? account.user.avatar : null} name={settings.name} frame={account.user.frame} size={72} />
           <span class="edit" aria-hidden="true"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z" /></svg></span>
         </button>
@@ -125,37 +148,6 @@
       </div>
       <div class="tabs"><SegTabs items={[{ id: 'profile', label: L('Profil', 'Profile') }, { id: 'friends', label: L('Freunde', 'Friends'), badge: reqN ? `${friendsN} · +${reqN}` : friendsN }]} value={tab} onpick={(id) => (tab = id as typeof tab)} /></div>
       {#if tab === 'profile'}
-        {#if pick}
-          <div class="picker">
-            <div class="prow">
-              <button class="opt" class:on={!account.user.avatarCard && !account.user.upload} onclick={() => choose(null)}>
-                <Avatar google={account.user.picReady ? account.user.avatar : null} name={settings.name} size={44} />
-                <span>{account.user.avatar ? L('Google-Bild', 'Google picture') : L('Initiale', 'Initial')}</span>
-              </button>
-              <button class="btn sm up" disabled={busy} onclick={() => file?.click()}>
-                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5M5 20h14" /></svg>
-                {busy ? '…' : L('Eigenes Bild hochladen', 'Upload your own picture')}
-              </button>
-              <input bind:this={file} type="file" accept="image/*" hidden onchange={onFile} />
-            </div>
-            {#if mine.length > 8}
-              <label class="fld q"><span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="11" cy="11" r="7" /><path d="M16.5 16.5L21 21" /></svg></span>
-                <input bind:value={q} placeholder={L('Karte suchen', 'Search cards')} aria-label={L('Karte suchen', 'Search cards')} /></label>
-            {/if}
-            {#if pmsg}<p class="small accent" role="alert">{pmsg}</p>{/if}
-            {#if !collection.loaded}<p class="small muted">…</p>
-            {:else if !mine.length}<p class="small muted">{L('Du besitzt noch keine Karten. Öffne ein Pack im Tresor.', 'You have no cards yet. Open a pack in the vault.')}</p>
-            {:else}
-              <div class="grid">
-                {#each shown as c (c.id)}
-                  <button class="opt c" class:on={!account.user.upload && account.user.avatarCard === c.id} onclick={() => choose(c.id)} aria-label={c.name[settings.lang === 'de' ? 0 : 1]} title={c.name[settings.lang === 'de' ? 0 : 1]}>
-                    <Avatar avatar={c.id} name={c.name[0]} size={52} />
-                  </button>
-                {/each}
-              </div>
-            {/if}
-          </div>
-        {/if}
         <section class="sec">
           <h3>{L('Name', 'Name')}</h3>
           {#if !editing}
@@ -183,53 +175,13 @@
         </section>
         <section class="sec">
           <h3>Showcase</h3>
-          <p class="small muted">{L('Bis zu 4 Karten und 3 Waffen, die deine Freunde zuerst sehen. Reihenfolge = Klickreihenfolge.', 'Up to 4 cards and 3 weapons your friends see first. Order = click order.')}</p>
-          <div class="slots">
-            {#each [0, 1, 2, 3] as i}
-              {@const id = sc[i]}
-              <div class="slot card" class:filled={!!id}>
-                {#if id}<img src={CARDS[id]} alt={cname(id)} /><button class="rm" onclick={() => sc.splice(i, 1)} aria-label={L('Entfernen', 'Remove') + ': ' + cname(id)}>×</button>{/if}
-              </div>
-            {/each}
-          </div>
-          <div class="slots w">
-            {#each [0, 1, 2] as i}
-              {@const id = sw[i]}
-              {@const wp = id ? WEAPONS.find((w) => w.id === id) : undefined}
-              <div class="slot" class:filled={!!id} style:--rc={wp ? RCOLOR[wp.rarity] : 'var(--line-2)'}>
-                {#if id}<img src={SHOTS[id]} alt={wname(id)} /><button class="rm" onclick={() => sw.splice(i, 1)} aria-label={L('Entfernen', 'Remove') + ': ' + wname(id)}>×</button>{/if}
-              </div>
-            {/each}
-          </div>
-          <div class="kinds">
-            <button class:on={kind === 'cards'} onclick={() => { kind = 'cards'; sq = ''; }}>{L('Karten', 'Cards')} <small>{sc.length}/4</small></button>
-            <button class:on={kind === 'weapons'} onclick={() => { kind = 'weapons'; sq = ''; }}>{L('Waffen', 'Weapons')} <small>{sw.length}/3</small></button>
-          </div>
-          <label class="fld q"><span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="11" cy="11" r="7" /><path d="M16.5 16.5L21 21" /></svg></span>
-            <input bind:value={sq} placeholder={kind === 'cards' ? L('Karte suchen', 'Search cards') : L('Waffe suchen', 'Search weapons')} aria-label={kind === 'cards' ? L('Karte suchen', 'Search cards') : L('Waffe suchen', 'Search weapons')} /></label>
-          {#if kind === 'cards'}
-            {#if !collection.loaded}<p class="small muted">…</p>
-            {:else if !cShown.length}<p class="small muted">{mine.length ? L('Nichts gefunden.', 'Nothing found.') : L('Du besitzt noch keine Karten.', 'You have no cards yet.')}</p>
-            {:else}<div class="pgrid">
-              {#each cShown as c (c.id)}
-                {@const on = sc.includes(c.id)}
-                <button class="pc" class:on disabled={!on && sc.length >= 4} onclick={() => toggle(sc, c.id, 4)} aria-pressed={on} aria-label={c.name[settings.lang === 'de' ? 0 : 1]} title={c.name[settings.lang === 'de' ? 0 : 1]}>
-                  <img src={CARDS[c.id]} alt="" loading="lazy" />{#if on}<b>{sc.indexOf(c.id) + 1}</b>{/if}
-                </button>
-              {/each}</div>{/if}
-          {:else}
-            {#if !armory.loaded}<p class="small muted">…</p>
-            {:else if !wShown.length}<p class="small muted">{myWeapons.length ? L('Nichts gefunden.', 'Nothing found.') : L('Du besitzt noch keine Waffen. Öffne eine Kiste in der Waffenkammer.', 'You have no weapons yet. Open a crate in the armory.')}</p>
-            {:else}<div class="pgrid wg">
-              {#each wShown as w (w.id)}
-                {@const on = sw.includes(w.id)}
-                <button class="pc wp" class:on disabled={!on && sw.length >= 3} style:--rc={RCOLOR[w.rarity]} onclick={() => toggle(sw, w.id, 3)} aria-pressed={on} aria-label={w.name} title={w.name}>
-                  <img src={SHOTS[w.id]} alt="" loading="lazy" />{#if on}<b>{sw.indexOf(w.id) + 1}</b>{/if}
-                </button>
-              {/each}</div>{/if}
-          {/if}
-          {#if smsg}<p class="small accent" role="alert">{smsg}</p>{/if}
-          <button class="btn primary" disabled={!dirty || sbusy} onclick={saveSc}>{L('Showcase speichern', 'Save showcase')}</button>
+          {#if scIds.length || swIds.length}
+            <div class="prev">
+              {#each scIds as id}<img class="pcard" src={CARDS[id]} alt="" />{/each}
+              {#each swIds as id}<img class="pweap" src={SHOTS[id]} alt="" style:--rc={RCOLOR[WEAPONS.find((w) => w.id === id)?.rarity ?? 0]} />{/each}
+            </div>
+          {:else}<p class="small muted">{L('Noch nichts im Showcase.', 'Nothing in your showcase yet.')}</p>{/if}
+          <button class="lnk" onclick={toShowroom}>{L('Im Showroom bearbeiten', 'Edit in the showroom')} →</button>
         </section>
         <p class="small muted">{t('acc.synced')}</p>
         <p class="small muted">{L('Freunde finden dich über deinen Tag (Name#Code).', 'Friends find you through your tag (Name#Code).')}</p>
@@ -245,6 +197,8 @@
       <p class="small muted">{t('acc.why')}</p>
     {/if}
     {#if account.error}<p class="small accent">{t('acc.error')} ({account.error})</p>{/if}
+    </div>
+    {/if}
   </div>
 </dialog>
 
@@ -287,39 +241,25 @@
   .fld:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent); }
   .fld .ic { display: grid; color: var(--muted); }
   .fld input { flex: 1; min-width: 0; min-height: 40px; padding: 0; border: 0; background: none; outline: 0; }
-  .picker { display: grid; gap: 12px; padding: 14px; border-radius: 18px; background: var(--bg-2); animation: tip 0.3s var(--ease-snap) both; }
   .prow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   .up { display: inline-flex; align-items: center; gap: 8px; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(60px, 1fr)); gap: 8px; max-height: 240px; overflow-y: auto; padding: 4px; justify-items: center; }
+  .view { display: grid; gap: inherit; animation: vin .35s var(--spring-snappy) both; }
+  @keyframes vin { from { opacity: 0; transform: translateX(18px); } }
+  .ph { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 8px; }
+  .ph h2 { font-size: 1.3rem; text-align: center; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 8px; max-height: min(52dvh, 420px); overflow-y: auto; padding: 4px; justify-items: center; }
   .opt { display: inline-flex; align-items: center; gap: 8px; border: 2px solid transparent; background: none; color: var(--text); border-radius: 999px; padding: 3px; line-height: 0; font: inherit; font-size: 0.85rem; transition: transform 0.2s var(--ease-snap); }
   .opt span { line-height: 1.2; padding-right: 8px; }
   .opt.c { border-radius: 50%; }
   .opt.on { border-color: var(--accent); }
   .opt:active { transform: scale(0.94); }
   @media (hover: hover) { .opt:hover { transform: scale(1.06); } }
-  .slots { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
-  .slots.w { grid-template-columns: repeat(3, 1fr); }
-  .slot { position: relative; aspect-ratio: 5 / 7; border: 1px dashed var(--line-2); border-radius: 10px; display: grid; place-items: center; overflow: visible; }
-  .slot.filled { border: 1px solid var(--rc, var(--line-2)); background: var(--bg); }
-  .slot img { width: 100%; height: 100%; object-fit: contain; border-radius: 9px; }
-  .slot.card img { object-fit: cover; }
-  .rm { position: absolute; top: -7px; right: -7px; width: 26px; height: 26px; border-radius: 50%; border: 2px solid var(--bg-2); background: var(--accent); color: #fff; line-height: 1; font-size: 1rem; display: grid; place-items: center; padding: 0; transition: transform 0.2s var(--ease-snap); }
-  .rm:active { transform: scale(0.88); }
-  .kinds { display: flex; gap: 6px; }
-  .kinds button { flex: 1; min-height: 40px; border-radius: 999px; border: 1px solid var(--line-2); background: none; color: var(--muted); font: inherit; font-size: 0.85rem; font-weight: 600; transition: transform 0.2s var(--ease-snap); }
-  .kinds button.on { background: var(--text); color: var(--bg); border-color: var(--text); }
-  .kinds button:active { transform: scale(0.97); }
-  .pgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 8px; max-height: 260px; overflow-y: auto; padding: 4px; }
-  .pgrid.wg { grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); }
-  .pc { position: relative; padding: 0; border: 2px solid transparent; border-radius: 10px; background: var(--bg); line-height: 0; overflow: hidden; aspect-ratio: 5 / 7; transition: transform 0.2s var(--ease-snap); }
-  .pc.wp { aspect-ratio: 4 / 3; border-color: color-mix(in srgb, var(--rc) 55%, transparent); }
-  .pc img { width: 100%; height: 100%; object-fit: cover; }
-  .pc.wp img { object-fit: contain; }
-  .pc.on { border-color: var(--accent); }
-  .pc:disabled:not(.on) { opacity: 0.35; }
-  .pc b { position: absolute; top: 4px; left: 4px; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: #fff; font-size: 0.7rem; line-height: 1; }
-  .pc:active:not(:disabled) { transform: scale(0.95); }
-  @media (hover: hover) { .pc:hover:not(:disabled) { transform: scale(1.04); } }
+  .opt.c img { width: 64px; height: 64px; border-radius: 50%; object-fit: cover; display: block; }
+  .prev { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .pcard { height: 64px; aspect-ratio: 5 / 7; object-fit: cover; border-radius: 6px; }
+  .pweap { height: 48px; object-fit: contain; border-radius: 6px; border: 1px solid var(--rc, var(--line-2)); background: var(--bg); }
+  .lnk { justify-self: start; border: 0; background: none; padding: 8px 0; min-height: 44px; color: var(--accent); font: inherit; font-size: .88rem; font-weight: 600; cursor: pointer; }
+  @media (hover: hover) { .lnk:hover { text-decoration: underline; } }
   @media (max-width: 560px) { .dlg { padding: 20px 16px; gap: 14px; min-height: 0; } .sec { padding: 12px; } .tag { font-size: 1.15rem; } }
-  @media (prefers-reduced-motion: reduce) { .picker, .avb, .opt, .nform, .tagb, .flash, .pc, .rm, .kinds button { animation: none; transition: none; } }
+  @media (prefers-reduced-motion: reduce) { .avb, .opt, .nform, .tagb, .flash { animation: none; transition: none; } .view { animation: vfade .2s linear both; } @keyframes vfade { from { opacity: 0; } } }
 </style>

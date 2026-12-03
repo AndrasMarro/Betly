@@ -14,6 +14,7 @@ Spielgeld-Casino im Browser: Svelte 5 (Runes) + Vite + TypeScript, three.js r170
 - Keine Secrets (Supabase service key, DB-Passwort, OAuth-Secret) und keine private E-Mail in Code, Commits oder Chat.
 - Keine echten Promi-Namen; keine Nachbauten bestehender Spiele (Namen, Figuren, Look), nur eigene Designs.
 - Spielmechanik nur ändern, wenn ausdrücklich verlangt.
+- To-Dos: Was aus einem Auftrag nicht umgesetzt wird (zu viele Wünsche auf einmal, wartet auf Entscheid, ungeprüft), kommt in `TO-DO.md`; Erledigtes dort streichen. Am Ende jeder Antwort die offenen To-Dos als Vorschläge nennen, oder sagen: «Keine Vorschläge, keine offenen To-Dos.» Phasen nebenbei mit ansprechen.
 
 ## Delegation
 - Opus (Hauptsitzung): Architektur, Plan, schwierige Entscheidungen, Review der Ergebnisse, Commit.

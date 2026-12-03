@@ -152,8 +152,10 @@ dialog[open] { animation: pop 0.45s cubic-bezier(0.16, 1, 0.3, 1); }
 
 /* profile frames (shop): ring around a round avatar */
 .pfp { border-radius: 50%; flex: none; position: relative; }
-.pfp.frame-silver { box-shadow: 0 0 0 2px #cfd5dc, 0 0 0 3.5px #6b7480, 0 0 6px rgba(220, 230, 245, 0.35); }
-.pfp.frame-gold { box-shadow: 0 0 0 2px #f3d27a, 0 0 0 3.5px #9a6b17, 0 0 10px rgba(255, 215, 110, 0.55); }
-.pfp.frame-neon { box-shadow: 0 0 0 2px #ff3da6, 0 0 0 3.5px #19e6ff, 0 0 12px rgba(255, 61, 166, 0.65), 0 0 18px rgba(25, 230, 255, 0.35); animation: pfp-neon 2.4s var(--ease-snap) infinite alternate; }
+i.pfp.frame-silver, i.pfp.frame-gold, i.pfp.frame-neon { --rw: max(2px, calc(var(--s, 32px) * 0.075)); border: var(--rw) solid transparent; background-origin: border-box; background-clip: padding-box, border-box; }
+i.pfp.frame-silver { background-image: linear-gradient(var(--pfp-bg, var(--text)), var(--pfp-bg, var(--text))), conic-gradient(from 210deg, #f4f7fb, #8d96a3, #e6ebf1, #6b7480, #f4f7fb); box-shadow: 0 0 6px rgba(220, 230, 245, 0.3); }
+i.pfp.frame-gold { background-image: linear-gradient(var(--pfp-bg, var(--text)), var(--pfp-bg, var(--text))), conic-gradient(from 210deg, #fff1b8, #c8901f, #ffe08a, #8a5a12, #fff1b8); box-shadow: 0 0 8px rgba(255, 210, 100, 0.45); }
+i.pfp.frame-neon { background-image: linear-gradient(var(--pfp-bg, var(--text)), var(--pfp-bg, var(--text))), conic-gradient(from 0deg, #ff3da6, #19e6ff, #ff3da6); box-shadow: 0 0 10px rgba(255, 61, 166, 0.55), 0 0 16px rgba(25, 230, 255, 0.3); animation: pfp-neon 2.4s var(--ease-snap) infinite alternate; }
+.pfp img { border-radius: 50%; }
 @keyframes pfp-neon { from { opacity: 0.82; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .pfp.frame-neon { animation: none; } }

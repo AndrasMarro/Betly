@@ -20,7 +20,11 @@ export const account = $state({ user: null as null | Me, busy: false, error: '' 
 // the own picture choice (upload / card / Google) is cached so a reload renders it at once instead of flipping initial -> Google -> choice
 const PIC = 'betly-pic';
 const cachedPic = (id: string) => { try { const c = JSON.parse(localStorage.getItem(PIC) || ''); return c?.id === id ? c : null; } catch { return null; } };
-const cachePic = (u: Me) => { try { localStorage.setItem(PIC, JSON.stringify({ id: u.id, card: u.avatarCard ?? null, upload: u.upload ?? null, frame: u.frame ?? null, sc: u.showCards ?? [], sw: u.showWeapons ?? [] })); } catch {} };
+const cachePic = (u: Me) => { try { localStorage.setItem(PIC, JSON.stringify({ id: u.id, card: u.avatarCard ?? null, upload: u.upload ?? null, frame: u.frame ?? null, sc: u.showCards ?? [], sw: u.showWeapons ?? [], g: u.avatar ?? null })); } catch {} };
+/** The cached picture of the stored (non-guest) session, read synchronously: the top bar shows it before supabase-js has loaded. */
+export const bootPic: { card: string | null; upload: string | null; g: string | null } | null = (() => {
+  try { const t = JSON.parse(localStorage.getItem(TOKEN) || ''); return t?.user && !t.user.is_anonymous ? cachedPic(t.user.id) : null; } catch { return null; }
+})();
 /** Public URL of an uploaded picture (bucket `avatars`). */
 export const uploadUrl = (path: string) => `${SB_URL}/storage/v1/object/public/avatars/${path}`;
 

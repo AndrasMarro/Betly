@@ -43,6 +43,7 @@
   ];
 </script>
 
+{#if current !== 'shop'}
 <div class="split" role="tablist" aria-label={L('Bereich', 'Section')}>
   {#each SPLIT as [id, ico, de, en, sde, sen]}
     <a href="#/{last[id]}" role="tab" aria-selected={side === id} class="half {id}" class:on={side === id}>
@@ -51,6 +52,7 @@
     </a>
   {/each}
 </div>
+{/if}
 
 <nav class="cn" aria-label={L('Tresor', 'Vault')}>
   <div class="tabs" use:slider={current + side + inbox + settings.lang}>

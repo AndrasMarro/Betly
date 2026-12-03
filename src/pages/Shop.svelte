@@ -23,6 +23,7 @@
   let kind = $state<ItemKind>('theme');
   const items = $derived(catalog.filter((i) => i.kind === kind));
   const real = $derived(!!account.user && !account.user.guest);
+  const chipOf = (n: number) => [5000, 1000, 500, 100, 25, 5, 1].find((v) => n >= v) ?? 1;
   const fmt = (n: number) => n.toLocaleString(settings.lang === 'de' ? 'de-CH' : 'en-US');
 
   let confirm = $state<string | null>(null);
@@ -103,29 +104,25 @@
         <div class="cpanel it rise" style="--i:{i + (kind === 'theme' ? 3 : kind === 'cardback' ? 1 : 0)}">
           <div class="pv">{@render preview(it.kind, it.id)}</div>
           <h3 class="chead">{itemName(it.id)}</h3>
-          {#if confirm === it.id}
-            <p class="ask">{L(`Für ${fmt(it.price)} Credits kaufen?`, `Buy for ${fmt(it.price)} credits?`)}</p>
-            <div class="row"><button class="btn" disabled={busy} onclick={() => buy(it.id)}>{L('Ja', 'Yes')}</button><button class="btn ghost" disabled={busy} onclick={() => (confirm = null)}>{L('Abbrechen', 'Cancel')}</button></div>
-          {:else}
-            <div class="row">
-              {#if !owns(it.id)}
-                <span class="cprice"><CardIcon name="credits" size={16} />{fmt(it.price)}</span>
-                {#if real}<button class="btn" disabled={busy} onclick={() => (confirm = it.id)}>{L('Kaufen', 'Buy')}</button>{/if}
-              {:else}
-                <span class="own"><CardIcon name="check" size={14} /> {L('Gehört dir', 'Owned')}</span>
-                {#if eq}
-                  {#if it.kind === 'title' || it.kind === 'frame'}<button class="btn ghost" disabled={busy} onclick={() => setTC(it.kind as 'title' | 'frame', null)}>{L('Ablegen', 'Remove')}</button>
-                  {:else}<span class="own"><CardIcon name="check" size={14} /> {L('Angelegt', 'Equipped')}</span>{/if}
-                {:else}
-                  <button class="btn" disabled={busy} onclick={() => {
-                    if (it.kind === 'theme') settings.theme = themeOf(it.id) as typeof settings.theme;
-                    else if (it.kind === 'cardback') settings.cardback = SKIN[it.id as keyof typeof SKIN];
-                    else setTC(it.kind, it.id);
-                  }}>{L('Anlegen', 'Equip')}</button>
-                {/if}
+          <div class="row">
+            {#if !owns(it.id)}
+              <span class="cprice"><i class="chip" data-v={chipOf(it.price)} style="--size:20px"></i>{fmt(it.price)}</span>
+              {#if confirm === it.id}
+                <span class="acts"><button class="btn" disabled={busy} onclick={() => buy(it.id)}>{L('Ja', 'Yes')}</button><button class="btn ghost" disabled={busy} aria-label={L('Abbrechen', 'Cancel')} onclick={() => (confirm = null)}>✕</button></span>
+              {:else if real}<button class="btn" disabled={busy} onclick={() => (confirm = it.id)}>{L('Kaufen', 'Buy')}</button>{/if}
+            {:else}
+              <span class="own"><CardIcon name="check" size={14} /> {eq ? L('Angelegt', 'Equipped') : L('Besitz', 'Owned')}</span>
+              {#if !eq}
+                <button class="btn" disabled={busy} onclick={() => {
+                  if (it.kind === 'theme') settings.theme = themeOf(it.id) as typeof settings.theme;
+                  else if (it.kind === 'cardback') settings.cardback = SKIN[it.id as keyof typeof SKIN];
+                  else setTC(it.kind, it.id);
+                }}>{L('Anlegen', 'Equip')}</button>
+              {:else if it.kind === 'title' || it.kind === 'frame'}
+                <button class="btn ghost" disabled={busy} onclick={() => setTC(it.kind as 'title' | 'frame', null)}>{L('Ablegen', 'Remove')}</button>
               {/if}
-            </div>
-          {/if}
+            {/if}
+          </div>
         </div>
       {/each}
     {/key}
@@ -139,19 +136,22 @@
   .it { display: flex; flex-direction: column; gap: 10px; padding: 14px; }
   .pv { min-height: 120px; display: grid; place-items: center; border-radius: 12px; background: var(--bg-2); padding: 12px; }
   .chead { margin: 0; font-size: .95rem; }
-  .row { margin-top: auto; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-  .ask { margin: 0; font-size: .85rem; color: var(--muted); }
+  .row { margin-top: auto; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 36px; }
+  .acts { display: flex; gap: 6px; }
+  .cprice { display: inline-flex; align-items: center; gap: 7px; font-weight: 650; font-size: .85rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .own { white-space: nowrap; }
+  .btn { white-space: nowrap; }
   .sw { display: flex; width: 100%; height: 64px; border-radius: 10px; overflow: hidden; border: 1px solid var(--line-2); }
   .sw i { flex: 1; }
   .tag { display: grid; gap: 2px; padding: 8px 14px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line-2); }
   .tag em { font-style: normal; font-size: .7rem; color: var(--gold); }
-  .av { width: 64px; height: 64px; border-radius: 50%; display: grid; place-items: center; font-style: normal; font-weight: 700; font-size: 1.5rem; background: var(--surface-2); color: var(--text); }
+  .av { --pfp-bg: var(--surface-2); --s: 64px; width: 64px; height: 64px; border-radius: 50%; display: grid; place-items: center; font-style: normal; font-weight: 700; font-size: 1.5rem; background: var(--surface-2); color: var(--text); }
   .own { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line-2); font-size: .78rem; font-weight: 600; color: var(--accent); }
   .btn { border: 1px solid var(--line-2); background: var(--accent); color: var(--accent-ink); font: inherit; font-size: .82rem; font-weight: 650; padding: 7px 14px; border-radius: 11px; cursor: pointer; transition: transform .2s var(--spring-snappy), opacity .2s var(--ease-snap); }
   .btn.ghost { background: transparent; color: var(--text); }
   .btn:active { transform: scale(.96); }
   .btn:disabled { opacity: .5; cursor: default; }
   @media (hover: hover) { .btn:not(:disabled):hover { transform: translateY(-1px); } }
-  @media (max-width: 560px) { .grid { grid-template-columns: repeat(2, 1fr); gap: 10px; } .it { padding: 10px; } .pv { padding: 8px; } }
+  @media (max-width: 560px) { .btn { padding: 7px 10px; } .own { padding: 4px 8px; } .row { gap: 4px; } .grid { grid-template-columns: repeat(2, 1fr); gap: 10px; } .it { padding: 10px; } .pv { padding: 8px; } }
   @media (prefers-reduced-motion: reduce) { .btn, .btn:active, .btn:not(:disabled):hover { transition: opacity .2s; transform: none; } }
 </style>
