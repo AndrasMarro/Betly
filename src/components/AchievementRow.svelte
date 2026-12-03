@@ -1,0 +1,63 @@
+<script lang="ts">
+  import { settings } from '../lib/state.svelte';
+  import { claimAchievement, goalText, fill, progressText, type Achievement } from '../lib/achievements.svelte';
+  import { say } from '../lib/ranks.svelte';
+  import CardIcon from './CardIcon.svelte';
+
+  let { a }: { a: Achievement } = $props();
+  const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
+  let busy = $state(false);
+  const frac = $derived(fill(a));
+  async function claim() {
+    busy = true;
+    const err = await claimAchievement(a.id);
+    busy = false;
+    if (err) say(err);
+  }
+</script>
+
+<div class="row t{a.tier}" class:done={a.done} class:got={a.claimed}>
+  <svg class="medal" viewBox="0 0 24 24" width="34" height="34" aria-label={[L('Bronze', 'Bronze'), L('Silber', 'Silver'), L('Gold', 'Gold')][a.tier - 1]} role="img">
+    <path d="M7 2h4l1 6H8L7 2Zm6 0h4l-1 6h-4l1-6Z" fill="currentColor" fill-opacity=".45" />
+    <circle cx="12" cy="15" r="7" fill="currentColor" fill-opacity=".25" stroke="currentColor" stroke-width="1.6" />
+    <circle cx="12" cy="15" r="4" fill="none" stroke="currentColor" stroke-width="1.2" stroke-opacity=".7" />
+    <text x="12" y="17.4" text-anchor="middle" font-size="6.5" font-weight="700" fill="currentColor">{a.tier}</text>
+  </svg>
+  <div class="mid">
+    <b>{settings.lang === 'de' ? a.name_de : a.name_en}</b>
+    <small>{goalText(a)}</small>
+    <div class="bar" aria-hidden="true"><i style:transform="scaleX({frac})"></i></div>
+  </div>
+  <span class="num mono">{progressText(a)}</span>
+  <span class="rw" title={L('Belohnung', 'Reward')}><CardIcon name="shard" size={15} /><b class="mono">{a.reward}</b></span>
+  <span class="act">
+    {#if a.claimed}<span class="ok" aria-label={L('Abgeholt', 'Claimed')}><CardIcon name="check" size={18} /></span>
+    {:else if a.done}<button class="btn sm primary" disabled={busy} onclick={claim}>{L('Abholen', 'Claim')}</button>{/if}
+  </span>
+</div>
+
+<style>
+  .row { --m: #c0814a; display: grid; grid-template-columns: 34px 1fr auto auto 86px; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 14px; background: var(--surface-2); border: 1px solid var(--line); }
+  .t2 { --m: #b8c2cc; } .t3 { --m: #e4ae39; }
+  .row.done:not(.got) { border-color: color-mix(in srgb, var(--m) 55%, var(--line)); }
+  .medal { color: var(--m); filter: grayscale(.85) opacity(.6); }
+  .row.done .medal { filter: none; }
+  .mid { display: grid; gap: 2px; min-width: 0; }
+  .mid b { font-size: .95rem; }
+  small { color: var(--muted); font-size: .78rem; }
+  .bar { height: 5px; border-radius: 3px; background: var(--line); overflow: hidden; margin-top: 3px; }
+  .bar i { display: block; height: 100%; width: 100%; background: var(--m); transform-origin: 0 0; transition: transform .5s var(--ease-snap); }
+  .num { font-size: .78rem; color: var(--muted); }
+  .rw { display: inline-flex; align-items: center; gap: 4px; color: #a78bfa; }
+  .rw b { color: var(--text); font-size: .9rem; }
+  .act { display: flex; justify-content: flex-end; }
+  .ok { color: var(--accent); display: grid; }
+  @media (max-width: 560px) {
+    .row { grid-template-columns: 30px 1fr auto; gap: 8px 10px; }
+    .num { display: none; }
+    .act { grid-column: 2 / 4; justify-content: flex-start; }
+    .act:empty { display: none; }
+    .rw { grid-column: 3; grid-row: 1; }
+  }
+  @media (prefers-reduced-motion: reduce) { .bar i { transition: none; } }
+</style>

@@ -6,6 +6,7 @@
   import PokerSteps from './PokerSteps.svelte';
   import DrawSteps from './DrawSteps.svelte';
   import TankSteps from './TankSteps.svelte';
+  import GameAchievements from './GameAchievements.svelte';
   import { settings } from '../lib/state.svelte';
   import { t } from '../lib/i18n';
   let { id, label = true }: { id: string; label?: boolean } = $props();
@@ -18,6 +19,7 @@
   let open = $state(false), tab = $state<'steps' | 'text'>('steps');
 </script>
 
+<GameAchievements game={id} />
 {#if guide}
   <button class="btn sm howto" onclick={() => { tab = 'steps'; open = true; dlg.showModal(); }} aria-label={t('howto')}>
     <span class="q" aria-hidden="true">?</span>{#if label}<span>{t('howto')}</span>{/if}

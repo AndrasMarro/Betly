@@ -4,4 +4,5 @@ Offene Punkte, die noch nicht umgesetzt sind. Nach jedem Auftrag werden sie als 
 
 ## Offen
 - [ ] Mit Google-Konto prüfen (geht nur beim Besitzer): Begrüssung nach Google-Login, Profilbild ändern in den Einstellungen, Unsichtbar-Schalter, Showcase-Grossansicht (Esc schliesst nur sie?), Reiter Profil/Freunde, eigenes Bild hochladen, Profilbild von MB27, Online-Punkt.
-- [ ] Phase 10: Erfolge pro Spiel (Plan in `docs/plan-ranglisten-karten.md`).
+- [ ] Phase 10.2: exklusive Karte pro Spiel als Belohnung der Erfolge. Braucht die Bilder vom Besitzer (Gemini/AntiGravity, Vorgaben in `docs/karten-motive.md`); danach Karten-Serie und Vergabe einbauen.
+- [ ] Phase 10 später: Erfolge für Mehrspieler-Spiele (Jass, Durak, Poker, Schiffe …) und Panzer-Abschüsse – der Server speichert dort heute kein Ergebnis pro Partie; braucht zuerst eine Ergebnis-Aufzeichnung.

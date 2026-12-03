@@ -405,7 +405,7 @@ Parallel liefert der Nutzer die Bilder (Gemini, Vorgaben in Konzept 4.1) nach `s
 | 9.2 | `src/pages/Duel.svelte` mit `Room`, Einsatz über `openRound`/`closeRound`, Decks aus `inventory` (Server prüft den Besitz beim Rundenstart) | Browser mit zwei Profilen |
 | 9.3 | Wochen-Turniere: `tournaments (id, board, week, fee)`, `join_tournament`, Topf 70 %, Auszahlung 50/30/20 per `pg_cron` am Montag; nur geprüfte Läufe | SQL: Auszahlung genau einmal, Summe = 70 % der Startgelder |
 
-## Phase 10 (später, noch nicht bauen): Erfolge pro Spiel
+## Phase 10: Erfolge pro Spiel (10.1 und 10.3 in v3.18.0; 10.2 wartet auf die Kartenbilder, Mehrspieler-Erfolge brauchen erst eine Ergebnis-Aufzeichnung)
 
 Ziel: Jeder soll auch andere Spiele ausprobieren. Jedes Spiel bekommt einige Erfolge, z. B. 100 Panzer zerstören in Pappkameraden, 3 Siege nacheinander im Jass, 2 Siege nacheinander im Blackjack.
 

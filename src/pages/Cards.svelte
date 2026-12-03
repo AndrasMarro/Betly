@@ -9,6 +9,7 @@
     armory: () => import('./Armory.svelte'),
     arsenal: () => import('./Armory.svelte'),
     showroom: () => import('./Showroom.svelte'),
+    achievements: () => import('./Achievements.svelte'),
     shop: () => import('./Shop.svelte'),
     'cards-guide': () => import('./CardGuide.svelte'),
   };
@@ -28,6 +29,7 @@
   import { settings } from '../lib/state.svelte';
   import { account } from '../lib/account.svelte';
   import { loadSupplies } from '../lib/market.svelte';
+  import { loadAchievements } from '../lib/achievements.svelte';
   import { loadTrades } from '../lib/trades.svelte';
   import CardNav from '../components/CardNav.svelte';
   import SupplyBar from '../components/SupplyBar.svelte';
@@ -39,7 +41,7 @@
   $effect(() => { load(page); });
   // warm the other tabs while idle
   $effect(() => { const t = setTimeout(() => CARD_ROUTES.forEach(load), 800); return () => clearTimeout(t); });
-  $effect(() => { if (account.user) { loadSupplies(); loadTrades(); } });
+  $effect(() => { if (account.user) { loadSupplies(); loadTrades(); loadAchievements(); } });
   const C = $derived(mods.get(page));
 
   const SUB: Record<string, [string, string]> = {
@@ -51,6 +53,7 @@
     armory: ['Kiste wählen, Schlüssel kaufen, aufschliessen', 'Pick a crate, buy a key, unlock it'],
     arsenal: ['Deine Waffen, zerlegen und herstellen', 'Your weapons, break down and craft'],
     showroom: ['Deine Stücke gross ansehen', 'View your pieces up close'],
+    achievements: ['Erfolge in allen Spielen sammeln', 'Collect achievements in every game'],
     shop: ['Themes, Kartenrücken, Titel, Rahmen', 'Themes, card backs, titles, frames'],
     'cards-guide': ['So funktionieren Karten', 'How cards work'],
   };

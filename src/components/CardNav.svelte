@@ -14,6 +14,7 @@
 <script lang="ts">
   import { settings } from '../lib/state.svelte';
   import { trades } from '../lib/trades.svelte';
+  import { claimable } from '../lib/achievements.svelte';
   import { slider } from '../lib/slider';
   import CardIcon, { type IconName } from './CardIcon.svelte';
 
@@ -28,6 +29,7 @@
     armory: ['weapon', 'Kisten öffnen', 'Open crates', 'Kisten', 'Crates'],
     arsenal: ['album', 'Arsenal', 'Arsenal', 'Arsenal', 'Arsenal'],
     showroom: ['showroom', 'Showroom', 'Showroom', 'Show', 'Show'],
+    achievements: ['trophy', 'Erfolge', 'Achievements', 'Erfolge', 'Awards'],
     shop: ['gift', 'Laden', 'Shop', 'Laden', 'Shop'],
     'cards-guide': ['guide', 'Anleitung', 'Guide', 'Hilfe', 'Guide'],
   };
@@ -57,12 +59,13 @@
 <nav class="cn" aria-label={L('Tresor', 'Vault')}>
   <div class="tabs" use:slider={current + side + inbox + settings.lang}>
     <i class="ind" aria-hidden="true"></i>
-    {#each [...SIDES[side], 'showroom', 'shop', 'cards-guide'] as id (id)}
+    {#each [...SIDES[side], 'showroom', 'achievements', 'shop', 'cards-guide'] as id (id)}
       {@const [ico, de, en, sde, sen] = T[id]}
-      <a href="#/{id}" class:on={current === id} class:aux={id === 'shop'} aria-current={current === id ? 'page' : undefined}>
+      <a href="#/{id}" class:on={current === id} class:aux={id === 'achievements'} aria-current={current === id ? 'page' : undefined}>
         <CardIcon name={ico} size={18} />
         <span class="full">{L(de, en)}</span><span class="short">{L(sde, sen)}</span>
         {#if id === 'trades' && inbox}<span class="mk">{inbox}</span>{/if}
+        {#if id === 'achievements' && claimable()}<span class="dot" aria-label={L('Abholbar', 'Claimable')}></span>{/if}
       </a>
     {/each}
   </div>
@@ -92,6 +95,7 @@
   .ind { position: absolute; left: 0; bottom: 0; width: 1px; height: 3px; border-radius: 3px 3px 0 0; background: var(--accent); transform-origin: 0 0; transform: translateX(var(--x, 0px)) scaleX(var(--w, 0)); pointer-events: none; }
   .tabs:global([data-ready]) .ind { transition: transform .5s var(--spring-smooth); }
   .short { display: none; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
   .mk { background: var(--accent); color: var(--accent-ink); font-size: .72rem; font-weight: 700; padding: 1px 7px; border-radius: 999px; }
   @media (hover: hover) { .tabs a:not(.on):hover { color: var(--text); } }
   @media (max-width: 760px) { .tabs a { padding: 10px 11px 12px; gap: 6px; } }

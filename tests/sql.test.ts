@@ -1484,4 +1484,92 @@ async function best(db: PGlite, uid: string, score: number) {
   for (const f of [`ping()`, `set_showcase('{}', '{}')`, `set_upload(null)`, `my_profile()`]) await assert.rejects(call(null, `select * from public.${f}`), /permission denied/, f);
 }
 
+// ---------- 020 achievements ----------
+{
+  const db = await fresh(true); const a = await user(db), b = await user(db), g = await user(db, { anon: true });
+  const call = (uid: string | null, sql: string, args: unknown[] = []) => as(db, uid, () => db.query(sql, args));
+  type Ach = { id: string; progress: number; done: boolean; claimed: boolean; reward: number };
+  const mine = async (uid: string) => ((await call(uid, `select * from public.my_achievements()`)).rows as Ach[]);
+  const get = async (uid: string, id: string) => (await mine(uid)).find((x) => x.id === id)!;
+  const led = (uid: string, game: string, rows: [string, number][]) => db.query(
+    `insert into public.ledger (user_id, delta, reason, game) select $1, d, r, $2 from unnest($3::text[], $4::numeric[]) with ordinality t (r, d, o) order by o`,
+    [uid, game, rows.map((r) => r[0]), rows.map((r) => r[1])]);
+  const shards = async (uid: string) => ((await one<{ amount: number }>(db, `select amount from public.dust where user_id = $1`, [uid]))?.amount ?? 0);
+
+  // data: tiers, rewards, readable by everyone
+  assert.equal((await as(db, null, () => q(db, `select id from public.achievements where id = 'slots-rounds-1'`))).length, 1);
+  assert.equal((await one<{ n: number }>(db, `select count(*)::int n from public.achievements where kind = 'rounds' and game = 'lotto'`)).n, 0);
+  await assert.rejects(call(a, `insert into public.achievements (id, game, goal, tier, reward, name_de, name_en) values ('x', 'slots', 1, 1, 1, 'x', 'x')`), /permission denied/);
+
+  // rounds counts own stakes of that game only
+  await led(a, 'slots', [['stake', -10], ['payout', 5], ['stake', -10]]);
+  await led(a, 'dice', [['stake', -10]]);
+  await led(b, 'slots', [['stake', -10]]);
+  assert.equal((await get(a, 'slots-rounds-1')).progress, 2);
+  assert.equal((await get(b, 'slots-rounds-1')).progress, 1);
+  await assert.rejects(call(a, `select public.claim_achievement('slots-rounds-1')`), /notyet/);
+  await assert.rejects(call(a, `select public.claim_achievement('nope')`), /id/);
+
+  // streak: a stake wins when its payouts reach 1.5x it; a loss (also a payout equal to the stake) breaks the run
+  await led(a, 'coinflip', [['stake', -10], ['payout', 20], ['stake', -10], ['payout', 20], ['stake', -10], ['stake', -10], ['payout', 10],
+    ['stake', -10], ['payout', 15], ['payout', 15], ['stake', -10], ['payout', 20], ['stake', -10], ['payout', 20]]);
+  assert.equal((await get(a, 'coinflip-streak-3')).progress, 3); // stakes 5-6-7 win (two payouts of one stake add up); 1-2 is a shorter run, 3-4 lose (a payout equal to the stake is a loss)
+  assert.equal((await get(a, 'coinflip-streak-3')).done, true);
+  assert.equal((await get(a, 'coinflip-streak-5')).done, false);
+  assert.equal((await get(b, 'coinflip-streak-3')).progress, 0);
+  // near-certain tiny wins (cash out at 1.2x) do not count: a win needs at least 1.5x the stake
+  await led(b, 'mines', Array.from({ length: 6 }, () => [['stake', -10], ['payout', 12]] as [string, number][]).flat());
+  assert.equal((await get(b, 'mines-streak-3')).progress, 0);
+  await led(b, 'mines', [['stake', -10], ['payout', 15], ['stake', -10], ['payout', 15], ['stake', -10], ['payout', 15]]);
+  assert.equal((await get(b, 'mines-streak-3')).progress, 3);
+  assert.equal((await one<{ n: number }>(db, `select count(*)::int n from public.achievements where id like 'blackjack-streak-%'`)).n, 0);
+
+  // claim pays once, shards rise by the reward
+  const r1 = (await call(a, `select public.claim_achievement('coinflip-streak-3') r`)).rows[0] as { r: { id: string; reward: number; shards: number } };
+  assert.deepEqual(r1.r, { id: 'coinflip-streak-3', reward: 30, shards: 30 });
+  await assert.rejects(call(a, `select public.claim_achievement('coinflip-streak-3')`), /claimed/);
+  assert.equal(await shards(a), 30);
+  assert.equal((await get(a, 'coinflip-streak-3')).claimed, true);
+  assert.equal((await get(b, 'coinflip-streak-3')).claimed, false);
+
+  // two claims at once: one pays, the other fails
+  await led(a, 'dice', Array.from({ length: 9 }, () => ['stake', -1] as [string, number])); // 10 stakes in dice
+  const both = await Promise.allSettled([call(a, `select public.claim_achievement('dice-rounds-1')`), call(a, `select public.claim_achievement('dice-rounds-1')`)]);
+  assert.equal(both.filter((x) => x.status === 'fulfilled').length, 1);
+  assert.equal(await shards(a), 45);
+  assert.equal((await one<{ n: number }>(db, `select count(*)::int n from public.achievement_claims where user_id = $1 and id = 'dice-rounds-1'`, [a])).n, 1);
+
+  // score: verified best only; desc needs >=, asc (secs) needs <=
+  const board = async (id: string, uid: string, sc: number) => {
+    const run = (await db.query<{ id: string }>(`insert into public.runs (user_id, board, seed, version, finished_at, score, status) values ($1, $2, 1, 'x', now(), $3, 'verified') returning id`, [uid, id, sc])).rows[0].id;
+    await db.query(`insert into public.best_scores (board, period, user_id, score, run_id, achieved_at) values ($1, 'all', $2, $3, $4, now())`, [id, uid, sc, run]);
+  };
+  await board('tanks-campaign', a, 15); await board('ms-medium', a, 200);
+  assert.deepEqual([(await get(a, 'tanks-campaign-score-1')).done, (await get(a, 'tanks-campaign-score-2')).done, (await get(a, 'tanks-campaign-score-3')).done], [true, true, false]);
+  assert.equal((await get(a, 'tanks-campaign-score-2')).progress, 15);
+  assert.deepEqual([(await get(a, 'ms-medium-score-1')).done, (await get(a, 'ms-medium-score-2')).done], [true, false]);
+  assert.equal((await get(b, 'ms-medium-score-1')).done, false); // no run = not done, even for asc boards
+  await call(a, `select public.claim_achievement('tanks-campaign-score-2')`);
+  assert.equal(await shards(a), 245);
+  await assert.rejects(call(b, `select public.claim_achievement('tanks-campaign-score-1')`), /notyet/);
+
+  // guests may play along
+  await led(g, 'hop', [['stake', -10]]);
+  assert.equal((await get(g, 'hop-rounds-1')).progress, 1);
+
+  // no direct access, anon and strangers
+  await assert.rejects(call(b, `insert into public.achievement_claims (user_id, id) values ($1, 'slots-rounds-1')`, [b]), /permission denied/);
+  await assert.rejects(call(a, `select * from public.achievement_claims`), /permission denied/);
+  await assert.rejects(call(b, `delete from public.achievement_claims`), /permission denied/);
+  await assert.rejects(call(null, `select * from public.my_achievements()`), /permission denied/);
+  await assert.rejects(call(null, `select public.claim_achievement('slots-rounds-1')`), /permission denied/);
+  await assert.rejects(call(a, `select public.ach_progress($1, null)`, [a]), /permission denied/);
+  assert.equal(await shards(b), 0);
+  // re-running the migration changes nothing
+  const before = (await one<{ n: number }>(db, `select count(*)::int n from public.achievements`)).n;
+  await db.exec(readFileSync(new URL('020_achievements.sql', dir), 'utf8'));
+  assert.equal((await one<{ n: number }>(db, `select count(*)::int n from public.achievements`)).n, before);
+  assert.equal((await get(a, 'coinflip-streak-3')).claimed, true);
+}
+
 console.log('sql checks passed');
