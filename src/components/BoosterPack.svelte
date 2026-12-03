@@ -9,9 +9,9 @@
   // tear (0..1): the top seal peels off from the left, driven by PackOpening; tearing = finger is down (no easing);
   // fall = peeled strip flies off; drop = the empty pouch sinks away
   let { variant, price = '', width = 150, play = false, tilt = false, tear = 0, tearing = false, fall = false, drop = false }:
-    { variant: 'basis' | 'sammler'; price?: string; width?: number; play?: boolean; tilt?: boolean; tear?: number; tearing?: boolean; fall?: boolean; drop?: boolean } = $props();
+    { variant: 'basis' | 'sammler' | 'soon'; price?: string; width?: number; play?: boolean; tilt?: boolean; tear?: number; tearing?: boolean; fall?: boolean; drop?: boolean } = $props();
 
-  const sam = $derived(variant === 'sammler');
+  const sam = $derived(variant === 'sammler'), soon = $derived(variant === 'soon');
   const img = $derived(ART[sam ? 'tank-fog' : 'tank-hunter']);
   const N = 24, TEAR = 15; // crimp teeth, tear line in %
   const zig = (y0: number, amp: number, n: number, rev = false) => {
@@ -25,17 +25,17 @@
 {#snippet face()}
   <div class="foil"></div>
   <div class="crimp top"></div><div class="crimp bot"></div>
-  <div class="win"><i class="tape a"></i><i class="tape b"></i><img src={img} alt="" /></div>
+  <div class="win"><i class="tape a"></i><i class="tape b"></i>{#if soon}<span class="q" aria-hidden="true">?</span>{:else}<img src={img} alt="" />{/if}</div>
   {#if price}<div class="price">{price}</div>{/if}
   <div class="label">
-    <b>{sam ? L('Sammler', 'Collector') : L('Basis', 'Basic')}</b>
-    <small>{L('Serie', 'Series')} 1 · {L('Eröffnungsnacht', 'Opening Night')}</small>
+    <b>{soon ? '???' : sam ? L('Sammler', 'Collector') : L('Basis', 'Basic')}</b>
+    <small>{soon ? L('Kommt bald', 'Coming soon') : `${L('Serie', 'Series')} 1 · ${L('Eröffnungsnacht', 'Opening Night')}`}</small>
     <em>5 {L('Karten', 'Cards')}</em>
   </div>
   <div class="gloss"></div>
 {/snippet}
 
-<div class="bp" class:sam class:play class:tilt style="--w:{width}px">
+<div class="bp" class:sam class:soon class:play class:tilt style="--w:{width}px">
   <div class="layer body" class:drop style:clip-path={bodyClip}>{@render face()}</div>
   {#if tear > 0 || fall}
     <div class="cut" class:drag={tearing} style:clip-path="inset(0 0 0 {(tear * 100).toFixed(2)}%)"><div class="layer" style:clip-path={stripClip}>{@render face()}</div></div>
@@ -49,6 +49,9 @@
 <style>
   .bp { position: relative; width: var(--w); aspect-ratio: 2/3; container-type: inline-size; transition: transform .25s ease-out; filter: drop-shadow(0 2cqw 3cqw #0008);
     --f1: #8a9a4c; --f2: #4a5629; --f3: #232a16; --ink: #f4eecb; --acc: #e7d792; font-family: 'Trebuchet MS', system-ui, sans-serif; }
+  .bp.soon { --f1: #2a2d33; --f2: #15171b; --f3: #08090b; --ink: #c9ced6; --acc: #8b93a0; filter: saturate(.4); }
+  .soon .win { display: grid; place-items: center; border-color: #5b616b; background: repeating-linear-gradient(-45deg, #1b1d22 0 6cqw, #22252b 6cqw 12cqw); }
+  .q { font: 900 40cqw/1 system-ui, sans-serif; color: #c9ced6; text-shadow: 0 0 6cqw #fff3, 1cqw 1cqw 0 #0008; }
   .bp.sam { --f1: #3a3326; --f2: #14110a; --f3: #050403; --ink: #f6dd93; --acc: #d8ad45; }
   .bp.tilt:hover { transform: perspective(700px) rotateY(-9deg) rotateX(5deg) translateY(-1.5%); }
   .layer { position: absolute; inset: 0; overflow: hidden; }

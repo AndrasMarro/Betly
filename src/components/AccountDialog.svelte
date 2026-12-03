@@ -142,7 +142,8 @@
 
 <style>
   dialog.ad { width: min(560px, 94vw); max-height: min(92dvh, 900px); }
-  .dlg { display: grid; gap: 18px; padding: 28px; min-height: 520px; align-content: start; }
+  .dlg { padding: 28px; min-height: 520px; }
+  .view { display: grid; gap: 18px; align-content: start; }
   header { display: flex; justify-content: space-between; align-items: center; }
   h2 { margin: 0; font-size: 1.6rem; letter-spacing: -0.03em; }
   h3 { margin: 0; font-size: 0.78rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
@@ -164,7 +165,7 @@
   .flash { position: absolute; left: 0; bottom: calc(100% - 2px); pointer-events: none; font-size: 0.74rem; padding: 3px 10px; border-radius: 999px; background: var(--text); color: var(--bg); white-space: nowrap; animation: tip 0.25s var(--ease-snap) both; }
   @keyframes tip { from { opacity: 0; transform: translateY(4px); } }
   .share { flex: none; }
-  .tabs { position: relative; display: grid; grid-template-columns: 1fr 1fr; margin-top: -6px; padding: 3px; border-radius: 14px; border: 1px solid var(--line); background: var(--bg-2); }
+  .tabs { position: relative; display: grid; grid-template-columns: 1fr 1fr; padding: 3px; border-radius: 14px; border: 1px solid var(--line); background: var(--bg-2); }
   .tabs .ind { position: absolute; left: 3px; top: 3px; bottom: 3px; width: calc(50% - 3px); border-radius: 11px; background: var(--surface-2); box-shadow: 0 0 0 1px var(--line-2) inset; transition: transform .45s var(--spring-snappy); pointer-events: none; }
   .tabs[data-tab='friends'] .ind { transform: translateX(100%); }
   .tabs button { position: relative; z-index: 1; border: 0; background: transparent; color: var(--muted); font: inherit; font-size: .88rem; font-weight: 600; min-height: 40px; border-radius: 11px; cursor: pointer; transition: color .2s var(--ease-snap); }
@@ -181,6 +182,6 @@
   .fld input { flex: 1; min-width: 0; min-height: 40px; padding: 0; border: 0; background: none; outline: 0; }
   .lnk { justify-self: start; border: 0; background: none; padding: 8px 0; min-height: 44px; color: var(--accent); font: inherit; font-size: .88rem; font-weight: 600; cursor: pointer; }
   @media (hover: hover) { .lnk:hover { text-decoration: underline; } }
-  @media (max-width: 560px) { .dlg { padding: 20px 16px; gap: 14px; min-height: 0; } .sec { padding: 12px; } .tag { font-size: 1.15rem; } }
+  @media (max-width: 560px) { .dlg { padding: 20px 16px; min-height: 0; } .view { gap: 14px; } .sec { padding: 12px; } .tag { font-size: 1.15rem; } }
   @media (prefers-reduced-motion: reduce) { .nform, .tagb, .flash { animation: none; transition: none; } .tabs .ind { transition: none; } }
 </style>

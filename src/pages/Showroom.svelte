@@ -44,7 +44,7 @@
   const counts = $derived(names.map((_, r) => items.filter((i) => i.rank === r).length));
   const cardDef = $derived(kind === 'cards' && cur ? CARD_SET_1.find((d) => d.id === cur.id) : undefined);
   const cw = $derived(Math.round(Math.min(340, innerWidth * 0.7)));
-  const ww = $derived(Math.round(Math.min(480, innerWidth * 0.8)));
+  const ww = $derived(Math.round(Math.min(360, innerWidth * 0.66))); // smaller than the 768 px source: stays sharp
 
   const go = (d: number) => { if (shown.length) sel = shown[(idx + d + shown.length) % shown.length].id; };
   function key(e: KeyboardEvent) {
@@ -157,7 +157,7 @@
       </div>
 
       {#if cur}
-        <div class="room" style:--c={colors[cur.rank]} style:--ref="{Math.round((cardDef ? cw * 1.4 : ww * 0.8) * 0.5)}px">
+        <div class="room" style:--c={colors[cur.rank]} style:--ref="{Math.round((cardDef ? cw * 1.4 : ww * 0.625) * 0.5)}px">
           <div class="spot" aria-hidden="true"></div>
           <button class="arr l" onclick={() => go(-1)} aria-label={L('Vorheriges', 'Previous')}>‹</button>
           <button class="arr r" onclick={() => go(1)} aria-label={L('Nächstes', 'Next')}>›</button>
@@ -203,7 +203,7 @@
   .fchip:active { transform: scale(.96); }
   @media (hover: hover) { .fchip:hover { color: var(--text); } }
 
-  .room { position: relative; width: 100%; height: calc(var(--ref, 60px) * 3 + 76px); box-sizing: border-box; display: grid; place-items: center; padding: 32px 0 calc(var(--ref, 60px) + 44px); border-radius: 20px; overflow: hidden; background: #07080b; isolation: isolate; }
+  .room { --low: calc(var(--ref, 60px) * .5 + 40px); position: relative; width: 100%; height: calc(var(--ref, 60px) * 2 + var(--low) + 40px); box-sizing: border-box; display: grid; place-items: center; padding: 40px 0 var(--low); border-radius: 20px; overflow: hidden; background: #07080b; isolation: isolate; }
   .spot { position: absolute; inset: 0; z-index: -1; background: radial-gradient(ellipse 55% 60% at 50% 42%, color-mix(in srgb, var(--c) 38%, transparent), transparent 70%), radial-gradient(ellipse 80% 30% at 50% 100%, color-mix(in srgb, var(--c) 18%, transparent), transparent 70%); transition: background .4s var(--ease-snap); }
   .piece { position: relative; display: grid; justify-items: center; animation: pin .5s var(--spring-snappy) backwards; }
   .piece::after { content: ''; position: absolute; left: 8%; right: 8%; bottom: -10px; height: 18px; border-radius: 50%; background: radial-gradient(ellipse, rgba(0, 0, 0, .75), transparent 70%); filter: blur(3px); pointer-events: none; }
@@ -214,7 +214,7 @@
   .wimg { display: block; max-width: 100%; height: auto; image-rendering: auto; }
   .float { animation: bob 5s ease-in-out infinite; }
   @keyframes bob { 50% { transform: translateY(-8px); } }
-  .plinth { position: absolute; left: 50%; bottom: 22px; width: min(420px, 80%); height: 26px; transform: translateX(-50%); border-radius: 50%; background: radial-gradient(ellipse, color-mix(in srgb, var(--c) 45%, transparent), transparent 70%); pointer-events: none; }
+  .plinth { position: absolute; left: 50%; bottom: calc(var(--low) - 16px); width: min(420px, 80%); height: 26px; transform: translateX(-50%); border-radius: 50%; background: radial-gradient(ellipse, color-mix(in srgb, var(--c) 45%, transparent), transparent 70%); pointer-events: none; }
   .arr { position: absolute; top: 50%; z-index: 2; width: 42px; height: 42px; margin-top: -21px; border-radius: 50%; border: 1px solid var(--line-2); background: color-mix(in srgb, var(--bg-2) 80%, transparent); color: var(--text); font-size: 1.5rem; line-height: 1; cursor: pointer; transition: transform .2s var(--ease-snap), background-color .2s var(--ease-snap); }
   .arr.l { left: 10px; } .arr.r { right: 10px; }
   .arr:active { transform: scale(.92); }

@@ -87,6 +87,10 @@
                 <span class="pn">{packName(p.id)}</span>
               </button>
             {/each}
+            <div class="pack soon" aria-label={L('Neues Pack, kommt bald', 'New pack, coming soon')}>
+              <BoosterPack variant="soon" width={innerWidth <= 560 ? 120 : innerWidth < 960 ? 150 : 165} />
+              <span class="pn">{L('Bald', 'Soon')}</span>
+            </div>
           </div>
           {#key pack}<p class="blurb"><b>{packName(sel.id)}</b> · {L(sel.blurb[0], sel.blurb[1])}</p>{/key}
 
@@ -207,7 +211,8 @@
   .pack:active { transform: scale(.98); }
   .pn { font-weight: 650; font-size: .92rem; color: var(--muted); }
   .pack.on .pn { color: var(--text); }
-  @media (hover: hover) { .pack:hover { transform: translateY(-4px); } }
+  .pack.soon { cursor: default; opacity: .75; }
+  @media (hover: hover) { .pack:not(.soon):hover { transform: translateY(-4px); } }
 
   .r-common { --rc: #b98d55; } .r-uncommon { --rc: #4fa36b; } .r-holo { --rc: #4da3ff; } .r-ultra { --rc: #b06cff; } .r-gold { --rc: #f0b429; }
   .odds { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }

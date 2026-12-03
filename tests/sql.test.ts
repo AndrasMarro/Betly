@@ -1601,4 +1601,28 @@ async function best(db: PGlite, uid: string, score: number) {
   await assert.rejects(call(a, `select public.ach_progress($1, a) from public.achievements a limit 1`, [a]), /permission denied/);
 }
 
+// ---------- 022 wonder pick cost ----------
+{
+  const db = await fresh(true); const a = await user(db), b = await user(db);
+  const call = (uid: string | null, sql: string, args: unknown[] = []) => as(db, uid, () => db.query(sql, args));
+  const ids = async (r: number) => (await db.query(`select id from public.cards where series = 1 and rarity = $1 order by id limit 4`, [r])).rows.map((x) => (x as { id: string }).id);
+  const [c0, c2, c3, c4] = [await ids(0), await ids(2), await ids(3), await ids(4)];
+  const offer = async (u: string, n: number, cs: string[]) => (await db.query(`insert into public.lucky_picks (user_id, cards, day, n) values ($1, $2, public.card_day(), $3) returning id`, [u, cs, n])).rows[0] as { id: string };
+  const energy = async (u: string, e: number) => { await call(u, `select * from public.my_supplies()`); await db.query(`update public.dust set energy = $2 where user_id = $1`, [u, e]); };
+  const pick = async (u: string, id: string) => (await call(u, `select public.lucky_pick($1, gen_random_uuid()) r`, [id])).rows[0].r as { energy: number; cost: number };
+  const holo = await offer(a, 1, [...c0.slice(0, 4), c2[0]]), full = await offer(a, 2, [...c0.slice(0, 3), c2[0], c3[0]]), gold = await offer(a, 3, [...c0.slice(0, 4), c4[0]]);
+  // gold costs 3: with 2 energy refused and nothing booked
+  await energy(a, 2);
+  await assert.rejects(pick(a, gold.id), /energy/);
+  assert.equal((await db.query(`select picked from public.lucky_picks where id = $1`, [gold.id])).rows[0].picked, null);
+  // full-art costs 2, holo 1
+  const r2 = await pick(a, full.id); assert.deepEqual([r2.cost, r2.energy], [2, 0]);
+  await energy(a, 3);
+  const r1 = await pick(a, holo.id); assert.deepEqual([r1.cost, r1.energy], [1, 2]);
+  await energy(a, 3);
+  const r3 = await pick(a, gold.id); assert.deepEqual([r3.cost, r3.energy], [3, 0]);
+  // the cost helper is internal
+  await assert.rejects(call(b, `select public.lucky_cost('{}')`), /permission denied/);
+}
+
 console.log('sql checks passed');

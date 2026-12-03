@@ -40,6 +40,8 @@
   $effect(() => { if (account.user) { loadSupplies(); loadLucky(); } });
   const cards = $derived(phase === 'reveal' ? shown : (active?.cards ?? []));
   const rar = (id: string) => RK.indexOf(DEF[id].rarity);
+  /** Energy per pick, same rule as lucky_cost on the server: Holo 1, Full-Art 2, Gold 3. */
+  const cost = (cs: string[]) => Math.max(1, Math.min(3, Math.max(0, ...cs.map(rar)) - 1));
   const offers = $derived([...lucky.list].sort((a, b) => a.n - b.n));
   const energy = $derived(supplies.v?.energy ?? 0);
   const nextIn = $derived.by(() => {
@@ -55,11 +57,11 @@
   });
 
   function open(o: Lucky) {
-    if (busy || o.picked || energy < 1) return;
+    if (busy || o.picked || energy < cost(o.cards)) return;
     activeId = o.id; phase = 'show'; won = null; chosen = -1; up = up.map(() => true);
   }
   async function mix() {
-    if (busy || !active || active.picked || energy < 1) return;
+    if (busy || !active || active.picked || energy < cost(active.cards)) return;
     busy = true;
     before = [...active.cards];
     up = up.map(() => false);
@@ -112,7 +114,7 @@
         {#if supplies.v && energy < 3}<span class="nxt"><CardIcon name="clock" size={15} />{L('nächste Energie in', 'next energy in')} <b class="mono">{nextIn}</b></span>{/if}
         <span class="nxt"><CardIcon name="clock" size={15} />{L('Neue Angebote in', 'New offers in')} <b class="mono">{toMidnight}</b></span>
       </div>
-      <p class="hint">{L('Vier Angebote mit je fünf offenen Karten. Ein Griff kostet 1 Energie: Die Karten werden gemischt, du tippst eine an.', 'Four offers with five open cards each. A pick costs 1 energy: the cards get shuffled, then you tap one.')}</p>
+      <p class="hint">{L('Vier Angebote mit je fünf offenen Karten. Ein Griff kostet 1 Energie, mit einer Full-Art 2 und mit einer Gold-Karte 3. Die Karten werden gemischt, du tippst eine an.', 'Four offers with five open cards each. A pick costs 1 energy, 2 with a Full-Art and 3 with a Gold card. The cards get shuffled, then you tap one.')}</p>
       {#if energy < 1}<p class="hint">{L('Hol dir Energie über die', 'Get energy from the')} <a href="#/packs">{L('Tagesaufgaben', 'daily quests')}</a>.</p>{/if}
     </div>
 
@@ -131,7 +133,11 @@
               {/each}
             </div>
             {#if !o.picked}
-              <button class="btn primary mixbtn" onclick={() => open(o)} disabled={busy || energy < 1}><CardIcon name="energy" size={20} />{L('Griff (1 Energie)', 'Pick (1 energy)')}</button>
+              {@const k = cost(o.cards)}
+              <button class="grab" style="--rc:{RC[Math.max(...o.cards.map(rar))]}" onclick={() => open(o)} disabled={busy || energy < k} aria-label={L(`Greifen, ${k} Energie`, `Pick, ${k} energy`)}>
+                <span>{energy < k ? L('Zu wenig Energie', 'Not enough energy') : L('Greifen', 'Pick')}</span>
+                <span class="cost" aria-hidden="true">{#each Array(k) as _, j (j)}<CardIcon name="energy" size={15} />{/each}</span>
+              </button>
             {/if}
           </div>
         {/each}
@@ -158,7 +164,7 @@
     {/if}
     <div class="ctl">
       {#if phase === 'show'}
-        <button class="btn primary mixbtn" onclick={mix} disabled={busy || energy < 1 || !!active.picked}><CardIcon name="energy" size={20} />{L('Mischen · 1', 'Shuffle · 1')}</button>
+        <button class="btn primary mixbtn" onclick={mix} disabled={busy || energy < cost(active.cards) || !!active.picked}><CardIcon name="energy" size={20} />{L('Mischen', 'Shuffle')} · {cost(active.cards)}</button>
         <button class="btn" onclick={again} disabled={busy}>{L('Zurück', 'Back')}</button>
       {:else if phase === 'choose'}
         <span class="hint">{L('Tippe eine Karte an.', 'Tap a card.')}</span>
@@ -195,6 +201,14 @@
   .nxt { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: .85rem; }
   .mixbtn { display: inline-flex; align-items: center; gap: 8px; min-height: 52px; padding: 12px 28px; font-size: 1.1rem; font-weight: 800; transition: transform .2s var(--ease-snap), opacity .2s var(--ease-snap); }
   .mixbtn:active:not(:disabled) { transform: scale(.97); }
+  .grab { display: inline-flex; align-items: center; gap: 12px; min-height: 44px; padding: 5px 6px 5px 20px; border-radius: 999px; font: inherit; font-weight: 700; font-size: .95rem; color: var(--text); cursor: pointer;
+    border: 1px solid color-mix(in srgb, var(--rc) 55%, var(--line-2)); background: linear-gradient(180deg, color-mix(in srgb, var(--rc) 16%, var(--surface-2)), var(--surface)); box-shadow: 0 6px 16px -8px color-mix(in srgb, var(--rc) 70%, transparent);
+    transition: transform .3s var(--spring-snappy), box-shadow .2s var(--ease-snap); }
+  .grab .cost { display: inline-flex; align-items: center; gap: 1px; padding: 6px 10px; border-radius: 999px; background: #0007; color: #ffd24a; }
+  .grab:active:not(:disabled) { transform: scale(.96); }
+  .grab:disabled { cursor: not-allowed; color: var(--muted); border-color: var(--line); background: var(--surface); box-shadow: none; }
+  .grab:disabled .cost { color: #ffd24a77; }
+  @media (hover: hover) { .grab:hover:not(:disabled) { transform: translateY(-2px); box-shadow: 0 10px 22px -8px color-mix(in srgb, var(--rc) 80%, transparent); } }
   .mixbtn :global(svg) { color: #ffd24a; }
   .rchip { display: inline-flex; align-items: center; gap: 5px; padding: 4px 12px; border-radius: 999px; font-size: .8rem; font-weight: 800; color: var(--rc, var(--text)); border: 1px solid var(--rc, var(--line-2)); background: color-mix(in srgb, var(--rc, #888) 14%, transparent); }
   .rchip.new { --rc: #ffd24a; }
@@ -223,7 +237,7 @@
   .ctl { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; align-items: center; margin-top: 16px; }
   .ctl .hint { margin: 0; }
   @media (prefers-reduced-motion: reduce) {
-    .mixbtn, .pips i { transition: none; }
+    .mixbtn, .grab, .pips i { transition: none; }
     .face, .slot, .flip, .mc { transition: none; }
     .mixing .slot { animation: none; }
   }

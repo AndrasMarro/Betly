@@ -78,11 +78,11 @@
   .fc { position: relative; z-index: var(--z); margin: 0 -14px; padding: 0; border: 0; background: none; line-height: 0; border-radius: 10px; cursor: pointer; transform: translateY(var(--y)) rotate(var(--r)); transform-origin: 50% 120%; transition: transform .35s var(--spring-snappy); filter: drop-shadow(0 8px 10px rgb(0 0 0 / .35)) drop-shadow(0 0 8px color-mix(in srgb, var(--rc) 45%, transparent)); }
   .fc:active { transform: translateY(calc(var(--y) - 4px)) rotate(var(--r)) scale(.97); }
   .wp { display: flex; justify-content: center; gap: 14px; flex-wrap: wrap; }
-  .ped { position: relative; display: grid; justify-items: center; gap: 2px; width: 104px; padding: 4px 0 0; border: 0; background: none; color: var(--text); font: inherit; cursor: pointer; transition: transform .3s var(--spring-snappy); }
+  .ped { position: relative; display: grid; justify-items: center; gap: 2px; width: 104px; padding: 10px 0 0; border: 0; background: none; color: var(--text); font: inherit; cursor: pointer; transition: transform .3s var(--spring-snappy); }
   .ped:active { transform: scale(.96); }
-  .glow { position: absolute; left: 50%; top: 4px; width: 100px; height: 76px; margin-left: -50px; border-radius: 50%; background: radial-gradient(closest-side, color-mix(in srgb, var(--rc) 55%, transparent), transparent); pointer-events: none; }
-  .ped img { position: relative; width: 84px; height: 76px; object-fit: contain; filter: drop-shadow(0 6px 6px rgb(0 0 0 / .4)); }
-  .base { width: 80px; height: 12px; margin-top: -8px; border-radius: 50%; background: radial-gradient(ellipse at 50% 30%, color-mix(in srgb, var(--rc) 80%, #fff 10%), color-mix(in srgb, var(--rc) 25%, #000) 70%); box-shadow: 0 0 14px color-mix(in srgb, var(--rc) 60%, transparent); }
+  .glow { position: absolute; left: 50%; top: -6px; width: 110px; height: 76px; margin-left: -55px; border-radius: 50%; background: radial-gradient(closest-side, color-mix(in srgb, var(--rc) 55%, transparent), transparent); pointer-events: none; }
+  .ped img { position: relative; width: 92px; height: 58px; object-fit: contain; filter: drop-shadow(0 6px 6px rgb(0 0 0 / .4)); }
+  .base { width: 80px; height: 12px; margin-top: -4px; border-radius: 50%; background: radial-gradient(ellipse at 50% 30%, color-mix(in srgb, var(--rc) 80%, #fff 10%), color-mix(in srgb, var(--rc) 25%, #000) 70%); box-shadow: 0 0 14px color-mix(in srgb, var(--rc) 60%, transparent); }
   .ped b { font-size: .74rem; font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 4px; }
   @media (hover: hover) {
     .fc:hover { z-index: 20; transform: translateY(-16px) rotate(0deg) scale(1.1); }
@@ -94,8 +94,8 @@
   .big { animation: pop .4s var(--spring-snappy) both; line-height: 0; }
   @keyframes pop { from { opacity: 0; transform: scale(.92); } }
   .wbig { position: relative; display: grid; justify-items: center; gap: 6px; line-height: 1.2; }
-  .wbig .glow { top: 0; width: 360px; height: 260px; margin-left: -180px; max-width: 90vw; filter: blur(6px); }
-  .wbig img { position: relative; width: min(300px, 70vw); aspect-ratio: 1; object-fit: contain; filter: drop-shadow(0 12px 14px rgb(0 0 0 / .5)); }
+  .wbig .glow { top: -50px; width: 360px; height: calc(min(260px, 64vw) * .625 + 100px); margin-left: -180px; max-width: 90vw; filter: blur(6px); }
+  .wbig img { position: relative; width: min(260px, 64vw); aspect-ratio: 16 / 10; object-fit: contain; filter: drop-shadow(0 12px 14px rgb(0 0 0 / .5)); }
   .wbig b { position: relative; font-size: 1.3rem; }
   .wbig small { position: relative; color: var(--rc); font-weight: 600; }
   .nav, .x { position: absolute; width: 48px; height: 48px; display: grid; place-items: center; border: 0; border-radius: 50%; background: rgb(255 255 255 / .12); color: #fff; font-size: 1.6rem; line-height: 1; cursor: pointer; transition: transform .2s var(--ease-snap); }

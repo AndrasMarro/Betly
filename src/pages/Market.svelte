@@ -198,10 +198,13 @@
 {/if}
 
 <style>
-  .pg { padding: 6px 0 0; display: grid; gap: 16px; }
+  .pg { margin-top: 6px; padding: 16px; display: grid; gap: 16px; border-radius: 22px; border: 1px solid #ffffff12;
+    background: radial-gradient(ellipse 70% 40% at 50% 0%, #ff4d4d1f, transparent 70%), radial-gradient(ellipse 50% 35% at 100% 100%, #ffc9331a, transparent 70%),
+      repeating-linear-gradient(90deg, #ffffff06 0 1px, transparent 1px 56px), linear-gradient(180deg, #121014, #09080b); }
+  .pg :is(.hero, .stall, .head) { background-color: #16131a; }
   .hint { color: var(--muted); margin: 10px 0; }
   .head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 18px; border: 1px solid var(--line); border-radius: 16px;
-    background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 14%, var(--surface)), var(--surface) 60%); }
+    background: linear-gradient(135deg, #ff4d4d24, #16131a 60%); border-color: #ff4d4d33; }
   .eyebrow { font-size: .7rem; letter-spacing: .16em; text-transform: uppercase; color: var(--muted); }
   h1 { margin: 2px 0 0; font-size: clamp(1.4rem, 5vw, 2rem); line-height: 1.1; }
   .clk { display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 12px; background: var(--surface-2); border: 1px solid var(--accent); }
@@ -218,8 +221,10 @@
   .hero-i { display: grid; gap: 10px; justify-items: start; min-width: 0; }
   .who { margin: 0; font-size: 1.25rem; font-weight: 700; }
   .hero .pay { width: 100%; max-width: 340px; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(calc(var(--cw) + 20px), 1fr)); gap: 14px; }
-  .stall { display: grid; grid-template-rows: auto auto auto 1fr; justify-items: center; gap: 8px; padding: 12px 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+  .grid { display: flex; flex-wrap: wrap; justify-content: center; gap: 14px; }
+  .grid .stall { width: calc(var(--cw) + 40px); box-sizing: border-box; }
+  .stall { display: grid; grid-template-rows: auto auto auto 1fr; justify-items: center; gap: 10px; padding: 14px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; }
+  .stall .lbl { padding: 3px 12px; border-radius: 999px; border: 1px solid #ffffff1f; background: #0006; color: var(--text); font-weight: 700; }
   .stall .pay { align-self: end; }
   .sold :global(.card) { filter: grayscale(1) brightness(.45); }
   .sold .lbl, .sold .rar { opacity: .6; }
