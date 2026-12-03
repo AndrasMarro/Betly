@@ -6,8 +6,10 @@
   );
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
   // play: shake, tear the top seal off, then the pouch drops away (timing is mirrored in Packs.svelte)
-  let { variant, price = '', width = 150, play = false, tilt = false }:
-    { variant: 'basis' | 'sammler'; price?: string; width?: number; play?: boolean; tilt?: boolean } = $props();
+  // tear (0..1): the top seal peels off from the left, driven by PackOpening; tearing = finger is down (no easing);
+  // fall = peeled strip flies off; drop = the empty pouch sinks away
+  let { variant, price = '', width = 150, play = false, tilt = false, tear = 0, tearing = false, fall = false, drop = false }:
+    { variant: 'basis' | 'sammler'; price?: string; width?: number; play?: boolean; tilt?: boolean; tear?: number; tearing?: boolean; fall?: boolean; drop?: boolean } = $props();
 
   const sam = $derived(variant === 'sammler');
   const img = $derived(ART[sam ? 'tank-fog' : 'tank-hunter']);
@@ -24,7 +26,7 @@
   <div class="foil"></div>
   <div class="crimp top"></div><div class="crimp bot"></div>
   <div class="win"><i class="tape a"></i><i class="tape b"></i><img src={img} alt="" /></div>
-  <div class="price">{price}</div>
+  {#if price}<div class="price">{price}</div>{/if}
   <div class="label">
     <b>{sam ? L('Sammler', 'Collector') : L('Basis', 'Basic')}</b>
     <small>{L('Serie', 'Series')} 1 · BTL-01</small>
@@ -34,8 +36,14 @@
 {/snippet}
 
 <div class="bp" class:sam class:play class:tilt style="--w:{width}px">
-  <div class="layer body" style:clip-path={bodyClip}>{@render face()}</div>
-  <div class="layer strip" style:clip-path={stripClip}>{@render face()}</div>
+  <div class="layer body" class:drop style:clip-path={bodyClip}>{@render face()}</div>
+  {#if tear > 0 || fall}
+    <div class="cut" class:drag={tearing} style:clip-path="inset(0 0 0 {(tear * 100).toFixed(2)}%)"><div class="layer" style:clip-path={stripClip}>{@render face()}</div></div>
+    <div class="cut peel" class:drag={tearing} class:fall style:--rot="{(tear * 34).toFixed(1)}deg" style:clip-path="inset(0 {(100 - tear * 100).toFixed(2)}% 0 0)"
+      style:transform-origin="{(tear * 100).toFixed(2)}% {TEAR}%" style:transform="rotate({(tear * 34).toFixed(1)}deg) translateY(-{(tear * 4).toFixed(2)}cqw)"><div class="layer" style:clip-path={stripClip}>{@render face()}</div></div>
+  {:else}
+    <div class="layer strip" style:clip-path={stripClip}>{@render face()}</div>
+  {/if}
 </div>
 
 <style>
@@ -75,7 +83,17 @@
   @keyframes shake { 0%, 100% { transform: translateX(0) } 15% { transform: translateX(-3%) rotate(-3deg) } 35% { transform: translateX(3%) rotate(3deg) } 55% { transform: translateX(-2.4%) rotate(-2deg) } 75% { transform: translateX(2%) rotate(2deg) } }
   @keyframes tear { 30% { transform: rotate(-9deg) translateY(-3%) } to { transform: translate(60cqw, -50cqw) rotate(55deg); opacity: 0 } }
   @keyframes drop { to { transform: translateY(40cqw) scale(.9); opacity: 0 } }
+  /* tear / opening */
+  .cut { position: absolute; inset: 0; transition: clip-path .55s var(--spring-smooth), transform .55s var(--spring-smooth), transform-origin .55s var(--spring-smooth); }
+  .cut.drag { transition: none; }
+  .cut.peel.fall { animation: away .9s var(--spring-smooth) forwards; }
+  @keyframes away { from { transform: rotate(var(--rot)) } to { transform: translate(38cqw, 95cqw) rotate(230deg); opacity: 0 } }
+  .body { transition: transform .7s var(--spring-smooth), opacity .5s var(--ease-snap); }
+  .body.drop { transform: translateY(14cqw) scale(.94); opacity: 0; }
   @media (prefers-reduced-motion: reduce) {
+    .cut, .body { transition: opacity .3s var(--ease-snap); }
+    .cut.peel.fall { animation: none; opacity: 0; }
+    .body.drop { transform: none; }
     .bp, .bp.play, .bp.play .strip, .bp.play .body { animation: none !important; transition: none; }
     .bp.tilt:hover { transform: none; }
   }

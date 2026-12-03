@@ -30,17 +30,18 @@
 
 {#if account.user && s}
   <div class="sup">
-    <div class="chip e" title={L('Energie: jeder Glücksgriff kostet 1. Sie füllt sich mit der Zeit bis 3 auf.', 'Energy: each lucky pick costs 1. It refills over time up to 3.') + (next ? L(` Nächste Energie in ${next}`, ` Next energy in ${next}`) : '')}>
+    <div class="sc e" title={L('Energie: jeder Glücksgriff kostet 1. Sie füllt sich mit der Zeit bis 3 auf.', 'Energy: each lucky pick costs 1. It refills over time up to 3.') + (next ? L(` Nächste Energie in ${next}`, ` Next energy in ${next}`) : '')}>
       <span class="ic"><CardIcon name="energy" size={18} /></span>
-      <span class="tx">{#key pops[0]}<b class="mono n" class:pop={pops[0] > 0}>{s.energy}</b>{/key}<small>{L('Energie', 'Energy')}{#if next} · {next}{/if}</small></span>
+      <span class="tx">{#key pops[0]}<b class="mono n" class:pop={pops[0] > 0}>{s.energy}</b>{/key}<small>{L('Energie', 'Energy')}</small></span>
       <span class="pips" aria-hidden="true">{#each [0, 1, 2] as i}<i class:f={i < s.energy}></i>{/each}</span>
+      {#if next}<span class="eta mono">{next}</span>{/if}
     </div>
-    <div class="chip t" title={L('Tauschmarken: begrenzen, wie viel du direkt tauschen darfst. Maximal 3.', 'Trade tokens: limit how much you can trade directly. Max 3.')}>
+    <div class="sc t" title={L('Tauschmarken: begrenzen, wie viel du direkt tauschen darfst. Maximal 3.', 'Trade tokens: limit how much you can trade directly. Max 3.')}>
       <span class="ic"><CardIcon name="token" size={18} /></span>
       <span class="tx">{#key pops[1]}<b class="mono n" class:pop={pops[1] > 0}>{s.tokens}</b>{/key}<small>{L('Marken', 'Tokens')}</small></span>
       <span class="pips" aria-hidden="true">{#each [0, 1, 2] as i}<i class:f={i < s.tokens}></i>{/each}</span>
     </div>
-    <div class="chip d" title={L('Splitter: entstehen beim Zerlegen doppelter Karten, damit stellst du Karten her.', 'Shards: gained by breaking down duplicates, used to craft cards.')}>
+    <div class="sc d" title={L('Splitter: entstehen beim Zerlegen doppelter Karten, damit stellst du Karten her.', 'Shards: gained by breaking down duplicates, used to craft cards.')}>
       <span class="ic"><CardIcon name="shard" size={18} /></span>
       <span class="tx">{#key pops[2]}<b class="mono n" class:pop={pops[2] > 0}>{s.dust}</b>{/key}<small>{L('Splitter', 'Shards')}</small></span>
     </div>
@@ -50,13 +51,14 @@
 <style>
   .sup { --c-e: #f5c542; --c-t: #2dd4bf; --c-d: #a78bfa; display: flex; gap: 8px; flex-wrap: nowrap; max-width: 100%; }
   :global([data-theme='ivory']) .sup { --c-e: #b7791f; --c-t: #0f8f84; --c-d: #6d4fd1; }
-  .chip { --c: var(--c-e); flex: none; min-width: 124px; display: flex; align-items: center; gap: 9px; padding: 6px 14px 6px 7px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--c) 35%, var(--line)); background: color-mix(in srgb, var(--c) 8%, var(--surface-2)); cursor: help; }
+  .sc { --c: var(--c-e); flex: none; min-width: 124px; display: flex; align-items: center; gap: 9px; padding: 6px 14px 6px 7px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--c) 35%, var(--line)); background: color-mix(in srgb, var(--c) 8%, var(--surface-2)); cursor: help; }
   .t { --c: var(--c-t); } .d { --c: var(--c-d); }
   .ic { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; color: var(--c); background: color-mix(in srgb, var(--c) 20%, transparent); flex: none; }
   .tx { display: grid; line-height: 1.1; flex: 1 0 auto; }
   .n { font-size: 1.15rem; font-weight: 700; color: var(--text); display: inline-block; transform-origin: left center; }
   .n.pop { animation: pop .45s var(--spring-snappy); }
   small { font-size: .66rem; color: var(--muted); white-space: nowrap; }
+  .eta { flex: none; font-size: .68rem; color: var(--muted); padding: 2px 6px; border-radius: 999px; background: color-mix(in srgb, var(--c) 14%, transparent); white-space: nowrap; }
   .pips { display: flex; gap: 3px; flex: none; }
   .pips i { width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid color-mix(in srgb, var(--c) 55%, transparent); }
   .pips i.f { background: var(--c); border-color: var(--c); }
@@ -64,7 +66,7 @@
   @media (max-width: 640px) {
     .sup { width: 100%; overflow-x: auto; scrollbar-width: none; gap: 6px; }
     .sup::-webkit-scrollbar { display: none; }
-    .chip { min-width: 0; padding: 4px 11px 4px 5px; gap: 7px; }
+    .sc { min-width: 0; padding: 4px 11px 4px 5px; gap: 7px; }
     .ic { width: 26px; height: 26px; }
     small { display: none; }
     .n { font-size: 1rem; }

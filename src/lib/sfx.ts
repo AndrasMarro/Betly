@@ -346,6 +346,10 @@ const recipes = {
     burst(c, o, t + 0.45, 0.9, 8000, 0.7, 0.04, 'highpass');
   },
   // filling in a ticket: a soft pen tick
+  // foil tearing: one short crackle per progress step of the pack opening
+  rip: (c: AudioContext, o: AudioNode, t: number) => { burst(c, o, t, 0.05, vary(5200, 0.25), 1.2, 0.16, 'highpass'); burst(c, o, t + 0.015, 0.03, vary(2400, 0.3), 2, 0.09); },
+  // light burst + cards sliding out of the opened pack
+  whoosh: (c: AudioContext, o: AudioNode, t: number) => { burst(c, o, t, 0.5, 500, 0.9, 0.16, 'bandpass', 4200); tone(c, o, 220, t, 0.35, 'sine', 0.07, 520); [12, 19, 24].forEach((s, i) => bell(c, o, note(s), t + 0.1 + i * 0.06, 0.8, 0.035)); },
   mark: (c: AudioContext, o: AudioNode, t: number) => { burst(c, o, t, 0.035, vary(2600, 0.1), 3, 0.09); tone(c, o, vary(900), t, 0.04, 'sine', 0.04, 700); },
   dice: (c: AudioContext, o: AudioNode, t: number) => {
     for (let i = 0; i < 10; i++) { const at = t + i * 0.05 + Math.random() * 0.03; burst(c, o, at, 0.02, 1800 + Math.random() * 2600, 3, 0.26 - i * 0.02); tone(c, o, vary(900, 0.2), at, 0.03, 'sine', 0.04); }

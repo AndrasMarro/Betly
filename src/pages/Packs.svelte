@@ -9,10 +9,10 @@
   import BetlyCard from '../components/BetlyCard.svelte';
   import { quests, loadQuests, claimQuest } from '../lib/market.svelte';
   import BoosterPack from '../components/BoosterPack.svelte';
+  import PackOpening from '../components/PackOpening.svelte';
   import type { SetCardDef } from '../lib/cardSet1';
 
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
-  const DEF = Object.fromEntries(CARD_SET_1.map((d) => [d.id, d]));
   const RN: Record<string, [string, string]> = {
     common: ['Common', 'Common'], uncommon: ['Uncommon', 'Uncommon'], holo: ['Holo-Rare', 'Holo Rare'], ultra: ['Full-Art', 'Full Art'], gold: ['Gold / Secret', 'Gold / Secret'],
   };
@@ -21,16 +21,9 @@
   let alive = true;
   onDestroy(() => (alive = false));
   let innerWidth = $state(400);
-  const still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-  let phase = $state<'shop' | 'rip' | 'reveal'>('shop');
   let busy = $state(false);
   let pack = $state('basis');
-  let drawn = $state<{ cards: string[]; isNew: boolean[] } | null>(null);
-  let shown = $state(0); // cards already flipped
-  let auto = $state(false);
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  onDestroy(() => clearTimeout(timer));
+  let drawn = $state<{ cards: string[]; isNew: boolean[] } | null>(null); // set while the opening overlay is shown
 
   $effect(() => { if (account.user && !collection.loaded) loadCollection(); });
   $effect(() => { if (account.user) loadQuests(); });
@@ -59,34 +52,22 @@
 
   const sel = $derived(PACKS.find((p) => p.id === pack)!);
   const left = $derived(Math.max(0, PITY_AT - collection.pity));
-  const cw = $derived(Math.max(96, Math.min(190, Math.floor((innerWidth - 56) / 3))));
 
   async function buy() {
     if (busy || !account.user) return;
     busy = true;
     try {
       const r = await openPack(pack);
-      if (!alive) return;
-      drawn = r; shown = 0; phase = 'rip';
-      timer = setTimeout(toReveal, still ? 0 : 2900);
+      if (alive) drawn = r;
     } catch { /* message already shown */ }
     busy = false;
   }
-  function toReveal() { clearTimeout(timer); if (phase === 'rip') { phase = 'reveal'; schedule(); } }
-  function schedule() {
-    clearTimeout(timer);
-    if (auto && drawn && shown < drawn.cards.length) timer = setTimeout(flip, still ? 300 : (shown === 3 ? 1100 : 650));
+  // "another pack": the old overlay stays until the new cards are there
+  async function more() {
+    const prev = drawn;
+    await buy();
+    if (alive && drawn === prev) drawn = null;
   }
-  function flip() {
-    if (!drawn || shown >= drawn.cards.length) return;
-    shown++;
-    schedule();
-  }
-  const flipAll = () => { auto = false; clearTimeout(timer); shown = drawn?.cards.length ?? 0; };
-  const nNew = $derived(drawn ? drawn.isNew.filter(Boolean).length : 0);
-  const again = () => { phase = 'shop'; drawn = null; auto = false; clearTimeout(timer); };
-  async function more() { again(); await buy(); }
-  const done = $derived(!!drawn && shown >= drawn.cards.length);
 
   // views
   let view = $state<'packs' | 'content' | 'all'>('packs');
@@ -104,8 +85,6 @@
   const ownedN = $derived(CARD_SET_1.filter((d) => collection.qty[d.id]).length);
   const gw = $derived(innerWidth <= 560 ? Math.max(84, Math.floor((innerWidth - 28 - 28 - 20) / 3)) : 128);
   const packName = (id: string) => (id === 'basis' ? L('Basis', 'Basic') : L('Sammler', 'Collector'));
-  const chargeOf = (r: string) => (r === 'holo' ? 'holo' : r === 'ultra' ? 'ultra' : r === 'gold' ? 'gold' : '');
-  const PW = 150;
 </script>
 
 <svelte:window bind:innerWidth onkeydown={(e) => e.key === 'Escape' && (big = null)} />
@@ -116,7 +95,6 @@
 
 <section class="pg">
 
-  {#if phase === 'shop'}
     <SegTabs items={[['packs', 'Packs', 'Packs'], ['content', 'Inhalt', 'Contents'], ['all', 'Alle Karten', 'All cards']].map(([id, de, en]) => ({ id, label: L(de, en) }))} value={view} onpick={(id) => (view = id as typeof view)} />
 
     {#if view === 'packs'}
@@ -229,52 +207,11 @@
       </div>
     {/if}
 
-  {:else}
-    <div class="stage" class:rip={phase === 'rip'}>
-      {#if phase === 'rip'}
-        <button class="ripbox" style="--pw:{PW}px" onclick={toReveal} aria-label={L('Überspringen', 'Skip')}>
-          <span class="pile" aria-hidden="true">
-            {#each [0, 1, 2, 3, 4] as k}<span class="pc" style="--k:{k}"><BetlyCard card={toCard(DEF[drawn!.cards[0]])} back width={PW * 0.8} strength={0} /></span>{/each}
-          </span>
-          <BoosterPack variant={pack as 'basis' | 'sammler'} price={fmt(sel.price)} width={PW} play />
-        </button>
-      {:else if drawn}
-        <div class="cards" style="--cw:{cw}px">
-          {#each drawn.cards as id, i}
-            {@const up = i < shown}
-            {@const hit = i === drawn.cards.length - 1}
-            {@const rr = DEF[id].rarity}
-            <div class="slot" class:hit class:up class:fx={hit && up && rr !== 'common' && rr !== 'uncommon'} style="--k:{2 - i}">
-              <button class="flip {hit && !up && i === shown ? 'charge ' + chargeOf(rr) : ''}" style:width="{cw}px" style:height="{cw * 7 / 5}px" onclick={() => (i === shown ? flip() : null)} disabled={up || i !== shown} aria-label={up ? L(DEF[id].name[0], DEF[id].name[1]) : L('Karte aufdecken', 'Reveal card')}>
-                <span class="face back"><BetlyCard card={toCard(DEF[id])} back width={cw} strength={0} /></span>
-                <span class="face front"><BetlyCard card={toCard(DEF[id])} width={cw} strength={10} /></span>
-              </button>
-              {#if up && hit && rr === 'gold'}
-                <span class="sparks" aria-hidden="true">{#each Array(18) as _, n}<i style="--a:{n * 20 + (n % 3) * 7}deg;--d:{60 + (n * 37) % 70}px;--t:{(n * 53) % 400}ms"></i>{/each}</span>
-              {/if}
-              {#if up && drawn.isNew[i]}<span class="new">{L('Neu', 'New')}</span>{/if}
-              {#if up}<span class="cap">{L(CARD_GROUPS[DEF[id].group][0], CARD_GROUPS[DEF[id].group][1])}</span>{/if}
-            </div>
-          {/each}
-        </div>
-        {#if done}
-          <p class="sum">{nNew > 0 ? L(`${nNew} neue Karte${nNew === 1 ? '' : 'n'} im Album`, `${nNew} new card${nNew === 1 ? '' : 's'} in your album`) : L('Nur Doppelte, die lassen sich im Album zerlegen.', 'Only duplicates, you can break them down in the album.')}</p>
-        {/if}
-        <div class="ctl">
-          {#if !done}
-            <button class="btn" onclick={flip}>{L('Nächste aufdecken', 'Reveal next')}</button>
-            <button class="btn" onclick={() => { auto = true; schedule(); }} disabled={auto}>{L('Automatisch', 'Auto')}</button>
-            <button class="btn ghost" onclick={flipAll}>{L('Alle aufdecken', 'Reveal all')}</button>
-          {:else}
-            <button class="btn primary" onclick={more} disabled={busy || wallet.balance < sel.price}>{L('Noch eins öffnen', 'Open another')} · {fmt(sel.price)}</button>
-            <a class="btn" href="#/album">{L('Zum Album', 'To album')}</a>
-            <button class="btn ghost" onclick={again}>{L('Zurück', 'Back')}</button>
-          {/if}
-        </div>
-      {/if}
-    </div>
-  {/if}
 </section>
+
+{#if drawn}
+  <PackOpening {drawn} variant={pack as 'basis' | 'sammler'} price={sel.price} canAgain={wallet.balance >= sel.price} {busy} onagain={more} onclose={() => (drawn = null)} />
+{/if}
 
 {#if big}
   <!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -359,49 +296,5 @@
   .lbc { display: grid; gap: 12px; justify-items: center; cursor: default; }
   .lbc p { margin: 0; color: #fffc; font-size: .8rem; text-align: center; }
 
-  /* opening */
-  .stage { margin-top: 20px; display: grid; justify-items: center; gap: 22px; min-height: 280px; }
-  .ripbox { position: relative; padding: calc(var(--pw) * .95) 0 0; border: 0; background: none; cursor: pointer; display: block; margin-top: 10px; }
-  .pile { position: absolute; left: calc(var(--pw) * .1); bottom: calc(var(--pw) * .09); width: calc(var(--pw) * .8); height: calc(var(--pw) * 1.12); }
-  .pc { position: absolute; inset: 0; animation: rise 1.1s 1s cubic-bezier(.2, .8, .2, 1) both; --y: calc(var(--pw) * -.82 - var(--k) * var(--pw) * .02); }
-  .pc:nth-child(odd) { --r: -2deg; } .pc:nth-child(even) { --r: 2.5deg; }
-  @keyframes rise { from { transform: translateY(0) } to { transform: translateY(var(--y)) rotate(var(--r)) } }
-  .cards { display: flex; flex-wrap: wrap; gap: 14px; justify-content: center; }
-  .slot { position: relative; display: grid; justify-items: center; gap: 6px; animation: fan .6s both cubic-bezier(.2, .8, .2, 1); }
-  .slot:nth-child(2) { animation-delay: .05s } .slot:nth-child(3) { animation-delay: .1s } .slot:nth-child(4) { animation-delay: .15s } .slot:nth-child(5) { animation-delay: .2s }
-  @keyframes fan { from { transform: translate(calc(var(--k) * (var(--cw) + 14px)), calc(var(--cw) * -.5)) rotate(calc(var(--k) * -4deg)) scale(.9); opacity: .2 } }
-  .flip { position: relative; padding: 0; border: 0; background: none; cursor: pointer; perspective: 800px; border-radius: 12px; }
-  .flip:disabled { cursor: default; }
-  /* backface-visibility alone fails: BetlyCard has its own 3D context, so the hidden side is also switched off halfway through the turn */
-  .face { position: absolute; inset: 0; backface-visibility: hidden; transition: transform .6s, visibility 0s .3s; display: block; }
-  .face.front { transform: rotateY(180deg); visibility: hidden; }
-  .slot.up .back { transform: rotateY(-180deg); visibility: hidden; }
-  .slot.up .front { transform: rotateY(0); visibility: visible; }
-  .slot:not(.up) .flip:not(:disabled) { animation: nudge 1.4s ease-in-out infinite; }
-  @keyframes nudge { 50% { transform: translateY(-5px) } }
-  .slot.hit.up .flip { animation: pop .7s; }
-  .slot.fx .flip { filter: drop-shadow(0 0 22px var(--gold)); }
-  @keyframes pop { 40% { transform: scale(1.12) } }
-  /* charged hit card: glow in the colour of its rarity before it is turned */
-  .flip.charge::after { content: ''; position: absolute; inset: 0; border-radius: 4.5%/3.2%; pointer-events: none; z-index: 3; mix-blend-mode: screen; animation: pulse 1.1s ease-in-out infinite alternate; }
-  .flip.holo { filter: drop-shadow(0 0 16px #cfe3ff); }
-  .flip.holo::after { background: linear-gradient(115deg, #ff2d95, #ffd400, #2dff8a, #19c7ff, #8a4dff, #ff2d95); background-size: 300% 300%; animation: pulse 1.1s ease-in-out infinite alternate, hue 2.4s linear infinite; }
-  .flip.ultra { filter: drop-shadow(0 0 20px #fff); } .flip.ultra::after { background: radial-gradient(circle, #fffc, #fff3 60%, #0000); }
-  .flip.gold { filter: drop-shadow(0 0 24px #ffc933); } .flip.gold::after { background: radial-gradient(circle, #ffe38acc, #ffb81c44 60%, #0000); }
-  @keyframes pulse { from { opacity: .25 } to { opacity: .8 } }
-  @keyframes hue { to { background-position: 300% 300%; } }
-  .sparks { position: absolute; left: 50%; top: 40%; pointer-events: none; z-index: 6; }
-  .sparks i { position: absolute; width: 6px; height: 6px; border-radius: 50%; background: #ffd24a; box-shadow: 0 0 8px 2px #ffb81c; opacity: 0; animation: spark 1.3s var(--t) ease-out both; }
-  @keyframes spark { 0% { opacity: 1; transform: rotate(var(--a)) translateX(0) } 70% { opacity: 1 } 100% { opacity: 0; transform: rotate(var(--a)) translateX(var(--d)) translateY(60px) } }
-  .new { position: absolute; top: -6px; right: -6px; z-index: 2; background: var(--accent); color: var(--accent-ink); font-size: .72rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; padding: 3px 9px; border-radius: 999px; animation: pop .5s; }
-  .cap { font-size: .72rem; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
-  .sum { margin: 0; font-weight: 600; }
-  .ctl { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
-  @media (prefers-reduced-motion: reduce) {
-    .face { transition: none; }
-    .slot, .slot .flip, .new, .pc, .flip.charge::after, .sparks i { animation: none !important; }
-    .slot { animation: fadein .4s both !important; } .pc { transform: translateY(var(--y)); } .sparks { display: none; }
-    @keyframes fadein { from { opacity: 0 } }
-  }
-  @media (max-width: 560px) { .cards { gap: 10px; } .packs { gap: 6px; } .pack { padding: 8px 8px 10px; } }
+  @media (max-width: 560px) { .packs { gap: 6px; } .pack { padding: 8px 8px 10px; } }
 </style>
