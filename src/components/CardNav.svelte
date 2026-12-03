@@ -12,10 +12,11 @@
     ['trades', 'trade', 'Tausch', 'Trade', 'Tausch', 'Trade'],
     ['market', 'market', 'Schwarzmarkt', 'Black market', 'Markt', 'Market'],
     ['lucky', 'lucky', 'Glücksgriff', 'Lucky pick', 'Glück', 'Lucky'],
+    ['armory', 'weapon', 'Waffenkammer', 'Armory', 'Waffen', 'Arms'],
     ['shop', 'gift', 'Laden', 'Shop', 'Laden', 'Shop'],
     ['cards-guide', 'guide', 'Anleitung', 'Guide', 'Hilfe', 'Guide'],
   ] as const;
-  const ICON = { packs: 'pack', album: 'album', trades: 'trade', market: 'market', lucky: 'lucky', shop: 'gift', 'cards-guide': 'guide' } as const;
+  const ICON = { packs: 'pack', album: 'album', trades: 'trade', market: 'market', lucky: 'lucky', armory: 'weapon', shop: 'gift', 'cards-guide': 'guide' } as const;
   const inbox = $derived(trades.list.filter((t) => t.dir === 'in' && t.status === 'open').length);
 </script>
 

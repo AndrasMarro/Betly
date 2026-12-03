@@ -1202,4 +1202,131 @@ async function best(db: PGlite, uid: string, score: number) {
   for (const u of [a, b, g]) assert.equal(await ledgerSum(u), await bal(u));
 }
 
+// ---------- weapons (013) ----------
+{
+  const db = await fresh(true);
+  const call = (u: string | null, sql: string, args: unknown[] = []) => as(db, u, () => db.query(sql, args));
+  await db.exec(readFileSync(new URL('013_weapons.sql', dir), 'utf8')); // running it twice changes nothing
+  const bal = async (u: string) => Number((await one<{ b: string }>(db, `select balance::text b from public.wallets where user_id = $1`, [u])).b);
+  const ledgerSum = async (u: string) => Number((await one<{ s: string }>(db, `select sum(delta)::text s from public.ledger where user_id = $1`, [u])).s);
+  const fund = async (u: string, amt: number) => { await db.query(`update public.wallets set balance = balance + $2 where user_id = $1`, [u, amt]); await db.query(`insert into public.ledger (user_id, delta, reason) values ($1, $2, 'import')`, [u, amt]); };
+  // cool: moves a person's openings out of the 20-per-minute window
+  const cool = (u: string) => db.query(`update public.weapon_opens set created_at = created_at - interval '2 minutes' where user_id = $1`, [u]);
+  const open = (u: string, c: string, req: string | null = crypto.randomUUID()) => call(u, `select public.open_case($1, $2) r`, [c, req]).then(async (r) => { await cool(u); return (r.rows[0] as { r: { weapon: string; rarity: number; new: boolean; balance: number } }).r; });
+  const qty = async (u: string, w: string) => Number((await one<{ q: number }>(db, `select coalesce(sum(qty), 0)::int q from public.weapon_inv where user_id = $1 and weapon_id = $2`, [u, w])).q);
+  const dust = async (u: string) => Number((await one<{ a: number }>(db, `select coalesce(sum(amount), 0)::int a from public.dust where user_id = $1`, [u])).a);
+  const a = await user(db), b = await user(db), g = await user(db, { anon: true });
+  await fund(a, 3000000);
+  await fund(b, 100 - await bal(b)); await fund(g, 1000 - await bal(g)); // new wallets start with 10 000
+
+  // catalog: 36 weapons, 12 per set, 4/3/2/2/1 per rarity; readable by everyone, not writable
+  assert.equal((await call(null, `select * from public.weapons`)).rows.length, 36);
+  for (const s of ['field', 'arsenal', 'prototype']) assert.deepEqual((await q<{ rarity: number; n: number }>(db, `select rarity, count(*)::int n from public.weapons where "set" = $1 group by rarity order by rarity`, [s])).map((x) => x.n), [4, 3, 2, 2, 1]);
+  assert.equal((await call(null, `select * from public.weapon_cases`)).rows.length, 3);
+  await assert.rejects(call(a, `update public.weapon_cases set price = 1`));
+  await assert.rejects(call(a, `insert into public.weapon_inv (user_id, weapon_id, qty) values ($1, 'veteran', 5)`, [a]));
+  await assert.rejects(call(a, `select * from public.weapon_pity`), /permission denied/);
+
+  // anon: no
+  for (const f of [`open_case('field', null)`, `my_weapons()`, `weapon_disenchant('veteran', 1)`, `weapon_disenchant_dupes()`, `weapon_craft('veteran')`]) await assert.rejects(call(null, `select * from public.${f}`), /permission denied/, f);
+  await assert.rejects(call(null, `select * from public.weapon_inv`), /permission denied/);
+
+  // open: books -price, +1 weapon from the right set
+  const before = await bal(a);
+  const r1 = await open(a, 'arsenal');
+  assert.equal(await bal(a), before - 2000); assert.equal(r1.balance, before - 2000);
+  assert.equal(await qty(a, r1.weapon), 1); assert.equal(r1.new, true);
+  assert.deepEqual(await one(db, `select "set", rarity from public.weapons where id = $1`, [r1.weapon]), { set: 'arsenal', rarity: r1.rarity });
+  assert.equal((await q(db, `select 1 from public.ledger where user_id = $1 and delta = -2000 and reason = 'case'`, [a])).length, 1);
+  await assert.rejects(open(a, 'nope'), /case/);
+  await assert.rejects(call(null, `select * from public.weapon_opens`), /permission denied/);
+
+  // same request twice: one booking, same result
+  const req = crypto.randomUUID(), b0 = await bal(a);
+  const first = await open(a, 'field', req), again = await open(a, 'field', req);
+  assert.deepEqual(again, first); assert.equal(await bal(a), b0 - 800);
+  assert.equal((await q(db, `select 1 from public.weapon_opens where request_id = $1`, [req])).length, 1);
+  await assert.rejects(call(b, `select public.open_case('field', $1)`, [req])); // a's request id is not reusable by b
+
+  // too little credits: funds, nothing booked; a guest may play like with packs
+  await assert.rejects(open(b, 'field'), /funds/);
+  assert.equal((await q(db, `select 1 from public.weapon_inv where user_id = $1`, [b])).length, 0);
+  assert.equal((await q(db, `select 1 from public.ledger where user_id = $1 and reason = 'case'`, [b])).length, 0);
+  await assert.rejects(open(g, 'arsenal'), /funds/);
+  assert.equal((await open(g, 'field')).balance, 200);
+
+  // others' rows are not readable
+  assert.equal((await call(b, `select * from public.weapon_inv`)).rows.length, 0);
+  assert.equal((await call(b, `select id, weapon_id from public.weapon_opens`)).rows.length, 0);
+  assert.equal((await call(b, `select * from public.my_weapons()`)).rows.length, 0);
+  assert.ok((await call(a, `select * from public.my_weapons()`)).rows.length >= 1);
+
+  // rates: 3000 openings of one case stay in the frame
+  for (let i = 0; i < 150; i++) { await call(a, `select public.open_case('field', gen_random_uuid()) from generate_series(1, 20)`); await cool(a); }
+  // at most 20 per minute
+  await call(a, `select public.open_case('field', gen_random_uuid()) from generate_series(1, 20)`);
+  await assert.rejects(open(a, 'field'), /rate/);
+  await cool(a);
+  const cnt = await q<{ rarity: number; n: number }>(db, `select w.rarity, count(*)::int n from public.weapon_opens o join public.weapons w on w.id = o.weapon_id where o.user_id = $1 and o.case_id = 'field' group by w.rarity`, [a]);
+  const tot = cnt.reduce((s, x) => s + x.n, 0), pct = (r: number) => 100 * (cnt.find((x) => x.rarity === r)?.n ?? 0) / tot;
+  assert.ok(tot >= 3000);
+  assert.ok(Math.abs(pct(0) - 60) < 3 && Math.abs(pct(1) - 27) < 3, `rates ${pct(0)} ${pct(1)}`);
+  assert.ok(pct(4) > 0.4 && pct(4) < 2, `legendary ${pct(4)}`);
+
+  // pity: after 30 openings without tier >= 3 the next one is >= 3 (even if the dice say otherwise)
+  await fund(b, 100000);
+  await db.exec(`update public.weapon_cases set odds = '{"0":1}' where id = 'field'`); // dice always say common
+  for (let i = 0; i < 30; i++) assert.equal((await open(b, 'field')).rarity, 0);
+  assert.equal((await one<{ n: number }>(db, `select n from public.weapon_pity where user_id = $1 and case_id = 'field'`, [b])).n, 30);
+  const pity = await open(b, 'field');
+  assert.ok(pity.rarity >= 3, `pity ${pity.rarity}`);
+  assert.equal((await one<{ n: number }>(db, `select n from public.weapon_pity where user_id = $1 and case_id = 'field'`, [b])).n, 0);
+  assert.equal((await open(b, 'field')).rarity, 0);
+  await db.exec(`update public.weapon_cases set odds = '{"0":0.60,"1":0.27,"2":0.09,"3":0.03,"4":0.01}' where id = 'field'`);
+  // pity counts per case
+  await db.exec(`update public.weapon_pity set n = 30 where user_id = '${b}' and case_id = 'field'`);
+  await fund(b, 10000); assert.ok((await open(b, 'arsenal')).rarity < 5);
+  assert.equal((await one<{ n: number }>(db, `select n from public.weapon_pity where user_id = $1 and case_id = 'field'`, [b])).n, 30);
+
+  // disenchant: always keep 1, book dust; craft: 8x cost, dust error without enough
+  const w = (await one<{ weapon_id: string }>(db, `select weapon_id from public.weapon_inv where user_id = $1 order by qty desc, weapon_id limit 1`, [b])).weapon_id;
+  const wr = (await one<{ rarity: number }>(db, `select rarity from public.weapons where id = $1`, [w])).rarity, val = Math.floor([5, 20, 80, 400, 2000][wr] * ({ field: 1, arsenal: 2.5, prototype: 6.25 } as Record<string, number>)[(await one<{ set: string }>(db, `select "set" from public.weapons where id = $1`, [w])).set]);
+  assert.equal((await one<{ v: number }>(db, `select public.weapon_value($1) v`, [w])).v, val);
+  assert.equal((await one<{ v: number }>(db, `select public.weapon_value('quantum-edge') v`)).v, 12500); // prototype legendary
+  await db.query(`update public.weapon_inv set qty = 3 where user_id = $1 and weapon_id = $2`, [b, w]);
+  await assert.rejects(call(b, `select public.weapon_disenchant($1, 3)`, [w]), /qty/); // would leave 0
+  await assert.rejects(call(b, `select public.weapon_disenchant($1, 0)`, [w]), /qty/);
+  await assert.rejects(call(b, `select public.weapon_disenchant('nope', 1)`), /weapon/);
+  await assert.rejects(call(g, `select public.weapon_disenchant('silver-wing', 1)`), /qty/); // not owned / last copy
+  const d1 = ((await call(b, `select public.weapon_disenchant($1, 2) r`, [w])).rows[0] as { r: { dust: number; qty: number } }).r;
+  assert.deepEqual(d1, { dust: 2 * val, qty: 1 }); assert.equal(await qty(b, w), 1); assert.equal(await dust(b), 2 * val);
+  await assert.rejects(call(b, `select public.weapon_disenchant($1, 1)`, [w]), /qty/);
+  assert.equal(await dust(b), 2 * val);
+
+  // dupes: everything above 1 goes, nothing else
+  const before2 = await dust(b);
+  await db.query(`update public.weapon_inv set qty = 4 where user_id = $1 and weapon_id = $2`, [b, w]);
+  const dd = ((await call(b, `select public.weapon_disenchant_dupes() r`)).rows[0] as { r: { dust: number; gained: number } }).r;
+  assert.ok(dd.gained >= 3 * val); assert.equal(dd.dust, before2 + dd.gained);
+  assert.equal((await q(db, `select 1 from public.weapon_inv where user_id = $1 and qty > 1`, [b])).length, 0);
+  const dd2 = ((await call(b, `select public.weapon_disenchant_dupes() r`)).rows[0] as { r: { gained: number } }).r;
+  assert.equal(dd2.gained, 0); // second call changes nothing
+
+  // craft
+  const gq = await qty(g, 'veteran');
+  await assert.rejects(call(g, `select public.weapon_craft('veteran')`), /dust/);
+  await assert.rejects(call(g, `select public.weapon_craft('nope')`), /weapon/);
+  assert.equal(await qty(g, 'veteran'), gq);
+  await db.query(`update public.dust set amount = 0 where user_id = $1`, [b]);
+  await assert.rejects(call(b, `select public.weapon_craft('veteran')`), /dust/);
+  await db.query(`update public.dust set amount = 100 where user_id = $1`, [b]);
+  const q0 = await qty(b, 'veteran');
+  const cr = ((await call(b, `select public.weapon_craft('veteran') r`)).rows[0] as { r: { dust: number; qty: number } }).r;
+  assert.deepEqual(cr, { dust: 60, qty: q0 + 1 }); // common costs 5 * 8 = 40
+  await assert.rejects(call(b, `select public.weapon_craft('silver-wing')`), /dust/); // legendary costs 16000
+
+  // books balance
+  for (const u of [a, b, g]) assert.equal(await ledgerSum(u), await bal(u));
+}
+
 console.log('sql checks passed');

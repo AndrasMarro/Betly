@@ -6,6 +6,7 @@
     trades: () => import('./Trades.svelte'),
     market: () => import('./Market.svelte'),
     lucky: () => import('./Lucky.svelte'),
+    armory: () => import('./Armory.svelte'),
     shop: () => import('./Shop.svelte'),
     'cards-guide': () => import('./CardGuide.svelte'),
   };
@@ -44,6 +45,7 @@
     trades: ['Karten mit Freunden tauschen', 'Trade cards with friends'],
     market: ['Täglich neue seltene Waren', 'New rare goods every day'],
     lucky: ['Eine von fünf Karten ziehen', 'Pick one of five cards'],
+    armory: ['Waffen-Kisten öffnen und sammeln', 'Open and collect weapon crates'],
     shop: ['Themes, Kartenrücken, Titel, Rahmen', 'Themes, card backs, titles, frames'],
     'cards-guide': ['So funktionieren Karten', 'How cards work'],
   };
