@@ -87,7 +87,7 @@
   .cn { position: sticky; top: var(--nav-h, 68px); z-index: 20; background: var(--surface); border-bottom: 1px solid var(--line); margin-inline: -4px; padding-inline: 4px; }
   .tabs { position: relative; display: flex; gap: 2px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
   .tabs::-webkit-scrollbar { display: none; }
-  .tabs a { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-weight: 600; padding: 11px 14px 13px; white-space: nowrap; text-decoration: none; border-radius: 10px 10px 0 0; transition: color .2s var(--ease-snap), transform .2s var(--ease-snap); animation: tin .35s var(--spring-snappy) backwards; }
+  .tabs a { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-weight: 600; padding: 11px 14px 13px; position: relative; white-space: nowrap; text-decoration: none; border-radius: 10px 10px 0 0; transition: color .2s var(--ease-snap), transform .2s var(--ease-snap); animation: tin .35s var(--spring-snappy) backwards; }
   @keyframes tin { from { opacity: 0; transform: translateY(4px); } }
   .tabs a.aux { margin-left: auto; }
   .tabs a.on { color: var(--text); }
@@ -95,7 +95,7 @@
   .ind { position: absolute; left: 0; bottom: 0; width: 1px; height: 3px; border-radius: 3px 3px 0 0; background: var(--accent); transform-origin: 0 0; transform: translateX(var(--x, 0px)) scaleX(var(--w, 0)); pointer-events: none; }
   .tabs:global([data-ready]) .ind { transition: transform .5s var(--spring-smooth); }
   .short { display: none; }
-  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+  .dot { position: absolute; top: 7px; left: 26px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--surface); pointer-events: none; }
   .mk { background: var(--accent); color: var(--accent-ink); font-size: .72rem; font-weight: 700; padding: 1px 7px; border-radius: 999px; }
   @media (hover: hover) { .tabs a:not(.on):hover { color: var(--text); } }
   @media (max-width: 760px) { .tabs a { padding: 10px 11px 12px; gap: 6px; } }

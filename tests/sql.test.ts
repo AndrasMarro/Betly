@@ -1572,4 +1572,33 @@ async function best(db: PGlite, uid: string, score: number) {
   assert.equal((await get(a, 'coinflip-streak-3')).claimed, true);
 }
 
+// ---------- 021 party wins ----------
+{
+  const db = await fresh(true); const a = await user(db), b = await user(db);
+  const call = (uid: string | null, sql: string, args: unknown[] = []) => as(db, uid, () => db.query(sql, args));
+  type Ach = { id: string; progress: number; done: boolean };
+  const get = async (uid: string, id: string) => ((await call(uid, `select * from public.my_achievements()`)).rows as Ach[]).find((x) => x.id === id)!;
+  const led = (uid: string, game: string, rows: [string, number][]) => db.query(
+    `insert into public.ledger (user_id, delta, reason, game) select $1, d, r, $2 from unnest($3::text[], $4::numeric[]) with ordinality t (r, d, o) order by o`,
+    [uid, game, rows.map((r) => r[0]), rows.map((r) => r[1])]);
+  // Jass: a won match pays 1.9x; a lost one pays nothing and breaks the streak
+  await led(a, 'jass', [['stake', -100], ['payout', 190], ['stake', -100], ['payout', 190], ['stake', -100], ['stake', -100], ['payout', 190]]);
+  assert.equal((await get(a, 'jass-streak-2')).progress, 2);
+  assert.equal((await get(a, 'jass-streak-2')).done, true);
+  assert.equal((await get(a, 'jass-wins-5')).progress, 3);
+  assert.equal((await get(b, 'jass-wins-5')).progress, 0);
+  // Durak with 4 players: not being the durak pays 1.29x and counts; the durak gets nothing
+  await led(a, 'durak', [['stake', -100], ['payout', 129], ['stake', -100], ['payout', 129], ['stake', -100], ['payout', 129], ['stake', -100]]);
+  assert.equal((await get(a, 'durak-streak-3')).progress, 3);
+  assert.equal((await get(a, 'durak-wins-5')).progress, 3);
+  // elsewhere the 1.5x rule stays: 1.29x is no win in coinflip
+  await led(a, 'coinflip', [['stake', -100], ['payout', 129], ['stake', -100], ['payout', 129], ['stake', -100], ['payout', 129]]);
+  assert.equal((await get(a, 'coinflip-streak-3')).progress, 0);
+  // claim works for the new kind and pays once
+  await call(a, `select public.claim_achievement('jass-streak-2')`);
+  await assert.rejects(call(a, `select public.claim_achievement('jass-streak-2')`), /claimed/);
+  await assert.rejects(call(a, `select public.claim_achievement('jass-wins-5')`), /notyet/);
+  await assert.rejects(call(a, `select public.ach_progress($1, a) from public.achievements a limit 1`, [a]), /permission denied/);
+}
+
 console.log('sql checks passed');

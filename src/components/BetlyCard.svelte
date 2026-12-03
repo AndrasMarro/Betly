@@ -38,6 +38,11 @@
   const full = $derived(card.rarity === 'ultra' || card.rarity === 'variant' || card.rarity === 'gold');
   const holo = $derived(card.rarity === 'holo' || card.rarity === 'ultra' || card.rarity === 'variant');
   const imgUrl = $derived(card.img ?? (card.id ? ART[card.id] : undefined));
+  // fade the picture in once loaded (also when already cached)
+  function fade(n: HTMLImageElement) {
+    const f = () => n.classList.add('ld');
+    if (n.complete && n.naturalWidth) f(); else n.addEventListener('load', f, { once: true });
+  }
   const no = $derived(String(card.no).padStart(3, '0'));
 
   const still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -54,7 +59,7 @@
 
 {#snippet art()}
   {#if imgUrl}
-    <img src={imgUrl} alt={card.name} loading="lazy" />
+    <img src={imgUrl} alt={card.name} loading="lazy" use:fade />
   {:else if card.art}
     <svg viewBox="0 0 200 140" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
       {#if card.art === 'tank'}
@@ -160,7 +165,7 @@
   .inner { position: relative; width: 100%; height: 100%; border-radius: 4.5cqw; overflow: hidden; transform-style: preserve-3d;
     transform: rotateX(var(--rx)) rotateY(var(--ry)); transition: transform .15s ease-out, box-shadow .2s; box-shadow: 0 1.5cqw 5cqw #0009; font-family: 'Trebuchet MS', system-ui, sans-serif; color: #2a1f14; }
   .card.on .inner { transition: transform 40ms linear; box-shadow: 0 3cqw 8cqw #000b; }
-  @media (prefers-reduced-motion: reduce) { .inner { transition: none; transform: none !important; } .sweep { animation: none !important; } }
+  @media (prefers-reduced-motion: reduce) { .win img, .img.full img { transition: none; } .inner { transition: none; transform: none !important; } .sweep { animation: none !important; } }
 
   .frame { position: absolute; inset: 0; padding: 3.5cqw; display: flex; flex-direction: column; gap: 2cqw; background: var(--bg); border: 2.5cqw solid var(--bd); border-radius: 4.5cqw; box-sizing: border-box; }
   .r-common { --bg: #e9d9b8; --bd: #b98d55; }
@@ -187,9 +192,12 @@
   .full .pow { color: #ffb4a8; border-color: #ffb4a8; }
 
   .img { position: relative; }
-  .win { flex: 1; min-height: 0; border: 1.4cqw solid #5a4128; border-radius: 1.5cqw; background: #3d2c1b; overflow: visible; box-shadow: inset 0 0 0 .6cqw #0004; }
-  .r-holo .win { border-color: #6b7480; background: #2d333b; }
+  .img { background: linear-gradient(160deg, color-mix(in srgb, var(--bd) 50%, #000), #0b0d11); }
+  .win { flex: 1; min-height: 0; border: 1.4cqw solid #5a4128; border-radius: 1.5cqw; overflow: visible; box-shadow: inset 0 0 0 .6cqw #0004; }
+  .r-holo .win { border-color: #6b7480; }
   .win :global(svg), .img.full :global(svg), .win img, .img.full img { width: 100%; height: 100%; display: block; object-fit: cover; object-position: center; }
+  .win img, .img.full img { opacity: 0; transition: opacity .3s ease-out; }
+  .win img:global(.ld), .img.full img:global(.ld) { opacity: 1; }
   .win :global(svg), .win img { border-radius: .6cqw; overflow: hidden; }
   .miss { width: 100%; height: 100%; display: grid; place-content: center; justify-items: center; gap: 1cqw; border-radius: .6cqw;
     background: repeating-linear-gradient(-45deg, #0002 0 2cqw, #0000 2cqw 4cqw), radial-gradient(circle at 50% 45%, #fff1, #0004);
@@ -237,7 +245,7 @@
   @keyframes sweep { from { background-position: 150% 0; } to { background-position: -50% 0; } }
 
   /* back */
-  .back { position: absolute; inset: 0; }
+  .back { position: absolute; inset: 0; background: linear-gradient(135deg, #2d3640, #10151b); }
   .back svg { width: 100%; height: 100%; display: block; }
   .shine { position: absolute; inset: 0; background: linear-gradient(115deg, #0000 30%, #fff3 45%, #0000 60%); pointer-events: none; }
 </style>

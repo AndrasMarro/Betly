@@ -3,7 +3,7 @@ import { settings } from './state.svelte';
 import { supplies, loadSupplies } from './market.svelte';
 
 export type Achievement = {
-  id: string; game: string; kind: 'rounds' | 'streak' | 'score'; board: string | null; tier: 1 | 2 | 3;
+  id: string; game: string; kind: 'rounds' | 'streak' | 'wins' | 'score'; board: string | null; tier: 1 | 2 | 3;
   goal: number; progress: number; done: boolean; claimed: boolean; reward: number; name_de: string; name_en: string;
 };
 
@@ -61,6 +61,7 @@ export const goalText = (a: Achievement) => {
   const g = a.goal;
   if (a.kind === 'rounds') return L(`${g} Runden spielen`, `Play ${g} rounds`);
   if (a.kind === 'streak') return L(`${g} Siege in Folge`, `${g} wins in a row`);
+  if (a.kind === 'wins') return L(`${g} Partien gewinnen`, `Win ${g} matches`);
   switch (a.board) {
     case 'crossy': return L(`${g} Schritte schaffen`, `Make ${g} steps`);
     case 'ms-medium': return L(`Mittel in höchstens ${g} s lösen`, `Clear medium in ${g} s or less`);

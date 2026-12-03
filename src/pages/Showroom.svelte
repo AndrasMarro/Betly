@@ -54,7 +54,10 @@
   $effect(() => {
     const c = cur?.id; if (!c || !strip) return;
     const el = strip.querySelector<HTMLElement>(`[data-id="${c}"]`);
-    el?.scrollIntoView({ inline: 'center', block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    if (!el) return;
+    // horizontal only: scrollIntoView would also scroll the page when the strip is below the fold
+    const s = strip.getBoundingClientRect(), r = el.getBoundingClientRect();
+    strip.scrollTo({ left: strip.scrollLeft + r.left - s.left - (s.width - r.width) / 2, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
   });
   const pickKind = (k: string) => { kind = k as typeof kind; rf = null; sel = undefined; };
 
@@ -200,12 +203,14 @@
   .fchip:active { transform: scale(.96); }
   @media (hover: hover) { .fchip:hover { color: var(--text); } }
 
-  .room { position: relative; width: 100%; min-height: 520px; display: grid; place-items: center; padding: 28px 0 calc(var(--ref, 60px) + 40px); border-radius: 20px; overflow: hidden; background: #07080b; isolation: isolate; }
+  .room { position: relative; width: 100%; height: calc(var(--ref, 60px) * 3 + 76px); box-sizing: border-box; display: grid; place-items: center; padding: 32px 0 calc(var(--ref, 60px) + 44px); border-radius: 20px; overflow: hidden; background: #07080b; isolation: isolate; }
   .spot { position: absolute; inset: 0; z-index: -1; background: radial-gradient(ellipse 55% 60% at 50% 42%, color-mix(in srgb, var(--c) 38%, transparent), transparent 70%), radial-gradient(ellipse 80% 30% at 50% 100%, color-mix(in srgb, var(--c) 18%, transparent), transparent 70%); transition: background .4s var(--ease-snap); }
-  .piece { display: grid; justify-items: center; animation: pin .5s var(--spring-snappy) backwards; }
+  .piece { position: relative; display: grid; justify-items: center; animation: pin .5s var(--spring-snappy) backwards; }
+  .piece::after { content: ''; position: absolute; left: 8%; right: 8%; bottom: -10px; height: 18px; border-radius: 50%; background: radial-gradient(ellipse, rgba(0, 0, 0, .75), transparent 70%); filter: blur(3px); pointer-events: none; }
   @keyframes pin { from { opacity: 0; transform: translateY(10px) scale(.96); } }
   /* reflection belongs to the tilted element itself and fades out softly (Chromium/Safari; others just get none) */
-  .obj { filter: drop-shadow(0 18px 30px color-mix(in srgb, var(--c) 35%, #000)); -webkit-box-reflect: below 6px linear-gradient(to bottom, transparent 50%, rgba(255, 255, 255, .3)); }
+  .piece { filter: drop-shadow(0 22px 28px color-mix(in srgb, var(--c) 40%, #000)); }
+  .obj { -webkit-box-reflect: below 6px linear-gradient(to bottom, transparent 50%, rgba(255, 255, 255, .3)); }
   .wimg { display: block; max-width: 100%; height: auto; image-rendering: auto; }
   .float { animation: bob 5s ease-in-out infinite; }
   @keyframes bob { 50% { transform: translateY(-8px); } }
@@ -256,6 +261,6 @@
   .pc:active:not(:disabled) { transform: scale(.95); }
   @media (hover: hover) { .pc:hover:not(:disabled) { transform: scale(1.04); } }
   .sc > .btn { justify-self: center; }
-  @media (max-width: 560px) { .room { min-height: 440px; } .arr { width: 36px; height: 36px; margin-top: -18px; } .arr.l { left: 4px; } .arr.r { right: 4px; } }
+  @media (max-width: 560px) { .arr { width: 36px; height: 36px; margin-top: -18px; } .arr.l { left: 4px; } .arr.r { right: 4px; } }
   @media (prefers-reduced-motion: reduce) { .piece, .info { animation: fade .25s var(--ease-snap) backwards; } .float { animation: none; } @keyframes fade { from { opacity: 0; } } .th, .fchip, .arr, .slot, .pc, .kinds button { transition: none; } }
 </style>
