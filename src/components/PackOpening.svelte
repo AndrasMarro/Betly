@@ -185,7 +185,7 @@
   const DUST = Array.from({ length: 22 }, (_, i) => ({ x: rnd(i, 1) * 100, s: 1.5 + rnd(i, 2) * 2.5, dur: 9 + rnd(i, 3) * 10, dl: -rnd(i, 4) * 14, dx: (rnd(i, 5) - 0.5) * 80 }));
 </script>
 
-<svelte:window bind:innerWidth={iw} bind:innerHeight={ih} onkeydown={(e) => e.key === 'Escape' && phase === 'end' && onclose()} />
+<svelte:window bind:innerWidth={iw} bind:innerHeight={ih} onkeydown={(e) => e.key === 'Escape' && (phase === 'end' || variant === 'ach') && onclose()} />
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 <div class="stage" role="dialog" tabindex="-1" aria-modal="true" aria-label={L('Pack öffnen', 'Opening a pack')} onpointerdown={stageDown} onpointerup={stageUp} onclick={stageClick}
@@ -266,7 +266,7 @@
       <button class="btn" class:primary={still} bind:this={btn} onclick={openByButton} disabled={opened}>{L('Öffnen', 'Open')}</button>
     {:else if phase === 'stack'}
       <button class="btn primary" bind:this={btn} onclick={advance}>{ups[cur] ? L('Weiter', 'Next') : L('Aufdecken', 'Reveal')}</button>
-      <button class="btn ghost" onclick={revealAll}>{L('Alle aufdecken', 'Reveal all')}</button>
+      {#if N > 1}<button class="btn ghost" onclick={revealAll}>{L('Alle aufdecken', 'Reveal all')}</button>{/if}
     {:else}
       {#if variant !== 'ach' && onagain}<button class="btn primary" onclick={onagain} disabled={busy || !canAgain}>{L('Noch ein Pack', 'Another pack')} · {fmt(price)}</button>{/if}
       <a class="btn" href="#/album">{L('Zum Album', 'To album')}</a>

@@ -10,7 +10,10 @@
   let busy = $state(false);
   let drawn = $state<{ cards: string[]; isNew: boolean[] } | null>(null);
   const frac = $derived(fill(a));
-  async function claim() {
+  // the popover sits in the top layer and has a transform: close it and render the pack on <body>, else the fixed stage is anchored to / clipped by it
+  const portal = (n: HTMLElement) => { document.body.appendChild(n); return { destroy: () => n.remove() }; };
+  async function claim(e: MouseEvent) {
+    (e.currentTarget as HTMLElement).closest<HTMLElement>('[popover]')?.hidePopover();
     busy = true;
     const had = a.hidden_card;
     const err = await claimAchievement(a.id);
@@ -47,7 +50,7 @@
     {:else if a.done}<button class="btn sm primary" disabled={busy} onclick={claim}>{L('Abholen', 'Claim')}</button>{/if}
   </span>
 </div>
-{#if drawn}<PackOpening {drawn} variant="ach" onclose={() => (drawn = null)} />{/if}
+{#if drawn}<div use:portal style="display:contents"><PackOpening {drawn} variant="ach" onclose={() => (drawn = null)} /></div>{/if}
 
 <style>
   .row { --m: #c0814a; display: grid; grid-template-columns: 34px 1fr auto auto 86px; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 14px; background: var(--surface-2); border: 1px solid var(--line); }
