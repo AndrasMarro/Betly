@@ -29,7 +29,7 @@
   let staked = $state(0);
   let coinsGot = $state(0);
   let ranked: Run | null = null; // ranked run: its seed builds the world
-  let starting = $state(false); // waiting for the server's seed after the first key
+  let starting = $state(true); // waiting for the server's seed (fetched when the round is ready)
   let rres = $state<Outcome>(null);
   let rec = $state(false);
   let flash = $state<{ text: string; id: number; big?: boolean } | null>(null);
@@ -44,6 +44,8 @@
   let cn = 0; // ticks of the ranked run
   const RCODES: CInput[] = ['up', 'down', 'left', 'right', 'cash'];
   const stepper = fixedStep<CInput>((ins) => {
+    // before the first hop the world holds still in its start state: the replay check starts the seeded world at tick 0 with that hop
+    if (phase === 'ready') return;
     const at = cn++;
     if (recd) for (const i of ins) recd.push(at, RCODES.indexOf(i));
     engineTick(run, ins, onEv);
@@ -94,28 +96,34 @@
     if (phase === 'dead') return;
     if (phase === 'ready') {
       // every run is played for credits: no stake, no reward
-      if (starting) return;
+      if (starting) return; // the run (seed) is still being fetched: the world is not shown yet
       const amt = Math.min(MAX_STAKE, Math.floor(wallet.balance), Math.max(MIN_STAKE, Math.round(betAmt)));
       if (amt < MIN_STAKE) { bump(); return; }
-      starting = true;
-      startRun('crossy').then((r) => {
-        starting = false;
-        if (!alive || phase !== 'ready' || amt > wallet.balance) return;
-        ranked = r; rres = null; rec = false;
-        if (r) reset(rng(r.seed));
-        cn = 0;
-        recd = r ? recorder(VERSION, 'crossy', r.seed) : null;
-        staked = amt;
-        takeStake(amt);
-        phase = 'play';
-        run.phase = 'play';
-        stepper.rebase(performance.now());
-        stepper.push(performance.now(), d);
-      });
+      cn = 0;
+      recd = ranked ? recorder(VERSION, 'crossy', ranked.seed) : null;
+      staked = amt;
+      takeStake(amt);
+      phase = 'play';
+      run.phase = 'play';
+      stepper.rebase(performance.now());
+      stepper.push(performance.now(), d);
       return;
     }
     stepper.push(at, d);
   }
+  /** New round: fetch the ranked run up front and build the world from its seed, so the world shown is the one played. */
+  let prep = 0;
+  function prepare() {
+    const me = ++prep;
+    starting = true; ranked = null; rres = null; rec = false;
+    reset();
+    startRun('crossy').then((r) => {
+      if (!alive || me !== prep) return;
+      if (r) { ranked = r; reset(rng(r.seed)); } // no run (offline/login): keep the local world
+      starting = false;
+    });
+  }
+  function again() { reset(); phase = 'ready'; prepare(); }
   function bump() { shake = Math.max(shake, 0.12); }
 
   function die(c: Exclude<typeof cause, ''>) {
@@ -164,7 +172,7 @@
     if ((e.target as HTMLElement).closest('input, select, textarea')) return;
     if (KEYS[e.code]) { e.preventDefault(); if (!e.repeat) move(KEYS[e.code], e.timeStamp); return; }
     if (e.code === 'Enter' && phase === 'play' && staked) { e.preventDefault(); if (!e.repeat) cash(e.timeStamp); return; }
-    if ((e.code === 'Space' || e.code === 'Enter') && phase === 'dead' && deadT > 0.6) { e.preventDefault(); reset(); phase = 'ready'; }
+    if ((e.code === 'Space' || e.code === 'Enter') && phase === 'dead' && deadT > 0.6) { e.preventDefault(); again(); }
     else if (e.code === 'Space') e.preventDefault();
   }
   let touch: { x: number; y: number } | null = null;
@@ -173,7 +181,7 @@
     if (!touch) return;
     const dx = e.clientX - touch.x, dy = e.clientY - touch.y;
     touch = null;
-    if (phase === 'dead') { if (deadT > 0.6) { reset(); phase = 'ready'; } return; }
+    if (phase === 'dead') { if (deadT > 0.6) again(); return; }
     if (Math.max(Math.abs(dx), Math.abs(dy)) < 20) return move('up'); // tap = hop forward
     move(Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : dy > 0 ? 'down' : 'up');
   }
@@ -188,6 +196,7 @@
   let raf = 0, last = performance.now(), clock = 0, warnTick = 0;
   onMount(() => {
     coarse = matchMedia('(pointer: coarse)').matches;
+    prepare();
     fit = () => {
       // full screen: as big as the screen allows, keeping the shape
       if (fs.on) { const h = innerHeight - 24; W = Math.round(Math.min(wrap.clientWidth - 24, h / 1.15)); H = Math.round(Math.min(W * 1.15, h)); return; }
@@ -240,6 +249,7 @@
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const sx = shake > 0 ? (Math.random() - 0.5) * shake * 18 : 0, sy = shake > 0 ? (Math.random() - 0.5) * shake * 18 : 0;
     ctx.translate(sx, sy);
+    if (starting && phase === 'ready') { ctx.fillStyle = '#6fbf4a'; ctx.fillRect(-20, -20, W + 40, H + 40); ctx.setTransform(1, 0, 0, 1, 0, 0); return; } // seed not here yet: neutral, not a world that would change
     const Y = (row: number) => H - (row - cam + 1) * C; // top of a row's footprint
     const lo = Math.floor(cam) - 2, hi = Math.floor(cam) + rows;
     // ground
