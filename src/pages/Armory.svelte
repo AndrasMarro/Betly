@@ -87,13 +87,14 @@
     await wait(quick ? 250 : 650);
     if (!alive) return;
     const prize = WEAPONS.find((w) => w.id === r.weapon)!;
-    reel = Array.from({ length: WIN_AT + 6 }, (_, i) => (i === WIN_AT ? prize : roll()));
+    reel = Array.from({ length: WIN_AT + 16 }, (_, i) => (i === WIN_AT ? prize : roll()));
     offset = 0; phase = 'spin';
     await tick();
     const center = (viewport?.clientWidth ?? 600) / 2;
     const target = WIN_AT * STEP + ITEM / 2 - center + (Math.random() - 0.5) * ITEM * 0.7;
     const still = reduce();
-    const dur = still ? 300 : quick ? 1600 : 6500;
+    const dur = still ? 300 : quick ? 1600 : 5600;
+    const acc = still || quick ? 0 : 500; // soft start: ease-in for 0.5 s, then a long run-out
     // near miss: glide a bit past the prize, hang there, then creep back onto it (result unchanged)
     const over = still || quick ? 0 : ITEM * (0.5 + Math.random() * 0.15);
     const t0 = performance.now();
@@ -101,7 +102,10 @@
     await new Promise<void>((done) => {
       const frame = (now: number) => {
         const k = Math.min(1, (now - t0) / dur);
-        offset = (target + over) * (1 - Math.pow(1 - k, still ? 3 : 4.6)); // long, soft run-out
+        const t = now - t0, n = still ? 3 : 4, T = dur - acc;
+        const v = (target + over) / (acc / 2 + T / n); // px/ms at the end of the ease-in
+        offset = t < acc ? (v * t * t) / (2 * acc) : (acc ? (v * acc) / 2 : 0) + ((v * T) / n) * (1 - Math.pow(1 - (t - acc) / T, n));
+        if (k >= 1) offset = target + over;
         fast = k < 0.2;
         const idx = Math.floor((offset + center) / STEP);
         if (idx !== last) { last = idx; rec.play(6.195, 0.07, 1.3); glow = RCOLOR[reel[Math.min(idx, reel.length - 1)]?.rarity ?? 0]; }
@@ -176,7 +180,7 @@
             </span>
             <span class="plate">
               <b>{L(c.name[0], c.name[1])}</b>
-              <small class="mono">{got}/12 · {fmt(c.price)}{#if keys(c.id)} · <CardIcon name="key" size={12} />×{keys(c.id)}{/if}</small>
+              <small class="mono">{got}/12 · <span class="chip" data-v="1000" style="--size:13px"></span>{fmt(c.price)}{#if keys(c.id)} · <CardIcon name="key" size={12} />×{keys(c.id)}{/if}</small>
             </span>
           </button>
         {/each}
@@ -191,7 +195,7 @@
         <div class="acts">
           {#if keys(box.id) || phase !== 'idle'}
             <button class="btn primary go" disabled={phase !== 'idle'} onclick={unlock}><CardIcon name="key" size={18} />{phase === 'idle' ? L('Aufschliessen', 'Unlock') : L('Öffnet …', 'Opening …')}{#if phase === 'idle'} <span class="kc mono">×{keys(box.id)}</span>{/if}</button>
-            <button class="btn more" disabled={busy || phase !== 'idle' || wallet.balance < box.price} onclick={getKey} title={L('Weiteren Schlüssel kaufen', 'Buy another key')}>+<CardIcon name="key" size={16} /><span class="cprice">{fmt(box.price)}</span></button>
+            <button class="btn more" disabled={busy || phase !== 'idle' || wallet.balance < box.price} onclick={getKey} title={L('Weiteren Schlüssel kaufen', 'Buy another key')}>+<span class="cprice"><span class="chip" data-v="1000" style="--size:16px"></span>{fmt(box.price)}</span></button>
           {:else}
             <button class="btn primary go buy" disabled={busy || wallet.balance < box.price} onclick={getKey}><CardIcon name="key" size={18} />{L('Schlüssel kaufen', 'Buy key')} <span class="cprice mono"><span class="chip" data-v="1000" style="--size:16px"></span>{fmt(box.price)}</span></button>
           {/if}
@@ -259,8 +263,7 @@
       <p class="mono have">×{own(w.id)} · <CardIcon name="shard" size={13} /> {wvalue(w)}</p>
       <div class="acts">
         <button class="btn primary" disabled={!keys(box.id) && wallet.balance < box.price} onclick={again}>
-          <CardIcon name="key" size={16} />{keys(box.id) ? L(`Nächste aufschliessen (×${keys(box.id)})`, `Unlock next (×${keys(box.id)})`) : L('Schlüssel kaufen und öffnen', 'Buy key and open')}
-          {#if !keys(box.id)}<span class="cprice">{fmt(box.price)}</span>{/if}
+          {#if keys(box.id)}<CardIcon name="key" size={16} />{L(`Nächste aufschliessen (×${keys(box.id)})`, `Unlock next (×${keys(box.id)})`)}{:else}{L('Schlüssel kaufen und öffnen', 'Buy key and open')} <span class="cprice"><span class="chip" data-v="1000" style="--size:16px"></span>{fmt(box.price)}</span>{/if}
         </button>
         <a class="btn" href="#/arsenal" onclick={done}>{L('Zum Arsenal', 'To arsenal')}</a>
         <button class="btn ghost" onclick={done}>{L('Fertig', 'Done')}</button>
@@ -324,7 +327,6 @@
   .crate:disabled { cursor: default; }
   .img { position: relative; width: 100%; aspect-ratio: 3 / 2; }
   .img img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; transition: opacity .35s var(--ease-snap), transform .5s var(--spring-snappy); }
-  .img::before { content: ''; position: absolute; left: 50%; top: 80%; width: 70%; height: 13%; translate: -50% 0; border-radius: 50%; background: radial-gradient(closest-side, rgba(0,0,0,.6), rgba(0,0,0,.25) 60%, transparent); filter: blur(5px); pointer-events: none; }
   .plate { display: grid; justify-items: center; gap: 1px; padding: 5px 12px 6px; border-radius: 10px; background: rgba(10,11,16,.6); border: 1px solid rgba(255,255,255,.08); text-align: center; }
   .crate.on .plate { border-color: color-mix(in srgb, var(--c) 60%, transparent); }
   .plate b { font-size: .92rem; letter-spacing: -.01em; }

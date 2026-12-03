@@ -29,8 +29,12 @@
     <div class="bar" aria-hidden="true"><i style:transform="scaleX({frac})"></i></div>
   </div>
   <span class="num mono">{progressText(a)}</span>
-  <span class="rw k-{a.reward_kind}" title={L('Belohnung', 'Reward')}>
-    {#if a.reward_kind === 'credits'}<span class="chip" data-v="1000" style="--size:15px"></span>{:else}<CardIcon name={a.reward_kind === 'shards' ? 'shard' : a.reward_kind === 'tokens' ? 'token' : 'energy'} size={15} />{/if}<b class="mono">{a.reward_kind === 'credits' ? fmt(a.reward) : a.reward}</b>
+  {#snippet prize(kind: Achievement['reward_kind'], n: number)}
+    <span class="pz k-{kind}">{#if kind === 'credits'}<span class="chip" data-v="1000" style="--size:15px"></span>{:else}<CardIcon name={kind === 'shards' ? 'shard' : kind === 'tokens' ? 'token' : 'energy'} size={15} />{/if}<b class="mono">{kind === 'credits' ? fmt(n) : n}</b></span>
+  {/snippet}
+  <span class="rw" title={L('Belohnung', 'Reward')}>
+    {@render prize(a.reward_kind, a.reward)}
+    {#if a.extra_kind && a.extra}{@render prize(a.extra_kind, a.extra)}{/if}
     {#if a.hidden_card}<i class="hc" class:got={a.claimed} title={a.claimed ? L('Karte erhalten', 'Card received') : L('Versteckte Karte', 'Hidden card')}>{a.claimed ? '✓' : '?'}</i>{/if}
   </span>
   <span class="act">
@@ -51,11 +55,12 @@
   .bar { height: 5px; border-radius: 3px; background: var(--line); overflow: hidden; margin-top: 3px; }
   .bar i { display: block; height: 100%; width: 100%; background: var(--m); transform-origin: 0 0; transition: transform .5s var(--ease-snap); }
   .num { font-size: .78rem; color: var(--muted); }
-  .rw { display: inline-flex; align-items: center; gap: 4px; color: #a78bfa; }
-  .rw.k-energy { color: #ffd24a; } .rw.k-tokens { color: #2fd3a6; }
+  .rw { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: end; }
+  .pz { display: inline-flex; align-items: center; gap: 4px; color: #a78bfa; }
+  .pz.k-energy { color: #ffd24a; } .pz.k-tokens { color: #2fd3a6; }
   .hc { display: inline-grid; place-items: center; width: 18px; height: 24px; margin-left: 4px; border-radius: 4px; font: 800 .75rem/1 system-ui, sans-serif; font-style: normal; color: #ffc933; border: 1px dashed #ffc93399; background: repeating-linear-gradient(-45deg, #0000 0 4px, #ffffff10 4px 8px); }
   .hc.got { border-style: solid; color: var(--accent); border-color: var(--accent); }
-  .rw b { color: var(--text); font-size: .9rem; }
+  .pz b { color: var(--text); font-size: .9rem; }
   .act { display: flex; justify-content: flex-end; }
   .ok { color: var(--accent); display: grid; }
   @media (max-width: 560px) {

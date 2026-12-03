@@ -99,7 +99,6 @@
 <div class="stage" role="dialog" aria-modal="true" aria-label={L('Kiste aufschliessen', 'Unlocking a crate')} style:--c={color}>
   {#if show}
     <div class="crate" class:shake class:lit={st === 'done'}>
-      <div class="floor" aria-hidden="true"></div>
       <div class="light" style:opacity={frame / FR} aria-hidden="true"></div>
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div class="frame" class:ready={!!url && !still && st !== 'run' && st !== 'done'} class:drag={st === 'drag'} bind:this={area} onpointerdown={down} onpointermove={mv} onpointerup={up} onpointercancel={up}>
@@ -128,7 +127,6 @@
   .crate.shake { animation: shake .7s var(--ease-snap); }
   @keyframes shake { 15% { transform: rotate(-2.5deg) translateY(-2px) } 30% { transform: rotate(2.5deg) } 45% { transform: rotate(-2deg) translateY(-3px) } 60% { transform: rotate(1.5deg) } 75% { transform: rotate(-1deg) } 90% { transform: scale(1.02) } }
   .frame { position: relative; width: 100%; aspect-ratio: 3 / 2; overflow: hidden; touch-action: none; -webkit-mask-image: radial-gradient(ellipse 50% 50% at 50% 50%, #000 70%, transparent 100%); mask-image: radial-gradient(ellipse 50% 50% at 50% 50%, #000 70%, transparent 100%); }
-  .floor { position: absolute; left: 50%; top: 88%; width: 62%; height: 9%; translate: -48% 0; border-radius: 50%; pointer-events: none; background: radial-gradient(closest-side, rgba(0, 0, 0, .62), rgba(0, 0, 0, .28) 60%, transparent); filter: blur(6px); }
   .frame.ready { cursor: grab; }
   .frame.drag { cursor: grabbing; }
   .frame img { position: absolute; left: 0; top: 0; width: 1600%; max-width: none; height: 100%; pointer-events: none; will-change: transform, opacity; transform: translate3d(0, 0, 0); backface-visibility: hidden; }

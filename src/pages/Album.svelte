@@ -25,9 +25,27 @@
   let busy = $state(false);
   // secrets (081-086) only show once found; they live in their own group page
   const page = $derived(ALL_CARDS.filter((d) => d.group === grp && (d.rarity !== 'gold' || own(d.id) > 0)));
-  const dupes = $derived(CARD_SET_1.reduce((n, d) => n + Math.max(0, own(d.id) - 1), 0));
+  const dupes = $derived(ALL_CARDS.reduce((n, d) => n + Math.max(0, own(d.id) - 1), 0));
+  const RN: Record<string, [string, string]> = { common: ['Common', 'Common'], uncommon: ['Uncommon', 'Uncommon'], holo: ['Holo', 'Holo'], ultra: ['Full-Art', 'Full Art'], gold: ['Gold / Secret', 'Gold / Secret'] };
+  // gold/secret and exclusive duplicates are only disenchanted after a separate question
+  const rareDupe = (d: SetCardDef) => d.rarity === 'gold' || d.series === 2;
+  function dupeAll() {
+    const extra = (d: SetCardDef) => Math.max(0, own(d.id) - 1);
+    const by = (f: (d: SetCardDef) => boolean) => ALL_CARDS.filter(f).reduce((n, d) => n + extra(d), 0);
+    const plain = (['common', 'uncommon', 'holo', 'ultra'] as const).map((r) => [r, by((d) => !rareDupe(d) && d.rarity === r)] as const).filter(([, n]) => n > 0);
+    const rare = ALL_CARDS.filter((d) => rareDupe(d) && extra(d) > 0);
+    const list = plain.map(([r, n]) => `${n}× ${L(RN[r][0], RN[r][1])}`).join(', ');
+    if (plain.length && !sure(`Diese Dubletten zerlegen? ${list}. Von jeder Karte bleibt eine.`, `Disenchant these duplicates? ${list}. One copy of each card stays.`)) return;
+    let alsoRare = false;
+    if (rare.length) {
+      const names = rare.map((d) => `${extra(d)}× ${L(d.name[0], d.name[1])} (${d.series === 2 ? L('Exklusiv', 'Exclusive') : 'Gold'})`).join(', ');
+      alsoRare = sure(`Achtung, seltene Dubletten: ${names}. Auch diese zerlegen? «Abbrechen» behält sie.`, `Careful, rare duplicates: ${names}. Disenchant these too? "Cancel" keeps them.`);
+      if (!alsoRare && !plain.length) return;
+    }
+    run(() => disenchantDupes(1, alsoRare));
+  }
   const cw = $derived(Math.max(96, Math.min(160, Math.floor((innerWidth - 110) / 2))));
-  const dupeDust = $derived(CARD_SET_1.reduce((n, d) => n + Math.max(0, own(d.id) - 1) * DUST[d.rarity][0], 0));
+  const dupeDust = $derived(ALL_CARDS.filter((d) => !rareDupe(d)).reduce((n, d) => n + Math.max(0, own(d.id) - 1) * DUST[d.rarity][0], 0));
   const pct = $derived(Math.round((have(main) / main.length) * 100));
   const tabs = $derived(groups.filter((g) => g === 'ach' || main.some((d) => d.group === g) || secrets.some((d) => d.group === g)).map((g) => {
     const l = g === 'ach' ? CARD_ACH : main.filter((d) => d.group === g);
@@ -59,7 +77,7 @@
       </div>
       <div class="side">
         <span class="cprice dust" title={L('Splitter', 'Shards')}><CardIcon name="shard" size={18} /> {collection.dust}</span>
-        <button class="btn" disabled={busy || dupes === 0} onclick={() => sure('Alle Dubletten zerlegen? Von jeder Karte bleibt eine.', 'Disenchant all duplicates? One copy of each card stays.') && run(() => disenchantDupes(1))}>
+        <button class="btn" disabled={busy || dupes === 0} onclick={dupeAll}>
           <CardIcon name="shard" size={16} />
           <span>{L(`Alle Dubletten zerlegen (${dupes})`, `Disenchant all duplicates (${dupes})`)}</span>
           {#if dupes > 0}<span class="cprice dust">+{dupeDust}</span>{/if}

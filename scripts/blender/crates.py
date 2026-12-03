@@ -174,18 +174,59 @@ def shell(root, body_mat, inner_mat, lid_mat, prefix):
     cube(prefix + '-lidin', W - 2 * T, D - 2 * T, 0.02, (0, -D / 2, LID * 0.58), inner_mat, bevel=0.005, parent=hinge)
     return hinge, lid
 
+PH = os.path.expanduser('~/Documents/BlenderProjects/Assets/Poly Haven/green_metal_rust/textures/green_metal_rust_')
+def m_olive(name, tint=(0.62, 0.7, 0.42), bright=1.9):
+    """Poly Haven green_metal_rust (CC0) painted olive steel, box-mapped, tinted to olive drab."""
+    m, n, l, p = mat(name)
+    tc = n.new('ShaderNodeTexCoord'); mp = n.new('ShaderNodeMapping'); mp.inputs['Scale'].default_value = (0.9, 0.9, 0.9)
+    l.new(tc.outputs['Object'], mp.inputs['Vector'])
+    def img(suffix, cs):
+        t = n.new('ShaderNodeTexImage'); t.image = bpy.data.images.load(PH + suffix, check_existing=True)
+        t.image.colorspace_settings.name = cs; t.projection = 'BOX'; t.projection_blend = 0.25
+        l.new(mp.outputs['Vector'], t.inputs['Vector']); return t
+    d = img('diff_1k.jpg', 'sRGB'); r = img('rough_1k.jpg', 'Non-Color'); nr = img('nor_gl_1k.exr', 'Non-Color')
+    mx = n.new('ShaderNodeMix'); mx.data_type = 'RGBA'; mx.blend_type = 'MULTIPLY'; mx.inputs['Factor'].default_value = 1
+    l.new(d.outputs['Color'], mx.inputs[6]); mx.inputs[7].default_value = (*[min(1, c * bright) for c in tint], 1)
+    l.new(mx.outputs[2], p.inputs['Base Color'])
+    l.new(r.outputs['Color'], p.inputs['Roughness'])
+    nm = n.new('ShaderNodeNormalMap'); nm.inputs['Strength'].default_value = 0.8; l.new(nr.outputs['Color'], nm.inputs['Color']); l.new(nm.outputs['Normal'], p.inputs['Normal'])
+    p.inputs['Metallic'].default_value = 0.15; p.inputs['Coat Weight'].default_value = 0.25; p.inputs['Coat Roughness'].default_value = 0.2
+    return m
+
+def m_flat(name, c, rough=0.55, metal=0.0):
+    m, n, l, p = mat(name); p.inputs['Base Color'].default_value = (*c, 1); p.inputs['Roughness'].default_value = rough; p.inputs['Metallic'].default_value = metal
+    return m
+
+def text(name, s, size, loc, rot, mat_, parent):
+    cu = bpy.data.curves.new(name, 'FONT'); cu.body = s; cu.size = size; cu.extrude = 0.004; cu.align_x = 'CENTER'; cu.align_y = 'CENTER'; cu.space_character = 1.15
+    o = link(bpy.data.objects.new(name, cu)); o.location = loc; o.rotation_euler = rot; cu.materials.append(mat_); o.parent = parent
+    return o
+
 def field(root):
-    olive = m_paint('field-olive', (0.06, 0.075, 0.03), (0.03, 0.04, 0.018), (0.35, 0.33, 0.28), rough=0.7)
-    steel = m_metal('field-steel', (0.5, 0.5, 0.48), 0.45)
+    olive = m_olive('field-olive')
+    dark = m_olive('field-olive-dark', tint=(0.42, 0.48, 0.28), bright=1.9)
+    steel = m_flat('field-steel', (0.2, 0.21, 0.19), 0.4, 0.15)
+    stencil = m_flat('field-stencil', (0.78, 0.74, 0.58), 0.8)
     felt = m_cloth('field-felt', (0.07, 0.012, 0.016), sheen=0.4)
     hinge, lid = shell(root, olive, felt, olive, 'field')
-    # lid stiffening ribs and a stencil plate
-    for x in (-0.65, 0, 0.65): cube(f'field-rib{x}', 0.08, D - 0.1, 0.04, (x, -D / 2, LID * 0.98), olive, bevel=0.012, parent=hinge)
-    cube('field-plate', 0.62, 0.02, 0.2, (0.55, -D / 2 - 0.012, H * 0.48), steel, bevel=0.006, parent=root)
+    # lid: raised pressed ribs
+    for x in (-0.65, 0, 0.65): cube(f'field-rib{x}', 0.09, D - 0.12, 0.035, (x, -D / 2, LID * 0.99), dark, bevel=0.012, parent=hinge)
+    # body: stamped front panel frame (four beads) around the stencil
+    zc = H * 0.45
+    for i, (sx, sz, x, z) in enumerate([(1.5, 0.025, 0, zc + 0.19), (1.5, 0.025, 0, zc - 0.19), (0.025, 0.4, -0.7625, zc), (0.025, 0.4, 0.7625, zc)]):
+        cube(f'field-bead{i}', sx, 0.02, sz, (x, -D / 2 - 0.008, z), dark, bevel=0.006, segs=2, parent=root)
+    text('field-btl', 'BTL', 0.2, (0, -D / 2 - 0.012, zc), (math.pi / 2, 0, 0), stencil, root)
+    # corner straps (steel) on the vertical edges, with rivets
+    for x in (-W / 2 + 0.07, W / 2 - 0.07):
+        for y in (-D / 2 + 0.07, D / 2 - 0.07):
+            cube(f'field-corner{x}{y}', 0.16, 0.16, H + 0.01, (x, y, H / 2), steel, bevel=0.012, parent=root)
+            for z in (0.12, H - 0.12):
+                cyl(f'field-rv{x}{y}{z}', 0.016, 0.02, (x, y, z), steel, rot=(0, math.pi / 2, 0), parent=root, verts=10)
+        cube(f'field-lcap{x}', 0.14, D + 0.04, 0.045, (x, -D / 2, LID * 0.99), steel, bevel=0.012, parent=hinge)
     for x in (-0.6, 0.6):  # latches
-        cube(f'field-latch{x}', 0.16, 0.05, 0.24, (x, -D / 2 - 0.03, H - 0.07), steel, bevel=0.01, parent=root)
+        cube(f'field-latch{x}', 0.14, 0.05, 0.26, (x, -D / 2 - 0.03, H - 0.08), steel, bevel=0.01, parent=root)
         cube(f'field-catch{x}', 0.12, 0.05, 0.08, (x, -D - 0.03, LID * 0.1), steel, bevel=0.008, parent=hinge)
-    for x in (-W / 2 - 0.05, W / 2 + 0.05):  # side handles
+    for x in (-W / 2 - 0.04, W / 2 + 0.04):  # side handles
         cube(f'field-handle{x}', 0.04, 0.5, 0.06, (x, 0, H * 0.72), steel, bevel=0.012, parent=root)
         for y in (-0.22, 0.22): cube(f'field-hb{x}{y}', 0.07, 0.04, 0.1, (x - math.copysign(0.02, x), y, H * 0.72), steel, bevel=0.008, parent=root)
     art_plane('silver-wing', 1.75, 1.09, (0, 0, T + H * 0.74 + 0.004), (0, 0, math.radians(-6)), root)
@@ -251,9 +292,7 @@ area('rim', (3.0, 3.2, 3.0), 450, (0.75, 0.85, 1.0), 2.5)
 area('fill', (3.6, -3.0, 1.2), 70, (1.0, 0.9, 0.8), 4)
 cd = bpy.data.cameras.new('cam'); cd.lens = 55
 cam = link(bpy.data.objects.new('cam', cd)); cam.location = (-1.9, -5.3, 3.6)
-# soft contact shadow on a transparent floor
-fme = bpy.data.meshes.new('floor'); fme.from_pydata([(-6, -6, 0), (6, -6, 0), (6, 6, 0), (-6, 6, 0)], [], [(0, 1, 2, 3)])
-fl = link(bpy.data.objects.new('floor', fme)); fl.is_shadow_catcher = True
+# no floor: transparent background, no shadow
 c = cam.constraints.new('TRACK_TO'); c.target = target
 sc.camera = cam
 

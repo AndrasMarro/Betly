@@ -4,7 +4,7 @@
   import { onDestroy } from 'svelte';
   import { settings, wallet, fmt } from '../lib/state.svelte';
   import { account } from '../lib/account.svelte';
-  import { CARD_SET_1, CARD_GROUPS } from '../lib/cardSet1';
+  import { CARD_SET_1, CARD_ACH, CARD_GROUPS } from '../lib/cardSet1';
   import { collection, loadCollection, openPack, toCard, PACKS, PITY_AT } from '../lib/cards.svelte';
   import BetlyCard from '../components/BetlyCard.svelte';
     import BoosterPack from '../components/BoosterPack.svelte';
@@ -22,6 +22,7 @@
   let innerWidth = $state(400);
   let busy = $state(false);
   let pack = $state('basis');
+  let ach = $state(false); // the achievement pack is shown, not sold
   let drawn = $state<{ cards: string[]; isNew: boolean[] } | null>(null); // set while the opening overlay is shown
 
   $effect(() => { if (account.user && !collection.loaded) loadCollection(); });
@@ -82,16 +83,30 @@
           <!-- a scrolling shelf: more packs just add to the row -->
           <div class="packs" role="radiogroup" aria-label={L('Pack wählen', 'Choose a pack')}>
             {#each PACKS as p}
-              <button class="pack" class:on={pack === p.id} onclick={() => (pack = p.id)} role="radio" aria-checked={pack === p.id} aria-label={packName(p.id)}>
+              <button class="pack" class:on={!ach && pack === p.id} onclick={() => { pack = p.id; ach = false; }} role="radio" aria-checked={!ach && pack === p.id} aria-label={packName(p.id)}>
                 <BoosterPack variant={p.id as 'basis' | 'sammler'} price={fmt(p.price)} width={innerWidth <= 560 ? 120 : innerWidth < 960 ? 150 : 165} tilt />
                 <span class="pn">{packName(p.id)}</span>
               </button>
             {/each}
+            <button class="pack" class:on={ach} onclick={() => (ach = true)} role="radio" aria-checked={ach} aria-label={L('Erfolgs-Pack', 'Achievement pack')}>
+              <BoosterPack variant="ach" width={innerWidth <= 560 ? 120 : innerWidth < 960 ? 150 : 165} tilt />
+              <span class="pn">{L('Erfolge', 'Achievements')}</span>
+            </button>
             <div class="pack soon" aria-label={L('Neues Pack, kommt bald', 'New pack, coming soon')}>
               <BoosterPack variant="soon" width={innerWidth <= 560 ? 120 : innerWidth < 960 ? 150 : 165} />
               <span class="pn">{L('Bald', 'Soon')}</span>
             </div>
           </div>
+          {#if ach}
+            <p class="blurb"><b>{L('Erfolgs-Pack', 'Achievement pack')}</b> · {L('Nicht zu kaufen und nicht herstellbar. Jede dieser elf exklusiven Karten steckt versteckt in einem besonders schweren Spezial-Erfolg.', 'Not for sale and cannot be crafted. Each of these eleven exclusive cards hides in one especially hard special achievement.')}</p>
+            <div class="achg">
+              {#each CARD_ACH as d (d.id)}
+                {#if collection.qty[d.id]}<BetlyCard card={toCard(d)} width={innerWidth <= 560 ? 84 : 104} strength={6} />
+                {:else}<span class="achl" style:width="{innerWidth <= 560 ? 84 : 104}px"><span>?</span><small class="mono">EX {String(d.no).padStart(3, '0')}</small></span>{/if}
+              {/each}
+            </div>
+            <p class="hint">{L(`Besitz: ${CARD_ACH.filter((d) => collection.qty[d.id]).length} von ${CARD_ACH.length} · zu finden im Tresor unter «Erfolge»`, `Owned: ${CARD_ACH.filter((d) => collection.qty[d.id]).length} of ${CARD_ACH.length} · found under "Achievements"`)}</p>
+          {:else}
           {#key pack}<p class="blurb"><b>{packName(sel.id)}</b> · {L(sel.blurb[0], sel.blurb[1])}</p>{/key}
 
           <button class="btn primary buy" onclick={buy} disabled={busy || !account.user || wallet.balance < sel.price}>
@@ -120,6 +135,7 @@
               {/each}
             </ul>
           </details>
+          {/if}
         </section>
 
       </div>
@@ -212,6 +228,9 @@
   .pack:active { transform: scale(.98); }
   .pn { font-weight: 650; font-size: .92rem; color: var(--muted); }
   .pack.on .pn { color: var(--text); }
+  .achg { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin: 14px auto 6px; max-width: 690px; }
+  .achl { display: grid; place-items: center; align-content: center; gap: 4px; aspect-ratio: 5/7; border-radius: 8px; border: 1px dashed #d8ad4566; color: #d8ad45; background: repeating-linear-gradient(-45deg, #0000 0 6px, #ffffff08 6px 12px); }
+  .achl span { font: 800 1.8rem/1 system-ui, sans-serif; } .achl small { font-size: .65rem; color: var(--muted); }
   .pack.soon { cursor: default; opacity: .75; }
   @media (hover: hover) { .pack:not(.soon):hover { transform: translateY(-4px); } }
 

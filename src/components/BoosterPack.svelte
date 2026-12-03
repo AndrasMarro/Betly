@@ -9,9 +9,9 @@
   // tear (0..1): the top seal peels off from the left, driven by PackOpening; tearing = finger is down (no easing);
   // fall = peeled strip flies off; drop = the empty pouch sinks away
   let { variant, price = '', width = 150, play = false, tilt = false, tear = 0, tearing = false, fall = false, drop = false }:
-    { variant: 'basis' | 'sammler' | 'soon'; price?: string; width?: number; play?: boolean; tilt?: boolean; tear?: number; tearing?: boolean; fall?: boolean; drop?: boolean } = $props();
+    { variant: 'basis' | 'sammler' | 'soon' | 'ach'; price?: string; width?: number; play?: boolean; tilt?: boolean; tear?: number; tearing?: boolean; fall?: boolean; drop?: boolean } = $props();
 
-  const sam = $derived(variant === 'sammler'), soon = $derived(variant === 'soon');
+  const sam = $derived(variant === 'sammler'), soon = $derived(variant === 'soon'), ach = $derived(variant === 'ach');
   const img = $derived(ART[sam ? 'tank-fog' : 'tank-hunter']);
   const N = 24, TEAR = 15; // crimp teeth, tear line in %
   const zig = (y0: number, amp: number, n: number, rev = false) => {
@@ -20,26 +20,33 @@
   };
   const bodyClip = `polygon(${[...zig(TEAR, 0.8, N), ...zig(98.8, 0.8, N, true)].join(',')})`;
   const stripClip = `polygon(${[...zig(0, 0.8, N), ...zig(TEAR, 0.8, N, true)].join(',')})`;
+  // soft, fibrous tear edge: fine deterministic wobble along the seam, fades in with the first bit of tear
+  const edge = (t: number) => Array.from({ length: 41 }, (_, i) => {
+    const y = i * 0.45, w = Math.sin(i * 2.3) * 0.55 + Math.sin(i * 5.1 + 1) * 0.35 + Math.sin(i * 11.7) * 0.15;
+    return [Math.max(0, Math.min(100, t * 100 + w * Math.min(1, t * 25) * 1.1)), y] as const;
+  });
+  const keepRight = (t: number) => `polygon(${[...edge(t).map(([x, y]) => `${x.toFixed(2)}% ${y.toFixed(2)}%`), `${(t * 100).toFixed(2)}% 100%`, '100% 100%', '100% 0'].join(',')})`;
+  const keepLeft = (t: number) => `polygon(${['0 0', ...edge(t).map(([x, y]) => `${x.toFixed(2)}% ${y.toFixed(2)}%`), `${(t * 100).toFixed(2)}% 100%`, '0 100%'].join(',')})`;
 </script>
 
 {#snippet face()}
   <div class="foil"></div>
   <div class="crimp top"></div><div class="crimp bot"></div>
-  <div class="win"><i class="tape a"></i><i class="tape b"></i>{#if soon}<span class="q" aria-hidden="true">?</span>{:else}<img src={img} alt="" />{/if}</div>
+  <div class="win"><i class="tape a"></i><i class="tape b"></i>{#if soon}<span class="q" aria-hidden="true">?</span>{:else if ach}<span class="q tro" aria-hidden="true">★</span>{:else}<img src={img} alt="" />{/if}</div>
   {#if price}<div class="price">{price}</div>{/if}
   <div class="label">
-    <b>{soon ? '???' : sam ? L('Sammler', 'Collector') : L('Basis', 'Basic')}</b>
-    <small>{soon ? L('Kommt bald', 'Coming soon') : `${L('Serie', 'Series')} 1 · ${L('Eröffnungsnacht', 'Opening Night')}`}</small>
-    <em>5 {L('Karten', 'Cards')}</em>
+    <b>{soon ? '???' : ach ? L('Erfolge', 'Awards') : sam ? L('Sammler', 'Collector') : L('Basis', 'Basic')}</b>
+    <small>{soon ? L('Kommt bald', 'Coming soon') : ach ? L('Exklusiv · nicht käuflich', 'Exclusive · not for sale') : `${L('Serie', 'Series')} 1 · ${L('Eröffnungsnacht', 'Opening Night')}`}</small>
+    <em>{ach ? 11 : 5} {L('Karten', 'Cards')}</em>
   </div>
   <div class="gloss"></div>
 {/snippet}
 
-<div class="bp" class:sam class:soon class:play class:tilt style="--w:{width}px">
+<div class="bp" class:sam class:soon class:ach class:play class:tilt style="--w:{width}px">
   <div class="layer body" class:drop style:clip-path={bodyClip}>{@render face()}</div>
   {#if tear > 0 || fall}
-    <div class="cut" class:drag={tearing} style:clip-path="inset(0 0 0 {(tear * 100).toFixed(2)}%)"><div class="layer" style:clip-path={stripClip}>{@render face()}</div></div>
-    <div class="cut peel" class:drag={tearing} class:fall style:--rot="{(tear * 14).toFixed(1)}deg" style:clip-path="inset(0 {(100 - tear * 100).toFixed(2)}% 0 0)"
+    <div class="cut" class:drag={tearing} style:clip-path={keepRight(tear)}><div class="layer" style:clip-path={stripClip}>{@render face()}</div></div>
+    <div class="cut peel" class:drag={tearing} class:fall style:--rot="{(tear * 14).toFixed(1)}deg" style:clip-path={keepLeft(tear)}
       style:transform-origin="{(tear * 100).toFixed(2)}% {TEAR}%" style:transform="rotate({(tear * 14).toFixed(1)}deg) translateY(-{(tear * 3).toFixed(2)}cqw)"><div class="layer" style:clip-path={stripClip}>{@render face()}</div></div>
   {:else}
     <div class="layer strip" style:clip-path={stripClip}>{@render face()}</div>
@@ -52,6 +59,9 @@
   .bp.soon { --f1: #2a2d33; --f2: #15171b; --f3: #08090b; --ink: #c9ced6; --acc: #8b93a0; filter: saturate(.4); }
   .soon .win { display: grid; place-items: center; border-color: #5b616b; background: repeating-linear-gradient(-45deg, #1b1d22 0 6cqw, #22252b 6cqw 12cqw); }
   .q { font: 900 40cqw/1 system-ui, sans-serif; color: #c9ced6; text-shadow: 0 0 6cqw #fff3, 1cqw 1cqw 0 #0008; }
+  .bp.ach { --f1: #3b2a5c; --f2: #1a1030; --f3: #07040e; --ink: #ffe9a8; --acc: #f2c94c; }
+  .ach .win { display: grid; place-items: center; border-color: #f2c94c; background: radial-gradient(circle at 50% 40%, #f2c94c33, #0000 70%), #120a22; }
+  .q.tro { color: #f2c94c; text-shadow: 0 0 8cqw #f2c94c88, 1cqw 1cqw 0 #0008; }
   .bp.sam { --f1: #3a3326; --f2: #14110a; --f3: #050403; --ink: #f6dd93; --acc: #d8ad45; }
   .bp.tilt:hover { transform: perspective(700px) rotateY(-9deg) rotateX(5deg) translateY(-1.5%); }
   .layer { position: absolute; inset: 0; overflow: hidden; }

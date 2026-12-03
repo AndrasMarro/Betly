@@ -620,6 +620,7 @@ async function best(db: PGlite, uid: string, score: number) {
   const open = async (u: string, pack = 'basis', req: string = crypto.randomUUID()) => (await call(u, `select public.open_pack($1, $2) r`, [pack, req])).rows[0] as { r: Res };
   const rar = new Map((await q<{ id: string; rarity: number }>(db, `select id, rarity from public.cards`)).map((c) => [c.id, c.rarity]));
   await db.exec(readFileSync(new URL('009_cards.sql', dir), 'utf8')); // running it twice changes nothing
+  await db.exec(`drop function public.disenchant_dupes(int)`); // re-running 009 brought back the old one-argument version (025 replaced it)
   assert.equal(rar.size, 97); // 86 in series 1 + 11 exclusive (024)
   assert.equal((await one<{ n: string }>(db, `select count(*)::text n from public.cards where series = 1`)).n, '86');
   // catalogue and packs are public; odds of every slot add up to 1
@@ -716,8 +717,9 @@ async function best(db: PGlite, uid: string, score: number) {
   assert.equal((await call(dz, `select public.disenchant('rank-hall', 1) v`)).rows[0].v, 410);
   await assert.rejects(call(dz, `select public.disenchant_dupes(0)`), /keep/);
   await assert.rejects(call(dz, `select public.disenchant_dupes(3)`), /keep/);
-  assert.equal((await call(dz, `select public.disenchant_dupes(1) v`)).rows[0].v, 2410); // one place-jackpot (2 000) goes, tank-hunter has only the locked one
-  assert.equal((await call(dz, `select public.disenchant_dupes(1) v`)).rows[0].v, 2410); // second call changes nothing
+  assert.equal((await call(dz, `select public.disenchant_dupes(1) v`)).rows[0].v, 410); // gold is kept unless asked for (025)
+  assert.equal((await call(dz, `select public.disenchant_dupes(1, true) v`)).rows[0].v, 2410); // one place-jackpot (2 000) goes, tank-hunter has only the locked one
+  assert.equal((await call(dz, `select public.disenchant_dupes(1, true) v`)).rows[0].v, 2410); // second call changes nothing
   assert.deepEqual((await q(db, `select card_id, qty, locked from public.inventory where user_id = $1 order by card_id`, [dz])), [
     { card_id: 'place-jackpot', qty: 1, locked: 0 }, { card_id: 'rank-hall', qty: 0, locked: 0 }, { card_id: 'tank-hunter', qty: 1, locked: 1 }]);
   // craft: card unknown -> card, without dust -> dust, too little -> dust, then 8x the value (009)
@@ -1676,10 +1678,12 @@ async function best(db: PGlite, uid: string, score: number) {
 {
   const db = await fresh(true); const a = await user(db);
   const call = (uid: string | null, sql: string, args: unknown[] = []) => as(db, uid, () => db.query(sql, args));
-  await db.exec(readFileSync(new URL('024_exclusive_cards.sql', dir), 'utf8')); // repeat safe
+  await db.exec(readFileSync(new URL('025_special_achievements.sql', dir), 'utf8')); // repeat safe
   assert.equal((await db.query(`select count(*)::int n from public.cards where series = 2 and rarity = 3`)).rows[0].n, 11);
-  assert.equal((await db.query(`select count(*)::int n from public.achievements where card_id like 'ach-%'`)).rows[0].n, 11);
-  assert.equal((await db.query(`select card_id from public.achievements where id = 'blackjack-rounds-3'`)).rows[0].card_id, 'ach-blackjack');
+  // each exclusive card sits on exactly one special achievement (025), none on the 250-rounds tier any more
+  assert.deepEqual((await db.query(`select card_id, count(*)::int n from public.achievements where card_id is not null group by 1 order by 1`)).rows.map((x) => (x as { n: number }).n), Array(11).fill(1));
+  assert.equal((await db.query(`select card_id from public.achievements where id = 'blackjack-wins-150'`)).rows[0].card_id, 'ach-blackjack');
+  assert.equal((await db.query(`select count(*)::int n from public.achievements where kind = 'rounds' and goal > 250`)).rows[0].n, 0);
   // exclusives cannot be crafted, however many shards; series 1 still can
   await db.query(`insert into public.dust (user_id, amount) values ($1, 1000000) on conflict (user_id) do update set amount = 1000000`, [a]);
   await assert.rejects(call(a, `select public.craft('ach-blackjack')`), /card/);
@@ -1690,6 +1694,48 @@ async function best(db: PGlite, uid: string, score: number) {
     const r = (await call(a, `select public.open_pack('basis', $1) r`, [crypto.randomUUID()]).catch(() => null))?.rows[0] as { r: { cards: string[] } } | undefined;
     if (r) assert.ok(r.r.cards.every((c) => !c.startsWith('ach-')));
   }
+}
+
+// ---------- 025 special achievements ----------
+{
+  const db = await fresh(true); const a = await user(db);
+  const call = (uid: string | null, sql: string, args: unknown[] = []) => as(db, uid, () => db.query(sql, args));
+  const led = (uid: string, game: string, rows: [string, number][]) => db.query(
+    `insert into public.ledger (user_id, delta, reason, game) select $1, d, r, $2 from unnest($3::text[], $4::numeric[]) with ordinality t (r, d, o) order by o`,
+    [uid, game, rows.map((r) => r[0]), rows.map((r) => r[1])]);
+  type Row = { id: string; progress: number; done: boolean; extra_kind: string | null; extra: number };
+  const row = async (id: string) => ((await call(a, `select * from public.my_achievements()`)).rows as Row[]).find((x) => x.id === id)!;
+  // roulette: best round so far x35, then a straight-up hit pays x36
+  await led(a, 'roulette', [['stake', -10], ['payout', 350], ['stake', -10], ['stake', -10], ['payout', 20]]);
+  assert.deepEqual([(await row('roulette-multi-36')).progress, (await row('roulette-multi-36')).done], [35, false]);
+  await assert.rejects(call(a, `select public.claim_achievement('roulette-multi-36')`), /notyet/);
+  await led(a, 'roulette', [['stake', -5], ['payout', 180]]);
+  const r0 = await row('roulette-multi-36');
+  assert.deepEqual([r0.progress, r0.done, r0.extra_kind, r0.extra], [36, true, 'energy', 1]);
+  // two rewards at once: credits and energy, plus the hidden card; with energy full nothing is booked
+  await call(a, `select * from public.my_supplies()`);
+  await db.query(`update public.dust set energy = 3 where user_id = $1`, [a]);
+  const bal = async () => Number((await db.query(`select balance from public.wallets where user_id = $1`, [a])).rows[0].balance);
+  const b0 = await bal();
+  await assert.rejects(call(a, `select public.claim_achievement('roulette-multi-36')`), /full/);
+  assert.equal(await bal(), b0);
+  await db.query(`update public.dust set energy = 1 where user_id = $1`, [a]);
+  const c = (await call(a, `select public.claim_achievement('roulette-multi-36') r`)).rows[0].r as Record<string, unknown>;
+  assert.deepEqual([c.card, c.extra_kind, Number(c.energy)], ['ach-roulette', 'energy', 2]);
+  assert.equal(await bal(), b0 + 15000);
+  assert.equal((await db.query(`select qty from public.inventory where user_id = $1 and card_id = 'ach-roulette'`, [a])).rows[0].qty, 1);
+  // streaks still work on the new progress function (jass: 6 won matches in a row)
+  await led(a, 'jass', Array.from({ length: 6 }, () => [['stake', -100], ['payout', 190]] as [string, number][]).flat());
+  assert.equal((await row('jass-streak-6')).done, true);
+  assert.equal((await row('jass-wins-5')).progress, 6);
+  // bulk disenchant keeps gold/secret and exclusive duplicates unless asked
+  await db.query(`insert into public.inventory (user_id, card_id, qty) values ($1, 'ach-roulette', 3), ($1, 'place-jackpot', 2), ($1, 'tank-hunter', 3)
+    on conflict (user_id, card_id) do update set qty = excluded.qty`, [a]);
+  await call(a, `select public.disenchant_dupes(1)`);
+  const q = async (id: string) => (await db.query(`select qty from public.inventory where user_id = $1 and card_id = $2`, [a, id])).rows[0].qty;
+  assert.deepEqual([await q('ach-roulette'), await q('place-jackpot'), await q('tank-hunter')], [3, 2, 1]);
+  await call(a, `select public.disenchant_dupes(1, true)`);
+  assert.deepEqual([await q('ach-roulette'), await q('place-jackpot')], [1, 1]);
 }
 
 console.log('sql checks passed');

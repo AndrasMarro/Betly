@@ -47,7 +47,7 @@
   const timers: ReturnType<typeof setTimeout>[] = [];
   let alive = true;
   const later = (fn: () => void, ms: number) => { timers.push(setTimeout(() => alive && fn(), ms)); };
-  onDestroy(() => { alive = false; timers.forEach(clearTimeout); cancelAnimationFrame(raf); });
+  onDestroy(() => { alive = false; timers.forEach(clearTimeout); cancelAnimationFrame(raf); cancelAnimationFrame(lraf); });
   onMount(() => {
     const o = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
@@ -57,13 +57,24 @@
   const move = () => { moving = true; later(() => (moving = false), 1000); };
 
   // ---- tearing ----
-  let pid: number | null = null, x0 = 0, px = 0, raf = 0, lastStep = 0;
+  let pid: number | null = null, x0 = 0, px = 0, raf = 0, lraf = 0, target = 0, lastStep = 0;
   let samples: [number, number][] = [];
   // rubber band: the first bit of the drag is heavy, then the foil gives way
   const band = (raw: number) => { const r = Math.max(0, Math.min(1, raw)); return r < 0.12 ? r * 0.5 : 0.06 + (r - 0.12) * (0.94 / 0.88); };
+  // the shown tear chases the finger (lerp per frame), so the foil follows smoothly instead of jumping
+  function chase() {
+    if (lraf) return;
+    const f = () => {
+      lraf = 0;
+      if (pid === null) return;
+      tear += (target - tear) * 0.22;
+      if (Math.abs(target - tear) > 0.0008) lraf = requestAnimationFrame(f); else tear = target;
+    };
+    lraf = requestAnimationFrame(f);
+  }
   function down(e: PointerEvent) {
     if (pid !== null || opened || still || (e.pointerType === 'mouse' && e.button !== 0)) return;
-    pid = e.pointerId; x0 = px = e.clientX; samples = [[e.clientX, performance.now()]]; lastStep = 0; tearing = true;
+    pid = e.pointerId; x0 = px = e.clientX; samples = [[e.clientX, performance.now()]]; lastStep = 0; target = tear = 0; tearing = true;
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   }
   function mv(e: PointerEvent) {
@@ -75,20 +86,21 @@
     if (!raf) raf = requestAnimationFrame(() => { // one state write per frame
       raf = 0;
       if (pid === null) return;
-      tear = band((px - x0) / (pw * 0.9));
-      const s = Math.floor(tear * 14);
+      target = band((px - x0) / (pw * 0.9));
+      chase();
+      const s = Math.floor(target * 14);
       if (s > lastStep) sfx('rip');
       lastStep = s;
-      if (tear >= 0.88) { pid = null; finish(); } // pulled all the way: opens by itself
+      if (target >= 0.88) { pid = null; cancelAnimationFrame(lraf); lraf = 0; finish(); } // pulled all the way: opens by itself
     });
   }
   function up(e: PointerEvent) {
     if (e.pointerId !== pid) return;
-    pid = null; cancelAnimationFrame(raf); raf = 0;
+    pid = null; cancelAnimationFrame(raf); raf = 0; cancelAnimationFrame(lraf); lraf = 0;
     const [sx, st] = samples[0], v = (px - sx) / Math.max(1, performance.now() - st); // px per ms
-    tear = band((px - x0) / (pw * 0.9));
+    target = band((px - x0) / (pw * 0.9));
     if (Math.abs(px - x0) < 6) { tearing = false; tear = 0; openByButton(); } // plain tap tears it too
-    else if (tear >= 0.5 || (v > 0.6 && tear > 0.08)) finish();
+    else if (target >= 0.5 || (v > 0.6 && target > 0.08)) finish();
     else { tearing = false; tear = 0; } // springs back (CSS transition)
   }
   function finish() {
@@ -114,7 +126,7 @@
       later(() => { building = -1; turning = false; flip(); }, 650);
       return;
     }
-    turning = true; later(() => (turning = false), still ? 0 : 450);
+    turning = true; later(() => (turning = false), still ? 0 : 700);
     ups[cur] = true; move();
     if (l === 0) sfx('card'); else reveal(l);
     if (drawn.isNew[cur]) later(() => sfx('gem'), 380);
@@ -296,13 +308,21 @@
   .card { perspective: 1200px; }
   .flip { position: relative; width: 100%; height: 100%; transform-style: preserve-3d; }
   .flip { will-change: transform; }
-  .card.stack.up .flip { animation: lift .9s var(--ease-snap); }
-  @keyframes lift { 45% { transform: translateZ(90px) scale(1.08) } }
+  /* turn: lift up, tip back over the top (rotateX), come back from above with a little settle */
+  .card.up .flip { transform: rotateX(180deg); }
+  .card.stack.up .flip { animation: arc 1.1s both; }
+  @keyframes arc {
+    0% { transform: translateY(0) scale(1) rotateX(0); animation-timing-function: cubic-bezier(.3, 0, .3, 1); }
+    38% { transform: translateY(calc(var(--ch) * -.3)) scale(1.1) rotateX(100deg); animation-timing-function: cubic-bezier(.4, 0, .5, 1); }
+    72% { transform: translateY(calc(var(--ch) * -.07)) scale(1.03) rotateX(187deg); animation-timing-function: ease-in-out; }
+    87% { transform: translateY(calc(var(--ch) * .015)) scale(.995) rotateX(177deg); animation-timing-function: ease-in-out; }
+    100% { transform: translateY(0) scale(1) rotateX(180deg); }
+  }
   /* BetlyCard has its own 3D context: the hidden side is also switched off halfway through the turn */
-  .face { position: absolute; inset: 0; backface-visibility: hidden; transition: transform .9s var(--spring-smooth), visibility 0s .35s; display: block; }
-  .face.front { transform: rotateY(180deg); visibility: hidden; }
-  .card.up .back { transform: rotateY(-180deg); visibility: hidden; }
-  .card.up .front { transform: rotateY(0); visibility: visible; }
+  .face { position: absolute; inset: 0; backface-visibility: hidden; transition: visibility 0s .42s; display: block; }
+  .face.front { transform: rotateX(180deg); visibility: hidden; }
+  .card.up .back { visibility: hidden; }
+  .card.up .front { visibility: visible; }
   .flip.charge { animation: shiver .09s linear infinite alternate; }
   .flip.charge::after { content: ''; position: absolute; inset: 0; border-radius: 4.5% / 3.2%; pointer-events: none; box-shadow: 0 0 36px 8px var(--rc), inset 0 0 30px 2px color-mix(in srgb, var(--rc) 55%, transparent); animation: charge .7s linear infinite alternate; }
   @keyframes shiver { from { transform: translate(-2px, 0) rotate(-.7deg) } to { transform: translate(2px, -1px) rotate(.7deg) } }
@@ -344,6 +364,7 @@
   @media (prefers-reduced-motion: reduce) {
     .stage, .sum { animation: none; }
     .card.stack.up .flip { animation: none; }
+    .face { transition: none; }
     .bob, .flip.charge, .sheen i, .flash, .flare { animation: none !important; }
     .card, .face, .tab { transition: opacity .3s var(--ease-snap); }
     .new { animation: none; }

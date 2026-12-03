@@ -4,9 +4,11 @@ import { loadCollection } from './cards.svelte';
 import { supplies, loadSupplies } from './market.svelte';
 
 export type Achievement = {
-  id: string; game: string; kind: 'rounds' | 'streak' | 'wins' | 'score'; board: string | null; tier: 1 | 2 | 3;
+  id: string; game: string; kind: 'rounds' | 'streak' | 'wins' | 'score' | 'multi'; board: string | null; tier: 1 | 2 | 3;
   goal: number; progress: number; done: boolean; claimed: boolean; reward: number; name_de: string; name_en: string;
   reward_kind: 'shards' | 'credits' | 'tokens' | 'energy'; hidden_card: boolean; card_id: string | null;
+  /** Second reward on harder achievements. */
+  extra_kind: 'shards' | 'credits' | 'tokens' | 'energy' | null; extra: number;
 };
 
 export const achievements = $state({ list: [] as Achievement[], loaded: false, failed: false });
@@ -28,7 +30,7 @@ export async function loadAchievements() {
   try {
     const { data, error } = await (await sb()).rpc('my_achievements');
     if (error) throw error;
-    achievements.list = (data ?? []).map((r: Achievement) => ({ ...r, goal: Number(r.goal), progress: Number(r.progress), reward: Number(r.reward) }));
+    achievements.list = (data ?? []).map((r: Achievement) => ({ ...r, goal: Number(r.goal), progress: Number(r.progress), reward: Number(r.reward), extra: Number(r.extra ?? 0) }));
     achievements.failed = false;
   } catch { achievements.failed = true; }
   achievements.loaded = true;
@@ -41,7 +43,7 @@ export async function claimAchievement(id: string): Promise<string | null> {
     if (error) throw error;
     const r = Array.isArray(data) ? data[0] : data;
     if (supplies.v && r) supplies.v = { ...supplies.v, dust: Number(r.shards ?? supplies.v.dust), energy: Number(r.energy ?? supplies.v.energy), tokens: Number(r.tokens ?? supplies.v.tokens) }; else loadSupplies();
-    if (r?.kind === 'credits') syncWallet();
+    if (r?.kind === 'credits' || r?.extra_kind === 'credits') syncWallet();
     if (r?.card) loadCollection();
     await loadAchievements();
     return null;
@@ -59,7 +61,7 @@ export const fill = (a: Achievement) =>
   a.done ? 1 : !a.goal || !a.progress ? 0 : ASC.has(a.board ?? '') ? Math.min(1, a.goal / a.progress) : Math.min(1, a.progress / a.goal);
 /** Progress label, e.g. "42/100" or, on lower-is-better boards, "best 180 s / goal 150 s". */
 export const progressText = (a: Achievement) =>
-  !ASC.has(a.board ?? '') ? `${Math.min(a.progress, a.goal)}/${a.goal}` : a.progress ? `${a.progress} → ${a.goal}` : `– → ${a.goal}`;
+  a.kind === 'multi' ? `×${a.progress} / ×${a.goal}` : !ASC.has(a.board ?? '') ? `${Math.min(a.progress, a.goal)}/${a.goal}` : a.progress ? `${a.progress} → ${a.goal}` : `– → ${a.goal}`;
 
 /** Target text per kind (score: per board). */
 export const goalText = (a: Achievement) => {
@@ -67,6 +69,7 @@ export const goalText = (a: Achievement) => {
   if (a.kind === 'rounds') return L(`${g} Runden spielen`, `Play ${g} rounds`);
   if (a.kind === 'streak') return L(`${g} Siege in Folge`, `${g} wins in a row`);
   if (a.kind === 'wins') return L(`${g} Partien gewinnen`, `Win ${g} matches`);
+  if (a.kind === 'multi') return L(`Eine Runde mit mindestens ${g}-fachem Einsatz gewinnen`, `Win a round paying at least ${g}× the stake`);
   switch (a.board) {
     case 'crossy': return L(`${g} Schritte schaffen`, `Make ${g} steps`);
     case 'ms-medium': return L(`Mittel in höchstens ${g} s lösen`, `Clear medium in ${g} s or less`);

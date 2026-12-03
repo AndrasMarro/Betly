@@ -86,8 +86,9 @@ export async function disenchant(card: string, n = 1) {
   collection.dust = Number(await rpc('disenchant', { p_card: card, p_n: n }));
   collection.qty[card] = Math.max(0, (collection.qty[card] ?? 0) - n);
 }
-export async function disenchantDupes(keep: 1 | 2 = 1) {
-  collection.dust = Number(await rpc('disenchant_dupes', { p_keep: keep }));
+/** rare: also gold/secret and exclusive duplicates (otherwise they are kept). */
+export async function disenchantDupes(keep: 1 | 2 = 1, rare = false) {
+  collection.dust = Number(await rpc('disenchant_dupes', { p_keep: keep, p_rare: rare }));
   await loadCollection();
 }
 export async function craft(card: string) {
