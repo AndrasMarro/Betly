@@ -1393,4 +1393,44 @@ async function best(db: PGlite, uid: string, score: number) {
   for (const u of [a, b, g]) assert.equal(await ledgerSum(u), await bal(u));
 }
 
+// ---------- profile (017): name cooldown or paid, Google photo for friends only, friend profile ----------
+{
+  const db = await fresh(true);
+  const call = (u: string | null, sql: string, args: unknown[] = []) => as(db, u, () => db.query(sql, args));
+  const a = await user(db), b = await user(db), c = await user(db);
+  for (const u of [a, b, c]) await db.query(`update public.profiles set guest = false where id = $1`, [u]);
+  const ren = async (u: string, n: string, pay = false) => ((await call(u, `select public.rename($1, $2) r`, [n, pay])).rows[0] as { r: { name: string; next_free_at: string | null; balance: number } }).r;
+  const bal = async (u: string) => Number((await one<{ b: string }>(db, `select balance::text b from public.wallets where user_id = $1`, [u])).b);
+  await assert.rejects(call(null, `select public.rename('Nobody')`), /permission denied/);
+  // first change free, second within 7 days refused, paid works and books 10 000, same name is a no-op
+  const r1 = await ren(a, 'Alpha'); assert.equal(r1.name, 'Alpha'); assert.ok(r1.next_free_at);
+  await assert.rejects(ren(a, 'Beta'), /cooldown/);
+  await assert.rejects(ren(a, 'xAdminx', true), /name/);
+  assert.deepEqual((await ren(a, 'Alpha')).name, 'Alpha'); // unchanged name: nothing happens
+  await db.query(`update public.wallets set balance = 9999 where user_id = $1`, [a]);
+  await assert.rejects(ren(a, 'Beta', true), /funds/);
+  assert.equal(await bal(a), 9999);
+  await db.query(`update public.wallets set balance = 12000 where user_id = $1`, [a]);
+  const r2 = await ren(a, 'Beta', true); assert.equal(r2.name, 'Beta'); assert.equal(await bal(a), 2000);
+  assert.equal((await q(db, `select 1 from public.ledger where user_id = $1 and reason = 'shop' and delta = -10000`, [a])).length, 1);
+  await db.query(`update public.profiles set name_changed_at = now() - interval '8 days' where id = $1`, [a]);
+  assert.equal((await ren(a, 'Gamma')).name, 'Gamma'); assert.equal(await bal(a), 2000); // free again after 7 days
+  assert.equal(((await call(a, `select * from public.my_name()`)).rows[0] as { name: string }).name, 'Gamma');
+  await assert.rejects(call(a, `update public.profiles set name_changed_at = null where id = $1`, [a]));
+  // photo: only Google image hosts, not readable directly, visible to accepted friends only
+  await assert.rejects(call(a, `select public.set_photo('https://evil.example.com/x.png')`), /photo/);
+  await call(a, `select public.set_photo('https://lh3.googleusercontent.com/a/abc=s96-c')`);
+  await assert.rejects(call(b, `select photo from public.profiles where id = $1`, [a]));
+  await db.query(`insert into public.friends (from_id, to_id, accepted) values ($1, $2, false)`, [a, b]);
+  assert.equal(((await call(b, `select * from public.my_friends()`)).rows[0] as { photo: string | null }).photo, null); // request only
+  await assert.rejects(call(b, `select * from public.friend_profile($1)`, [a]), /friend/);
+  await db.query(`update public.friends set accepted = true where from_id = $1 and to_id = $2`, [a, b]);
+  assert.match(((await call(b, `select * from public.my_friends()`)).rows[0] as { photo: string }).photo, /googleusercontent/);
+  await db.query(`insert into public.inventory (user_id, card_id, qty) values ($1, 'arc-car', 2), ($1, 'arc-tree', 1)`, [a]);
+  const fp = (await call(b, `select * from public.friend_profile($1)`, [a])).rows[0] as { name: string; kinds: number; cards: number; photo: string };
+  assert.deepEqual([fp.name, fp.kinds, fp.cards], ['Gamma', 2, 3]); assert.ok(fp.photo);
+  await assert.rejects(call(c, `select * from public.friend_profile($1)`, [a]), /friend/); // strangers see nothing
+  await assert.rejects(call(null, `select * from public.friend_profile($1)`, [a]), /permission denied/);
+}
+
 console.log('sql checks passed');

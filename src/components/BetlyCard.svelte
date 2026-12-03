@@ -13,6 +13,7 @@
 <script lang="ts">
   import { settings, type CardBack } from '../lib/state.svelte';
   import { owns } from '../lib/shop.svelte';
+  import RarityMark from './RarityMark.svelte';
   const ART = Object.fromEntries(
     Object.entries(import.meta.glob('../assets/cards/*.webp', { eager: true, import: 'default' }))
       .map(([k, v]) => [k.split('/').pop()!.replace('.webp', ''), v as string])
@@ -34,7 +35,6 @@
     tank: ['Panzer', 'Tank', '#6b7a3a'], arcade: ['Arcade', 'Arcade', '#19c7c0'], slot: ['Slot', 'Slot', '#b8302a'],
     derby: ['Derby', 'Derby', '#3f8f3a'], cards: ['Karten', 'Cards', '#7a1f3a'], doodle: ['Kritzel', 'Doodle', '#2b4a9a'], place: ['Ort', 'Place', '#777'],
   };
-  const SYM: Record<Rarity, string> = { common: '●', uncommon: '◆', holo: '★', ultra: '★★', gold: '♛', variant: '★★' };
   const full = $derived(card.rarity === 'ultra' || card.rarity === 'variant' || card.rarity === 'gold');
   const holo = $derived(card.rarity === 'holo' || card.rarity === 'ultra' || card.rarity === 'variant');
   const imgUrl = $derived(card.img ?? (card.id ? ART[card.id] : undefined));
@@ -103,28 +103,27 @@
       <div class="back">
         <svg viewBox="0 0 100 140" preserveAspectRatio="none" aria-hidden="true">
           <defs>
-            <linearGradient id="bk-{sk}-tin" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color={pal[2]}/><stop offset=".5" stop-color={pal[3]}/><stop offset="1" stop-color={pal[4]}/></linearGradient>
-            <pattern id="bk-{sk}-flute" width="5" height="5" patternUnits="userSpaceOnUse"><rect width="5" height="5" fill={pal[0]}/><rect width="2.2" height="5" fill={pal[1]}/></pattern>
-            <radialGradient id="bk-{sk}-med" cx=".4" cy=".35" r=".8"><stop offset="0" stop-color={pal[6]}/><stop offset="1" stop-color={pal[7]}/></radialGradient>
-            <radialGradient id="bk-{sk}-rv" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color={pal[8]}/><stop offset=".6" stop-color={pal[9]}/><stop offset="1" stop-color={pal[10]}/></radialGradient>
+            <linearGradient id="bk-{sk}-bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color={pal[6]}/><stop offset="1" stop-color={pal[7]}/></linearGradient>
+            <radialGradient id="bk-{sk}-chip" cx=".4" cy=".35" r=".8"><stop offset="0" stop-color={pal[12]}/><stop offset="1" stop-color={pal[12]} stop-opacity=".55"/></radialGradient>
+            <radialGradient id="bk-{sk}-glow" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color={pal[12]} stop-opacity=".35"/><stop offset="1" stop-color={pal[12]} stop-opacity="0"/></radialGradient>
           </defs>
-          <rect width="100" height="140" fill="url(#bk-{sk}-flute)"/>
-          <rect x="5" y="5" width="90" height="130" rx="5" fill="url(#bk-{sk}-tin)" stroke={pal[5]} stroke-width=".8"/>
-          <rect x="9" y="9" width="82" height="122" rx="3" fill="none" stroke="#fff6" stroke-width=".5"/>
-          <rect x="11.5" y="11.5" width="77" height="117" rx="2" fill="none" stroke="#0005" stroke-width=".6" stroke-dasharray="1.6 1.6"/>
-          <g transform="translate(50 70)" fill="none" stroke={pal[13]} stroke-opacity=".55" stroke-width=".35">
-            {#each Array(18) as _, i}<ellipse rx="34" ry="12" transform="rotate({i * 10})"/>{/each}
+          <rect width="100" height="140" fill="url(#bk-{sk}-bg)"/>
+          <rect x="4" y="4" width="92" height="132" rx="5" fill="none" stroke={pal[11]} stroke-width=".8"/>
+          <rect x="7" y="7" width="86" height="126" rx="3" fill="none" stroke={pal[11]} stroke-opacity=".4" stroke-width=".35"/>
+          <circle cx="50" cy="70" r="40" fill="url(#bk-{sk}-glow)"/>
+          <g transform="translate(50 70)" fill="none" stroke={pal[11]} stroke-opacity=".28" stroke-width=".3">
+            {#each Array(12) as _, i}<ellipse rx="38" ry="13" transform="rotate({i * 15})"/>{/each}
+            <circle r="38"/><circle r="31"/>
           </g>
-          <circle cx="50" cy="70" r="27" fill="url(#bk-{sk}-med)" stroke={pal[11]} stroke-width="1.6"/>
-          <circle cx="50" cy="70" r="22" fill="none" stroke="#e7b94a" stroke-width=".6"/>
-          <circle cx="50" cy="70" r="14" fill={pal[12]} stroke="#f4eecb" stroke-width="1.4"/>
-          <path d="M50 58 l3.4 8.6 9.2.6 -7.1 5.9 2.3 9 -7.8 -5 -7.8 5 2.3 -9 -7.1 -5.9 9.2 -.6z" fill="#f4eecb" stroke="#00000055" stroke-width=".4"/>
-          <path id="bk-{sk}-arc" d="M33 70a17 17 0 0 1 34 0" fill="none"/>
-          <text font-size="4.4" font-weight="900" letter-spacing="1.1" fill="#e7b94a" text-anchor="middle" font-family="Trebuchet MS, sans-serif"><textPath href="#bk-{sk}-arc" startOffset="50%">BETLY</textPath></text>
-          {#each [[14,14],[86,14],[14,126],[86,126],[50,14],[50,126],[14,70],[86,70]] as [x,y]}
-            <circle cx={x} cy={y} r="2.6" fill="url(#bk-{sk}-rv)" stroke={pal[5]} stroke-width=".4"/><circle cx={x - .6} cy={y - .7} r=".7" fill="#fff9"/>
-          {/each}
-          <text x="50" y="122" font-size="4" font-weight="800" letter-spacing="1" fill={pal[13]} fill-opacity=".75" text-anchor="middle" font-family="Courier New, monospace">BTL-01</text>
+          <g transform="translate(50 70)">
+            <circle r="25" fill="url(#bk-{sk}-chip)" stroke="#0006" stroke-width=".5"/>
+            {#each Array(8) as _, i}<rect x="-2.6" y="-25" width="5.2" height="6" rx=".6" fill="#f4eecb" transform="rotate({i * 45})"/>{/each}
+            <circle r="17.5" fill="none" stroke="#f4eecb" stroke-width=".6" stroke-dasharray="1.6 1.2"/>
+            <circle r="14.5" fill={pal[12]} stroke="#0004" stroke-width=".5"/><circle r="14.5" fill="#0003"/>
+            <path transform="translate(-50 -70)" fill="#f4eecb" fill-rule="evenodd" d="M43.4 62H50.6C54 62 55.8 63.7 55.8 66.2C55.8 68 55 69.2 53.4 69.8C55.5 70.4 56.6 71.9 56.6 74C56.6 76.6 54.5 78 51 78H43.4ZM47.4 65.2V68.6H50C51.5 68.6 52.2 68 52.2 66.9C52.2 65.8 51.5 65.2 50 65.2ZM47.4 71.4V74.8H50.4C52 74.8 52.8 74.2 52.8 73.1C52.8 72 52 71.4 50.4 71.4Z"/>
+          </g>
+          <path d="M30 124H70" stroke={pal[12]} stroke-width=".6"/>
+          <text x="50" y="130" font-size="4.4" font-weight="800" letter-spacing=".9" fill={pal[11]} fill-opacity=".85" text-anchor="middle" style="font-variant:small-caps" font-family="Trebuchet MS, sans-serif">{L('Eröffnungsnacht', 'Opening Night')}</text>
         </svg>
         <div class="shine"></div>
       </div>
@@ -146,7 +145,7 @@
             </div>
           {/if}
           <p class="flavor" class:solo={!card.stats.length}>{L(card.flavor[0], card.flavor[1])}</p>
-          <div class="foot"><span>{no}/080</span><span>BTL-01</span><span class="sym" title={card.rarity}>{SYM[card.rarity]}</span></div>
+          <div class="foot"><span>{no}/080</span><span>S1</span><span class="sym" title={card.rarity}><RarityMark rarity={card.rarity} size="7cqw"/></span></div>
         </div>
       </div>
       {#if card.rarity === 'ultra' || card.rarity === 'variant'}<div class="foil"></div><div class="relief"></div>{/if}
@@ -215,7 +214,7 @@
   .flavor.solo { font-size: 4.4cqw; line-height: 1.3; border-top: 0; padding-top: 0; }
   .full .flavor { border-top-color: #fff3; }
   .foot { display: flex; justify-content: space-between; align-items: center; font-size: 2.7cqw; font-weight: 800; letter-spacing: .08em; font-family: 'Courier New', monospace; }
-  .sym { font-size: 3.6cqw; }
+  .sym { display: inline-flex; filter: drop-shadow(0 .3cqw .4cqw #0006); }
 
   /* effects */
   .foil, .gold-foil, .glare, .relief, .sweep { position: absolute; inset: 0; pointer-events: none; border-radius: inherit; }

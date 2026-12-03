@@ -18,8 +18,8 @@
     const pts = Array.from({ length: n + 1 }, (_, i) => `${(i / n * 100).toFixed(2)}% ${(y0 + (i % 2 ? 0 : amp)).toFixed(2)}%`);
     return rev ? pts.reverse() : pts;
   };
-  const bodyClip = `polygon(${[...zig(TEAR, 1.1, N), ...zig(98.4, 1.6, N, true)].join(',')})`;
-  const stripClip = `polygon(${[...zig(0, 1.6, N), ...zig(TEAR, 1.1, N, true)].join(',')})`;
+  const bodyClip = `polygon(${[...zig(TEAR, 0.8, N), ...zig(98.8, 0.8, N, true)].join(',')})`;
+  const stripClip = `polygon(${[...zig(0, 0.8, N), ...zig(TEAR, 0.8, N, true)].join(',')})`;
 </script>
 
 {#snippet face()}
@@ -29,7 +29,7 @@
   {#if price}<div class="price">{price}</div>{/if}
   <div class="label">
     <b>{sam ? L('Sammler', 'Collector') : L('Basis', 'Basic')}</b>
-    <small>{L('Serie', 'Series')} 1 · BTL-01</small>
+    <small>{L('Serie', 'Series')} 1 · {L('Eröffnungsnacht', 'Opening Night')}</small>
     <em>5 {L('Karten', 'Cards')}</em>
   </div>
   <div class="gloss"></div>
@@ -39,8 +39,8 @@
   <div class="layer body" class:drop style:clip-path={bodyClip}>{@render face()}</div>
   {#if tear > 0 || fall}
     <div class="cut" class:drag={tearing} style:clip-path="inset(0 0 0 {(tear * 100).toFixed(2)}%)"><div class="layer" style:clip-path={stripClip}>{@render face()}</div></div>
-    <div class="cut peel" class:drag={tearing} class:fall style:--rot="{(tear * 34).toFixed(1)}deg" style:clip-path="inset(0 {(100 - tear * 100).toFixed(2)}% 0 0)"
-      style:transform-origin="{(tear * 100).toFixed(2)}% {TEAR}%" style:transform="rotate({(tear * 34).toFixed(1)}deg) translateY(-{(tear * 4).toFixed(2)}cqw)"><div class="layer" style:clip-path={stripClip}>{@render face()}</div></div>
+    <div class="cut peel" class:drag={tearing} class:fall style:--rot="{(tear * 14).toFixed(1)}deg" style:clip-path="inset(0 {(100 - tear * 100).toFixed(2)}% 0 0)"
+      style:transform-origin="{(tear * 100).toFixed(2)}% {TEAR}%" style:transform="rotate({(tear * 14).toFixed(1)}deg) translateY(-{(tear * 3).toFixed(2)}cqw)"><div class="layer" style:clip-path={stripClip}>{@render face()}</div></div>
   {:else}
     <div class="layer strip" style:clip-path={stripClip}>{@render face()}</div>
   {/if}
@@ -87,7 +87,7 @@
   .cut { position: absolute; inset: 0; transition: clip-path .55s var(--spring-smooth), transform .55s var(--spring-smooth), transform-origin .55s var(--spring-smooth); }
   .cut.drag { transition: none; }
   .cut.peel.fall { animation: away .9s var(--spring-smooth) forwards; }
-  @keyframes away { from { transform: rotate(var(--rot)) } to { transform: translate(38cqw, 95cqw) rotate(230deg); opacity: 0 } }
+  @keyframes away { from { transform: rotate(var(--rot)) } 35% { transform: translate(14cqw, -12cqw) rotate(28deg); opacity: 1 } to { transform: translate(46cqw, 70cqw) rotate(110deg); opacity: 0 } }
   .body { transition: transform .7s var(--spring-smooth), opacity .5s var(--ease-snap); }
   .body.drop { transform: translateY(14cqw) scale(.94); opacity: 0; }
   @media (prefers-reduced-motion: reduce) {

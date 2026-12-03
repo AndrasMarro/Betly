@@ -79,6 +79,7 @@
       const s = Math.floor(tear * 14);
       if (s > lastStep) sfx('rip');
       lastStep = s;
+      if (tear >= 0.88) { pid = null; finish(); } // pulled all the way: opens by itself
     });
   }
   function up(e: PointerEvent) {
@@ -86,8 +87,7 @@
     pid = null; cancelAnimationFrame(raf); raf = 0;
     const [sx, st] = samples[0], v = (px - sx) / Math.max(1, performance.now() - st); // px per ms
     tear = band((px - x0) / (pw * 0.9));
-    if (e.type === 'pointercancel') { tearing = false; tear = 0; return; }
-    if (tear >= 0.55 || (v > 0.6 && tear > 0.08)) finish();
+    if (tear >= 0.5 || (v > 0.6 && tear > 0.08)) finish();
     else { tearing = false; tear = 0; } // springs back (CSS transition)
   }
   function finish() {
@@ -177,7 +177,7 @@
         <div class="bob">
           <BoosterPack {variant} width={pw} {tear} {tearing} {fall} {drop} />
           {#if !opened && !still}
-            <div class="zone" role="presentation" onpointerdown={down} onpointermove={mv} onpointerup={up} onpointercancel={up}></div>
+            <div class="zone" role="presentation" onpointerdown={down} onpointermove={mv} onpointerup={up} onpointercancel={up} onlostpointercapture={up}></div>
             <span class="tab" class:drag={tearing} style="transform: translateX({tear * pw}px)" aria-hidden="true">›</span>
             <span class="trail" style:opacity={tear > 0.03 ? 0 : 1} aria-hidden="true"><i>›</i><i>›</i><i>›</i></span>
             <span class="lbl" style:opacity={tear > 0.03 ? 0 : 1}>{L('Ziehen zum Öffnen', 'Pull to open')}</span>
@@ -285,7 +285,10 @@
   .card { position: absolute; left: 50%; top: 50%; width: var(--cw); height: var(--ch); margin: calc(var(--ch) / -2) 0 0 calc(var(--cw) / -2); transition: transform .8s var(--spring-smooth), opacity .35s var(--ease-snap); }
   .card.moving { will-change: transform; }
   .card.in { pointer-events: none; }
-  .flip { position: relative; width: 100%; height: 100%; perspective: 900px; }
+  .card { perspective: 1200px; }
+  .flip { position: relative; width: 100%; height: 100%; transform-style: preserve-3d; }
+  .card.stack.up .flip { animation: lift .8s var(--spring-smooth); }
+  @keyframes lift { 50% { transform: translateZ(70px) scale(1.06) } }
   /* BetlyCard has its own 3D context: the hidden side is also switched off halfway through the turn */
   .face { position: absolute; inset: 0; backface-visibility: hidden; transition: transform .8s var(--spring-smooth), visibility 0s .3s; display: block; }
   .face.front { transform: rotateY(180deg); visibility: hidden; }
@@ -331,6 +334,7 @@
 
   @media (prefers-reduced-motion: reduce) {
     .stage, .sum { animation: none; }
+    .card.stack.up .flip { animation: none; }
     .bob, .flip.charge, .sheen i, .flash, .flare { animation: none !important; }
     .card, .face, .tab { transition: opacity .3s var(--ease-snap); }
     .new { animation: none; }

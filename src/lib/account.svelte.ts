@@ -42,11 +42,52 @@ export const sb = () =>
       // wallet: once per user (guests too); syncWallet defers its calls itself
       if (id && id !== walletFor) { walletFor = id; syncWallet(); }
       // never await other auth calls inside this callback (supabase-js deadlocks), so run the sync afterwards
-      if (id && !guest && id !== synced) { synced = id; setTimeout(() => { pull().catch(fail); loadProfile(); }, 0); }
+      if (id && !guest && id !== synced) { synced = id; setTimeout(async () => { await pull().catch(fail); loadProfile(); sharePhoto(); loadMyName(); }, 0); }
+      else if (id && guest && id !== namedFor) { namedFor = id; setTimeout(loadMyName, 0); }
     });
     return c;
   }));
-let synced = '';
+let synced = '', namedFor = '';
+/** Google picture for friends (the server only takes googleusercontent.com URLs). */
+function sharePhoto() {
+  const u = account.user?.avatar;
+  if (u && /^https:\/\/[a-z0-9.-]+\.googleusercontent\.com\//.test(u)) sb().then((c) => c.rpc('set_photo', { p_url: u })).catch(() => {});
+}
+// ---- the public name: the server is the source (my_name), changes only through rename ----
+/** When the name can be changed for free again (ms, 0 = now). */
+export const nameInfo = $state({ free: 0 });
+const when = (s: string | null) => (s ? Date.parse(s) : 0);
+const DEFAULT_NAME = /^Player-\d{4}$/;
+export async function loadMyName() {
+  const u = account.user?.id;
+  try {
+    const { data } = await (await sb()).rpc('my_name');
+    const r = data?.[0];
+    if (!r || account.user?.id !== u) return;
+    nameInfo.free = when(r.next_free_at);
+    // the server still has its random name but this browser has a chosen one (first start, Google name): the first change is free
+    if (DEFAULT_NAME.test(r.name) && settings.name !== r.name && !(await renameTo(settings.name))) return;
+    settings.name = r.name;
+  } catch {}
+}
+const NAME_ERR: Record<string, [string, string]> = {
+  name: ['Name nicht erlaubt (2 bis 20 Zeichen, Buchstaben, Zahlen, Leerzeichen . _ -).', 'Name not allowed (2 to 20 characters: letters, digits, space . _ -).'],
+  cooldown: ['Gratis nur alle 7 Tage. Du kannst die Änderung mit Credits bezahlen.', 'Free once every 7 days. You can pay for the change with credits.'],
+  funds: ['Nicht genug Credits.', 'Not enough credits.'], login: ['Bitte zuerst anmelden.', 'Please sign in first.'],
+};
+export const nameError = (code: string) => { const m = NAME_ERR[code] ?? ['Nicht erreichbar.', 'Unreachable.']; return settings.lang === 'de' ? m[0] : m[1]; };
+/** Changes the public name on the server (pay = 10 000 credits inside the 7 day pause). null = done, else the error code. */
+export async function renameTo(name: string, pay = false): Promise<string | null> {
+  try {
+    if (!(await ensureUser())) return 'login';
+    const { data, error } = await (await sb()).rpc('rename', { p_name: name.trim(), p_pay: pay });
+    if (error) return error.message;
+    settings.name = data.name;
+    nameInfo.free = when(data.next_free_at);
+    if (pay) syncWallet();
+    return null;
+  } catch { return 'net'; }
+}
 /** The own profile picture (card id) and frame from `profiles`; shown as account.user.avatarCard. */
 export async function loadProfile() {
   const u = account.user;

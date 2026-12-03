@@ -1,4 +1,5 @@
 <script lang="ts">
+  import RarityMark from '../components/RarityMark.svelte';
   import { onDestroy } from 'svelte';
   import { settings } from '../lib/state.svelte';
   import { account } from '../lib/account.svelte';
@@ -28,7 +29,6 @@
   const cw = $derived(Math.max(96, Math.min(160, Math.floor((innerWidth - 110) / 2))));
   const dupeDust = $derived(CARD_SET_1.reduce((n, d) => n + Math.max(0, own(d.id) - 1) * DUST[d.rarity][0], 0));
   const pct = $derived(Math.round((have(main) / main.length) * 100));
-  const SYM: Record<SetCardDef['rarity'], string> = { common: '●', uncommon: '◆', holo: '✦', ultra: '★', gold: '♛' };
   const tabs = $derived(groups.filter((g) => main.some((d) => d.group === g) || secrets.some((d) => d.group === g)).map((g) => {
     const l = main.filter((d) => d.group === g);
     return { id: g, label: L(CARD_GROUPS[g][0], CARD_GROUPS[g][1]), h: have(l), n: l.length };
@@ -86,7 +86,7 @@
             {:else}
               <span class="sil" style:width="{cw}px" style:height="{cw * 7 / 5}px">
                 <span class="no">{String(d.no).padStart(3, '0')}</span>
-                <span class="rar">{SYM[d.rarity]}</span>
+                <span class="rar"><RarityMark rarity={d.rarity} size={14} /></span>
                 <CardIcon name="lock" size={22} />
               </span>
             {/if}

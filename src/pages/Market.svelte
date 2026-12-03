@@ -1,4 +1,5 @@
 <script lang="ts">
+  import RarityMark from '../components/RarityMark.svelte';
   import { onDestroy } from 'svelte';
   import { settings, wallet, fmt } from '../lib/state.svelte';
   import { account } from '../lib/account.svelte';
@@ -12,7 +13,7 @@
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
   const DEF = Object.fromEntries(CARD_SET_1.map((d) => [d.id, d]));
   const RN = ['Common', 'Uncommon', 'Holo-Rare', 'Full-Art', 'Gold / Secret'];
-  const SYM = ['●', '◆', '★', '★★', '♛'];
+  const RID = ['common', 'uncommon', 'holo', 'ultra', 'gold'] as const;
   const RARITY = ['common', 'uncommon', 'holo', 'ultra', 'gold'];
   let alive = true;
   onDestroy(() => (alive = false));
@@ -114,7 +115,7 @@
         <div class="hero-c">{@render cardOf(top, Math.min(220, innerWidth - 90))}</div>
         <div class="hero-i">
           <span class="lbl">{top.slot === 4 && top.rarity === 4 ? L('Geheimfach', 'Hidden drawer') : L('Hauptangebot', 'Top offer')}</span>
-          <b class="rar r{top.rarity}">{SYM[top.rarity]} {RN[top.rarity]}</b>
+          <b class="rar r{top.rarity}"><RarityMark rarity={RID[top.rarity]} size={14} /> {RN[top.rarity]}</b>
           <p class="who">{secret(top) ? '???' : name(top.card_id)}</p>
           {@render prices(top)}
         </div>
@@ -126,7 +127,7 @@
         <div class="stall rise" class:sold={w.bought} style="--i:{n + 1}">
           <span class="lbl">{L('Ware', 'Stock')} {w.slot}</span>
           {@render cardOf(w, cw)}
-          <b class="rar r{w.rarity}">{SYM[w.rarity]} {RN[w.rarity]}</b>
+          <b class="rar r{w.rarity}"><RarityMark rarity={RID[w.rarity]} size={14} /> {RN[w.rarity]}</b>
           {@render prices(w)}
         </div>
       {/each}
@@ -138,10 +139,10 @@
         <div class="deal">
           <div class="give" aria-hidden="true">
             <span class="stack"><i></i><i></i><i></i></span>
-            <b class="mono">{w.swap_n}× {SYM[w.swap_rarity ?? 2]}</b>
+            <b class="mono">{w.swap_n}× <RarityMark rarity={RID[w.swap_rarity ?? 2]} size={14} /></b>
           </div>
           <span class="arr" aria-hidden="true">→</span>
-          <div class="get">{@render cardOf(w, Math.min(120, cw))}<b class="mono">1× {SYM[w.rarity]}</b></div>
+          <div class="get">{@render cardOf(w, Math.min(120, cw))}<b class="mono">1× <RarityMark rarity={RID[w.rarity]} size={14} /></b></div>
         </div>
         <p class="sub">{L(`${w.swap_n} Dubletten (${RN[w.swap_rarity ?? 2]}) gegen 1 × ${RN[w.rarity]}`, `${w.swap_n} duplicates (${RN[w.swap_rarity ?? 2]}) for 1 × ${RN[w.rarity]}`)}</p>
         {#if w.bought}

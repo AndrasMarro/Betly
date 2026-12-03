@@ -12,23 +12,43 @@
   import { collection, loadCollection } from '../lib/cards.svelte';
   import { CARD_SET_1 } from '../lib/cardSet1';
   import Avatar from './Avatar.svelte';
+  import SegTabs from './SegTabs.svelte';
+  import { renameTo, nameInfo, nameError } from '../lib/account.svelte';
+  import { friendList, loadFriends } from '../lib/ranks.svelte';
 
   let credits: HTMLDialogElement, prefs: HTMLDialogElement, gate: HTMLDialogElement, acct: HTMLDialogElement;
   let draft = $state('');
   let now = $state(Date.now());
-  let menu = $state(false), showMail = $state(false), myCode = $state('');
-  $effect(() => { if (!ui.account) { menu = false; showMail = false; pick = false; } });
+  let menu = $state(false), showMail = $state(false), myCode = $state(''), tab = $state<'profile' | 'friends'>('profile');
+  $effect(() => { if (!ui.account) { menu = false; showMail = false; pick = false; tab = 'profile'; editing = false; } });
+  const friendsN = $derived(friendList.list?.filter((f) => f.state === 'friend').length ?? 0);
+  const reqN = $derived(friendList.list?.filter((f) => f.state === 'incoming').length ?? 0);
+  // name change: free once per 7 days, else 10 000 credits
+  const PRICE = 10_000;
+  let editing = $state(false), nameDraft = $state(''), nameMsg = $state(''), nameBusy = $state(false), sure = $state(false), nowT = $state(Date.now());
+  const isFree = $derived(nameInfo.free <= nowT);
+  const freeAt = $derived(new Date(nameInfo.free).toLocaleString(settings.lang === 'de' ? 'de-CH' : 'en-GB', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }));
+  function editName() { nameDraft = settings.name; nameMsg = ''; sure = false; nowT = Date.now(); editing = true; }
+  async function saveName(pay: boolean) {
+    const n = nameDraft.trim();
+    if (nameBusy || n.length < 2) { nameMsg = nameError('name'); return; }
+    if (pay && !sure) { sure = true; return; }
+    nameBusy = true;
+    const e = await renameTo(n, pay);
+    nameBusy = false; sure = false;
+    if (e) { nameMsg = nameError(e); nowT = Date.now(); if (e === 'cooldown') nowT = 0; } else { editing = false; say(L('Name geändert', 'Name changed')); }
+  }
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
   let pick = $state(false), q = $state(''), flash = $state(''), ft: ReturnType<typeof setTimeout>;
   const say = (m: string) => { flash = m; clearTimeout(ft); ft = setTimeout(() => (flash = ''), 3000); };
-  $effect(() => { if (ui.account && account.user && !account.user.guest) { myFriendCode().then((c) => (myCode = c ?? '')); loadCollection(); } });
+  $effect(() => { if (ui.account && account.user && !account.user.guest) { myFriendCode().then((c) => (myCode = c ?? '')); loadCollection(); loadFriends(); } });
   const RANK = { gold: 0, ultra: 1, holo: 2, uncommon: 3, common: 4 };
   const mine = $derived(CARD_SET_1.filter((c) => (collection.qty[c.id] ?? 0) > 0).sort((a, b) => RANK[a.rarity] - RANK[b.rarity] || a.no - b.no));
   const shown = $derived(mine.filter((c) => !q.trim() || c.name.join(' ').toLowerCase().includes(q.trim().toLowerCase())));
   async function choose(card: string | null) { const e = await setAvatar(card); if (e) say(e); else pick = false; }
   async function copyTag() {
     const v = `${settings.name}#${myCode}`;
-    try { await navigator.clipboard.writeText(v); say(L('Tag kopiert', 'Tag copied')); } catch { say(v); }
+    try { await navigator.clipboard.writeText(v); say(L('Kopiert', 'Copied')); } catch { say(v); }
   }
   async function share() {
     const v = `${location.origin}${location.pathname}#/friend/${myCode}`;
@@ -44,14 +64,22 @@
     signIn();
   }
   $effect(() => {
-    if (ui.nameAsk) { draft = settings.name; if (!gate.open) gate.showModal(); }
+    if (ui.nameAsk) { draft = settings.name; gateErr = ''; if (!gate.open) gate.showModal(); }
     else if (gate.open) gate.close();
   });
-  function confirmName(e: SubmitEvent) {
+  let gateErr = $state('');
+  async function confirmName(e: SubmitEvent) {
     e.preventDefault();
     const n = draft.trim().slice(0, 20);
-    if (!n) return;
-    settings.name = n;
+    if (!n || nameBusy) return;
+    gateErr = '';
+    if (n !== settings.name || ui.welcome) {
+      nameBusy = true;
+      const err = n === settings.name ? null : await renameTo(n); // the first change is free
+      nameBusy = false;
+      if (err && err !== 'net' && err !== 'login') { gateErr = nameError(err); if (err === 'cooldown') draft = settings.name; return; }
+      if (err) settings.name = n; // offline: local name only, the server gets it with the next change
+    }
     settings.accepted = true;
     ui.nameAsk?.(true);
   }
@@ -81,13 +109,52 @@
     </button>
 {/snippet}
 
+{#snippet nameBox()}
+  {#if !editing}
+    <div class="nrow">
+      <span class="small muted">{isFree ? L('Name gratis änderbar', 'Name can be changed for free') : `${L('Gratis wieder ab', 'Free again from')} ${freeAt}`}</span>
+      <button class="btn sm" onclick={editName}>{L('Name ändern', 'Change name')}</button>
+    </div>
+  {:else}
+    <form class="nform" onsubmit={(e) => { e.preventDefault(); saveName(!isFree); }}>
+      <label class="fld"><span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4" /><path d="M4 21a8 8 0 0 1 16 0" /></svg></span>
+        <input bind:value={nameDraft} maxlength="20" minlength="2" aria-label={t('settings.name')} autocomplete="nickname" oninput={() => { nameMsg = ''; sure = false; }} />
+      </label>
+      {#if !isFree}<p class="small muted">{L('Gratis wieder ab', 'Free again from')} {freeAt}</p>{/if}
+      <div class="nbtn">
+        {#if isFree}
+          <button class="btn primary" disabled={nameBusy || nameDraft.trim().length < 2}>{L('Speichern', 'Save')}</button>
+        {:else}
+          <button class="btn primary" disabled={nameBusy || nameDraft.trim().length < 2 || wallet.balance < PRICE}>{#if sure}{L('Ja, bezahlen:', 'Yes, pay:')}{:else}{L('Für', 'For')}{/if} {fmt(PRICE, true)} <span class="chip" data-v="1000" style="--size:16px"></span> {#if !sure}{L('ändern', 'change')}{/if}</button>
+        {/if}
+        <button type="button" class="btn ghost" onclick={() => (editing = false)}>{L('Abbrechen', 'Cancel')}</button>
+      </div>
+      {#if nameMsg}<p class="small accent" role="alert">{nameMsg}</p>{/if}
+    </form>
+  {/if}
+{/snippet}
+
+<svelte:window onclick={(e) => { if (menu && !(e.target as Element).closest?.('.mw')) menu = false; }} onkeydown={(e) => { if (e.key === 'Escape' && menu) { e.stopPropagation(); e.preventDefault(); menu = false; } }} />
+
 <dialog bind:this={acct} onclose={() => (ui.account = false)} onclick={(e) => e.target === acct && (ui.account = false)}>
   <div class="dlg">
     <header><h2>{t('acc.title')}</h2>
       <span class="hbtns">
-        {#if account.user && !account.user.guest}<button class="btn icon sm ghost" onclick={() => (menu = !menu)} aria-label={t('acc.menu')} aria-expanded={menu}>
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" /></svg>
-        </button>{/if}
+        {#if account.user && !account.user.guest}<span class="mw">
+          <button class="btn icon sm ghost" onclick={() => (menu = !menu)} aria-label={t('acc.menu')} aria-expanded={menu} aria-haspopup="menu">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" /></svg>
+          </button>
+          {#if menu}
+            <div class="menu" role="menu">
+              <button class="mi" role="menuitem" onclick={() => (showMail = !showMail)}>
+                {t('acc.email')}: <span class="mono">{showMail ? account.user.email : '••••••@••••'}</span>
+              </button>
+              <button class="mi" role="menuitem" onclick={() => { menu = false; exportData(); }}>{t('acc.export')}</button>
+              <button class="mi" role="menuitem" disabled={account.busy} onclick={signOut}>{t('acc.signOut')}</button>
+              <button class="mi danger" role="menuitem" disabled={account.busy} onclick={deleteAccount}>{t('acc.delete')}</button>
+            </div>
+          {/if}
+        </span>{/if}
         <button class="btn icon sm ghost" onclick={() => (ui.account = false)} aria-label={t('close')}>×</button></span></header>
     {#if account.user && !account.user.guest}
       <div class="who">
@@ -96,19 +163,17 @@
           <span class="edit" aria-hidden="true"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z" /></svg></span>
         </button>
         <div class="id">
-          <strong class="tag">{settings.name}<span class="muted">#{myCode || '…'}</span></strong>
-          <span class="acts">
-            <button class="btn icon sm ghost" disabled={!myCode} onclick={copyTag} aria-label={L('Tag kopieren', 'Copy tag')} title={L('Tag kopieren', 'Copy tag')}>
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V6a2 2 0 0 1 2-2h8" /></svg>
-            </button>
-            <button class="btn icon sm ghost" disabled={!myCode} onclick={share} aria-label={L('Link teilen', 'Share link')} title={L('Link teilen', 'Share link')}>
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" /><path d="M14 10a4 4 0 0 0-5.7 0l-3 3A4 4 0 0 0 10 18.7l1-1" /></svg>
-            </button>
-            {#if flash}<span class="flash" role="status">{flash}</span>{/if}
-          </span>
+          <button class="tagb" disabled={!myCode} onclick={copyTag} aria-label={L('Tag kopieren', 'Copy tag')} title={L('Tag kopieren', 'Copy tag')}>
+            <strong class="tag">{settings.name}<span class="muted">#{myCode || '…'}</span></strong>
+          </button>
+          {#if flash}<span class="flash" role="status">{flash}</span>{/if}
         </div>
+        <button class="btn icon sm share" disabled={!myCode} onclick={share} aria-label={L('Link teilen', 'Share link')} title={L('Link teilen', 'Share link')}>
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" /><path d="M14 10a4 4 0 0 0-5.7 0l-3 3A4 4 0 0 0 10 18.7l1-1" /></svg>
+        </button>
       </div>
-      {#if pick}
+      <div class="tabs"><SegTabs items={[{ id: 'profile', label: L('Profil', 'Profile') }, { id: 'friends', label: L('Freunde', 'Friends'), badge: reqN ? `${friendsN} · +${reqN}` : friendsN }]} value={tab} onpick={(id) => (tab = id as typeof tab)} /></div>
+      {#if tab === 'profile' && pick}
         <div class="picker">
           <div class="prow">
             <button class="opt" class:on={!account.user.avatarCard} onclick={() => choose(null)}>
@@ -130,20 +195,13 @@
           {/if}
         </div>
       {/if}
-      {#if menu}
-        <div class="menu" role="menu">
-          <button class="mi" role="menuitem" onclick={() => (showMail = !showMail)}>
-            {t('acc.email')}: <span class="mono">{showMail ? account.user.email : '••••••@••••'}</span>
-          </button>
-          <button class="mi" role="menuitem" onclick={() => { menu = false; exportData(); }}>{t('acc.export')}</button>
-          <button class="mi" role="menuitem" disabled={account.busy} onclick={signOut}>{t('acc.signOut')}</button>
-          <button class="mi danger" role="menuitem" disabled={account.busy} onclick={deleteAccount}>{t('acc.delete')}</button>
-        </div>
+      {#if tab === 'profile'}
+        {@render nameBox()}
+        <p class="small muted">{t('acc.synced')}</p>
+        <p class="small muted">{L('Freunde finden dich über deinen Tag (Name#Code).', 'Friends find you through your tag (Name#Code).')}</p>
+      {:else}
+        <Friends />
       {/if}
-      <p class="small muted">{t('acc.synced')}</p>
-      <label class="nameF"><span class="small muted">{t('settings.name')}</span><input bind:value={settings.name} maxlength="20" /></label>
-      <p class="small muted">{L('Freunde finden dich über deinen Tag (Name#Code).', 'Friends find you through your tag (Name#Code).')}</p>
-      {#if ui.account}<Friends />{/if}
     {:else}
       {@render google(signIn)}
       <p class="small muted">{L('Profilbild und Freunde gibt es nur mit Konto: Mit Google anmelden.', 'Profile picture and friends need an account: sign in with Google.')}</p>
@@ -175,7 +233,7 @@
 <dialog bind:this={prefs} onclose={() => (ui.settings = false)} onclick={(e) => e.target === prefs && (ui.settings = false)}>
   <div class="dlg">
     <header><h2>{t('settings.title')}</h2><button class="btn icon sm ghost" onclick={() => (ui.settings = false)} aria-label={t('close')}>×</button></header>
-    <label class="field">{t('settings.name')}<input bind:value={settings.name} maxlength="20" /></label>
+    <div class="field">{t('settings.name')}<b class="pname">{settings.name}</b>{@render nameBox()}</div>
     <div class="field">{t('settings.lang')}
       <div class="seg">
         <button class:on={settings.lang === 'de'} onclick={() => (settings.lang = 'de')}>Deutsch</button>
@@ -227,10 +285,12 @@
       <h2>{t('name.title')}</h2>
     {/if}
     <label class="field">{t('settings.name')}
+      <span class="fld"><span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4" /><path d="M4 21a8 8 0 0 1 16 0" /></svg></span>
       <!-- svelte-ignore a11y_autofocus -->
-      <input bind:value={draft} maxlength="20" autofocus autocomplete="nickname" enterkeyhint="go" />
+      <input bind:value={draft} maxlength="20" autofocus autocomplete="nickname" enterkeyhint="go" oninput={() => (gateErr = '')} /></span>
     </label>
-    <button class="btn primary big" disabled={!draft.trim()}>{ui.welcome ? t('gate.ok') : t('name.ok')}</button>
+    {#if gateErr}<p class="small accent" role="alert">{gateErr}</p>{/if}
+    <button class="btn primary big" disabled={!draft.trim() || nameBusy}>{ui.welcome ? t('gate.ok') : t('name.ok')}</button>
     {#if ui.welcome}
       <p class="small muted links"><a href="#/haftung">{t('legal.disclaimer')}</a> · <a href="#/datenschutz">{t('legal.privacy')}</a></p>
     {:else}
@@ -270,28 +330,42 @@
   .sw { width: 100%; height: 34px; border-radius: 8px; background: linear-gradient(135deg, var(--bg) 0 50%, var(--felt) 50% 80%, var(--accent) 80%); border: 1px solid var(--line-2); }
   .links a { color: var(--muted); }
   .hbtns { display: flex; gap: 4px; }
-  .menu { display: grid; border: 1px solid var(--line-2); border-radius: 14px; background: var(--bg-2); overflow: hidden; }
-  .mi { text-align: left; background: none; border: 0; border-bottom: 1px solid var(--line-2); color: var(--text); padding: 12px 14px; min-height: 44px; font: inherit; overflow-wrap: anywhere; }
-  .mi:last-child { border-bottom: 0; }
-  .mi:hover:not(:disabled) { background: var(--bg); }
+  .mw { position: relative; }
+  .menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 10; width: min(290px, calc(100vw - 64px)); display: grid; padding: 6px; border-radius: 16px; background: var(--surface); border: 1px solid var(--line-2); box-shadow: 0 20px 44px -12px rgba(0, 0, 0, 0.65); transform-origin: top right; animation: dd 0.22s var(--ease-snap) both; }
+  @keyframes dd { from { opacity: 0; transform: scale(0.96) translateY(-4px); } }
+  .mi { text-align: left; background: none; border: 0; color: var(--text); padding: 10px 12px; min-height: 44px; border-radius: 10px; font: inherit; font-size: 0.9rem; overflow-wrap: anywhere; }
+  .mi:disabled { opacity: 0.4; }
+  @media (hover: hover) { .mi:hover:not(:disabled) { background: var(--bg-2); } }
   .mi.danger { color: var(--accent); }
   .tag { font-size: 1.25rem; letter-spacing: -0.02em; overflow-wrap: anywhere; line-height: 1.15; }
   .google { display: inline-flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 44px; }
   .danger { color: var(--accent); }
   .who { display: flex; align-items: center; gap: 14px; }
-  .id { display: grid; gap: 4px; min-width: 0; }
-  .acts { display: flex; align-items: center; gap: 2px; margin-left: -8px; min-height: 36px; }
-  .flash { font-size: 0.78rem; color: var(--muted); margin-left: 6px; }
+  .id { flex: 1; display: grid; gap: 2px; min-width: 0; }
+  .tagb { border: 0; background: none; padding: 4px 0; text-align: left; color: inherit; border-radius: 8px; transition: transform 0.25s var(--spring-snappy); }
+  .tagb:active:not(:disabled) { transform: scale(0.98); }
+  .share { flex: none; margin-left: 16px; }
+  .tabs { margin-top: -6px; }
+  .tabs :global(.seg) { margin-top: 0; }
+  .flash { font-size: 0.78rem; color: var(--muted); }
   .avb { position: relative; flex: none; padding: 4px; border: 0; background: none; border-radius: 50%; line-height: 0; transition: transform 0.25s var(--spring-snappy); }
   .avb:active { transform: scale(0.95); }
   @media (hover: hover) { .avb:hover { transform: scale(1.04); } }
   .edit { position: absolute; right: 2px; bottom: 2px; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: #fff; border: 2px solid var(--bg); }
-  .nameF { display: grid; gap: 4px; }
-  .nameF input { min-height: 40px; }
+  .pname { color: var(--text); font-size: 1rem; }
+  .nrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .nform { display: grid; gap: 10px; animation: dd 0.25s var(--ease-snap) both; }
+  .nbtn { display: flex; gap: 8px; flex-wrap: wrap; }
+  .nbtn .primary { flex: 1; min-width: 0; white-space: normal; }
+  .fld { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px; border: 1px solid var(--line-2); border-radius: 999px; background: var(--bg-2); transition: border-color 0.2s, box-shadow 0.2s; }
+  .fld:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent); }
+  .fld .ic { display: grid; color: var(--muted); }
+  .fld input { flex: 1; min-width: 0; min-height: 40px; padding: 0; border: 0; background: none; outline: 0; }
   .picker { display: grid; gap: 10px; padding: 12px; border-radius: 16px; background: var(--bg-2); animation: pk 0.3s var(--ease-snap) both; }
   @keyframes pk { from { opacity: 0; transform: translateY(-6px); } }
   .prow { display: flex; align-items: center; gap: 10px; }
-  .q { flex: 1; min-width: 0; min-height: 40px; }
+  .q { flex: 1; min-width: 0; min-height: 40px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--line-2); background: var(--bg); outline: 0; }
+  .q:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent); }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(56px, 1fr)); gap: 8px; max-height: 220px; overflow-y: auto; padding: 4px; justify-items: center; }
   .opt { display: inline-flex; align-items: center; gap: 8px; border: 2px solid transparent; background: none; color: var(--text); border-radius: 999px; padding: 3px; line-height: 0; font: inherit; font-size: 0.85rem; transition: transform 0.2s var(--ease-snap); }
   .opt span { line-height: 1.2; padding-right: 8px; }
@@ -299,7 +373,7 @@
   .opt.on { border-color: var(--accent); }
   .opt:active { transform: scale(0.94); }
   @media (hover: hover) { .opt:hover { transform: scale(1.06); } }
-  @media (prefers-reduced-motion: reduce) { .picker, .avb, .opt { animation: none; transition: none; } }
+  @media (prefers-reduced-motion: reduce) { .picker, .avb, .opt, .menu, .nform, .tagb { animation: none; transition: none; } }
   .or { display: flex; align-items: center; gap: 10px; }
   .or::before, .or::after { content: ''; flex: 1; border-top: 1px solid var(--line-2); }
 </style>

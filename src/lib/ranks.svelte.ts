@@ -1,7 +1,6 @@
-// Leaderboard client: opens and closes runs on the server (start_run / finish_run), reads the lists, keeps the public name in sync.
+// Leaderboard client: opens and closes runs on the server (start_run / finish_run), reads the lists, friends.
 // Every call is optional for the game: when the server cannot be reached the functions give back null and the round simply is not ranked.
 import { sb, ensureUser } from './account.svelte';
-import { settings } from './state.svelte';
 import { weekKey, dayKey, type BoardId } from '../games/ranks';
 import { encode, type Replay } from '../games/replay';
 
@@ -23,34 +22,11 @@ function within<T>(p: Promise<T>, ms: number): Promise<T | null> {
   });
 }
 
-// ---- the public name: sent once per session when a round starts, then after every change (1 s after the last keystroke) ----
-let sent = ''; // the name the server has
-let watching = false;
-async function sendName(n: string) {
-  if (n === sent) return;
-  try {
-    const { error } = await (await sb()).rpc('rename', { p_name: n });
-    if (!error || error.message === 'name') sent = n; // 'name' = the server does not accept it, retrying would not help
-  } catch {}
-}
-function watchName() {
-  if (watching) return;
-  watching = true;
-  $effect.root(() => {
-    $effect(() => {
-      const n = settings.name;
-      const t = setTimeout(() => sendName(n), 1000);
-      return () => clearTimeout(t);
-    });
-  });
-}
-
 /** Open a ranked run: the server hands out the seed and the start time. null on any problem or after 3 s: play on, not ranked. */
 export function startRun(board: BoardId): Promise<Run | null> {
   if (import.meta.env.DEV && localStorage.getItem('betly:devRun')) return Promise.resolve({ id: 'dev', seed: Math.floor(Math.random() * 2 ** 31) }); // dev: no database
   return within((async () => {
     if (!(await ensureUser())) return null;
-    watchName();
     const { data, error } = await (await sb()).rpc('start_run', { p_board: board });
     const r = data?.[0];
     return error || !r ? null : { id: String(r.id), seed: Number(r.seed) };
@@ -103,7 +79,7 @@ export function myRank(board: BoardId, period: Period | string): Promise<{ rank:
 }
 
 // ---- friends, week archive, reports, admin ----
-export type Friend = { id: string; uid: string; name: string; code?: string | null; guest: boolean; title: string | null; frame?: string | null; avatar?: string | null; state: 'friend' | 'incoming' | 'outgoing' };
+export type Friend = { id: string; uid: string; name: string; code?: string | null; guest: boolean; title: string | null; frame?: string | null; avatar?: string | null; photo?: string | null; state: 'friend' | 'incoming' | 'outgoing' };
 export type Report = { id: string; created_at: string; reason: string; reporter_name: string; target: string; target_name: string; target_banned: boolean };
 
 /** One toast line for pages that have no place of their own for it; App.svelte shows it. */
@@ -131,6 +107,15 @@ export async function addFriend(code: string): Promise<{ ok: 'sent' | 'accepted'
 export const acceptFriend = (id: string) => plain('accept_friend', { p_id: id });
 export const removeFriend = (id: string) => plain('remove_friend', { p_id: id });
 export async function myFriends(): Promise<Friend[] | null> { const r = await call<Friend[]>('my_friends', undefined, true); return 'err' in r ? null : r.data; }
+/** The friend list shared by the account dialog (tab count) and Friends.svelte. */
+export const friendList = $state({ list: null as Friend[] | null });
+export async function loadFriends() { const l = await myFriends(); if (l) friendList.list = l; }
+export type FriendProfile = { uid: string; name: string; code: string; title: string | null; frame: string | null; avatar: string | null; photo: string | null; since: string; kinds: number; cards: number };
+/** A friend's profile head; null with the error code in `err` ('friend' = not (any more) a friend). */
+export async function friendProfile(uid: string): Promise<{ p: FriendProfile } | { err: string }> {
+  const r = await call<FriendProfile[]>('friend_profile', { p_friend: uid }, true);
+  return 'err' in r ? r : r.data[0] ? { p: r.data[0] } : { err: 'friend' };
+}
 /** Week keys with entries for a board, newest first. */
 export async function periods(board: BoardId): Promise<string[] | null> { const r = await call<string[]>('periods', { p_board: board }); return 'err' in r ? null : r.data; }
 /** null = sent, else the error code ('self', 'target', 'limit', 'login', 'net'). */

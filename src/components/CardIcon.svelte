@@ -11,7 +11,7 @@
   {#if name === 'energy'}<path d="M13 2 4.5 13.5H11L10 22l8.5-11.5H12L13 2Z" fill="currentColor" fill-opacity=".18" />
   {:else if name === 'token'}<circle cx="12" cy="12" r="9" fill="currentColor" fill-opacity=".14" /><path d="M8 10h7l-2-2M16 14H9l2 2" />
   {:else if name === 'shard'}<path d="M12 2.5 19 9l-7 12.5L5 9l7-6.5Z" fill="currentColor" fill-opacity=".16" /><path d="M5 9h14M12 2.5 9.5 9l2.5 12.5L14.5 9 12 2.5" />
-  {:else if name === 'credits'}<ellipse cx="12" cy="7" rx="7" ry="3" fill="currentColor" fill-opacity=".16" /><path d="M5 7v5c0 1.7 3.1 3 7 3s7-1.3 7-3V7M5 12v5c0 1.7 3.1 3 7 3s7-1.3 7-3v-5" />
+  {:else if name === 'credits'}<g stroke="none"><circle cx="12" cy="12" r="9.5" fill="#d8a640" /><circle cx="12" cy="12" r="9.5" fill="none" stroke="#fff8" stroke-width="3" stroke-dasharray="3.1 4.36" /><circle cx="12" cy="12" r="5.6" fill="#1d1505" fill-opacity=".22" /><circle cx="12" cy="12" r="5.6" fill="none" stroke="#1d1505" stroke-opacity=".45" stroke-width="1" /></g>
   {:else if name === 'pack'}<path d="M6 3h12l-1 3 1 3v12H6V9l1-3-1-3Z" /><path d="M6 9h12M10 14l2-2 2 2-2 2-2-2Z" />
   {:else if name === 'album'}<rect x="4" y="3" width="16" height="18" rx="2" /><path d="M8 3v18M11.5 8h5M11.5 12h5" />
   {:else if name === 'trade'}<path d="M4 8h13l-3-3M20 16H7l3 3" />
