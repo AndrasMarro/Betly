@@ -8,6 +8,7 @@
   import { sfx, reveal, sampler } from '../lib/sfx';
   import caseUrl from '../assets/case-open.mp3';
   import CardIcon from '../components/CardIcon.svelte';
+  import CrateOpening from '../components/CrateOpening.svelte';
 
   let { page = 'armory' }: { page?: string } = $props();
   const slug = (g: Record<string, unknown>) => Object.fromEntries(Object.entries(g).map(([k, v]) => [k.split('/').pop()!.replace('.webp', ''), v as string]));
@@ -30,7 +31,6 @@
 
   // ---- flow: pick a crate -> buy a key -> unlock (shake, lid, reel, reveal) ----
   let phase = $state<'idle' | 'unlock' | 'spin'>('idle');
-  let lid = $state(false);
   let busy = $state(false);
   const ITEM = 132, GAP = 8, STEP = ITEM + GAP, WIN_AT = 44;
   const roll = (): Weapon => {
@@ -53,7 +53,7 @@
     const row = el?.parentElement; // scroll only the shelf, never the bench around it
     if (row && row.scrollWidth > row.clientWidth) row.scrollTo({ left: el!.offsetLeft - (row.clientWidth - el!.offsetWidth) / 2, behavior: reduce() ? 'auto' : 'smooth' });
     if (phase !== 'idle' || ci === i) return;
-    ci = i; lid = false; sfx('click');
+    ci = i; sfx('click');
   }
   // swiping the phone shelf picks the crate that lands in the middle
   function snapPick(e: Event) {
@@ -68,16 +68,23 @@
     try { await buyKey(box.id); sfx('chip'); } catch { /* shown */ }
     busy = false;
   }
+  let seq = 0, lidWait: (() => void) | null = null;
   async function unlock() {
     if (phase !== 'idle' || busy || !keys(box.id)) return;
-    win = null; phase = 'unlock'; lid = false;
+    win = null; phase = 'unlock';
     rec.play(0.15, 1.35, 0.8);
-    const [res] = await Promise.allSettled([openCase(box.id), wait(650)]);
+    const my = ++seq;
+    const p = openCase(box.id); // result is fetched right away, the overlay only shows it
+    p.catch(() => { if (alive && my === seq) { phase = 'idle'; lidWait?.(); } });
+    await new Promise<void>((r) => (lidWait = r)); // until the lid is fully open
+    lidWait = null;
+    if (!alive || phase !== 'unlock') return;
+    const [res] = await Promise.allSettled([p]);
     if (!alive) return;
     if (res.status === 'rejected') { phase = 'idle'; return; }
     const r = res.value;
-    lid = true; sfx('whoosh');
     await wait(quick ? 250 : 650);
+    if (!alive) return;
     const prize = WEAPONS.find((w) => w.id === r.weapon)!;
     reel = Array.from({ length: WIN_AT + 6 }, (_, i) => (i === WIN_AT ? prize : roll()));
     offset = 0; phase = 'spin';
@@ -104,7 +111,7 @@
     if (prize.rarity >= 1) reveal(prize.rarity);
     win = { w: prize, isNew: r.isNew };
   }
-  function done() { win = null; phase = 'idle'; lid = false; }
+  function done() { win = null; phase = 'idle'; }
   async function again() {
     done();
     if (!keys(box.id)) await getKey();
@@ -144,11 +151,9 @@
       <div class="row" role="radiogroup" aria-label={L('Kiste wählen', 'Choose a crate')} onscrollend={snapPick}>
         {#each WCASES as c, i (c.id)}
           {@const got = WEAPONS.filter((w) => w.set === c.id && own(w.id) > 0).length}
-          <button class="crate" class:on={ci === i} class:shake={ci === i && phase === 'unlock' && !lid} style:--c={c.color} role="radio" aria-checked={ci === i} disabled={phase !== 'idle' && ci !== i} onclick={(e) => pick(i, e.currentTarget)}>
+          <button class="crate" class:on={ci === i} style:--c={c.color} role="radio" aria-checked={ci === i} disabled={phase !== 'idle' && ci !== i} onclick={(e) => pick(i, e.currentTarget)}>
             <span class="img">
-              <img class="cl" class:gone={ci === i && lid} src={CRATE[c.id + '-closed']} alt="" draggable="false" />
-              <img class="op" class:shown={ci === i && lid} src={CRATE[c.id + '-open']} alt="" draggable="false" />
-              {#if ci === i && lid}<i class="burst" aria-hidden="true"></i>{/if}
+              <img class="cl" src={CRATE[c.id + '-closed']} alt="" draggable="false" />
             </span>
             <span class="plate">
               <b>{L(c.name[0], c.name[1])}</b>
@@ -157,21 +162,6 @@
           </button>
         {/each}
       </div>
-
-      {#if phase === 'spin'}
-        <div class="window" bind:this={viewport}>
-          <div class="strip" class:fast style="transform: translate3d({-offset}px, 0, 0)">
-            {#each reel as w, i}
-              <div class="item" class:won={win && i === WIN_AT} style:--c={RCOLOR[w.rarity]}>
-                <span class="pic">{@render art(w)}</span>
-                <span class="iname">{w.name}</span>
-              </div>
-            {/each}
-          </div>
-          <div class="marker" aria-hidden="true"></div>
-          <div class="fade l"></div><div class="fade r"></div>
-        </div>
-      {/if}
 
       <div class="deck">
         <ol class="steps" aria-label={L('Ablauf', 'Steps')}>
@@ -238,11 +228,10 @@
   {/if}
 </section>
 
-{#if win}
-  {@const w = win.w}
-  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-  <div class="veil" style:--c={RCOLOR[w.rarity]} onclick={done}>
-    <div class="show r{w.rarity}" onclick={(e) => e.stopPropagation()}>
+{#snippet stage()}
+  {#if win}
+    {@const w = win.w}
+    <div class="show r{w.rarity}" style:--c={RCOLOR[w.rarity]}>
       <div class="rays" aria-hidden="true"></div>
       <div class="hero">{@render art(w)}</div>
       {#if win.isNew}<span class="new">{L('Neu', 'New')}</span>{/if}
@@ -258,7 +247,24 @@
         <button class="btn ghost" onclick={done}>{L('Fertig', 'Done')}</button>
       </div>
     </div>
-  </div>
+  {:else if phase === 'spin'}
+    <div class="window" bind:this={viewport}>
+      <div class="strip" class:fast style="transform: translate3d({-offset}px, 0, 0)">
+        {#each reel as w}
+          <div class="item" style:--c={RCOLOR[w.rarity]}>
+            <span class="pic">{@render art(w)}</span>
+            <span class="iname">{w.name}</span>
+          </div>
+        {/each}
+      </div>
+      <div class="marker" aria-hidden="true"></div>
+      <div class="fade l"></div><div class="fade r"></div>
+    </div>
+  {/if}
+{/snippet}
+
+{#if phase !== 'idle'}
+  <CrateOpening id={box.id} color={box.color} show={phase === 'unlock'} onopened={() => lidWait?.()}>{@render stage()}</CrateOpening>
 {/if}
 
 {#if sel}
@@ -290,7 +296,7 @@
 
   /* workbench */
   .bench { position: relative; margin-top: 18px; padding: clamp(14px, 2.4vw, 26px); border-radius: 24px; overflow: hidden; color: #f4f2ee;
-    background: linear-gradient(180deg, #11131c 0%, #181b26 58%, #20232f 58.2%, #13151d 100%); box-shadow: inset 0 0 0 1px rgba(255,255,255,.06), 0 30px 60px -34px rgba(0,0,0,.7); }
+    background: radial-gradient(ellipse at 50% 38%, color-mix(in srgb, var(--c) 20%, #161924) 0%, #0d0f16 72%); box-shadow: inset 0 0 0 1px rgba(255,255,255,.06), 0 30px 60px -34px rgba(0,0,0,.7); }
   .glow { position: absolute; left: 50%; top: 0; width: 120%; height: 80%; translate: -50% -10%; pointer-events: none; background: radial-gradient(ellipse at 50% 50%, color-mix(in srgb, var(--c) 30%, transparent), transparent 60%); transition: background .6s var(--ease-snap); }
   .row { position: relative; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; align-items: end; }
   .crate { position: relative; display: grid; justify-items: center; gap: 4px; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; opacity: .5; filter: saturate(.55) brightness(.8); transform: scale(.86); transform-origin: 50% 90%; transition: transform .6s var(--spring-snappy), opacity .4s var(--ease-snap), filter .4s var(--ease-snap); }
@@ -298,21 +304,14 @@
   .crate:disabled { cursor: default; }
   .img { position: relative; width: 100%; aspect-ratio: 3 / 2; }
   .img img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; transition: opacity .35s var(--ease-snap), transform .5s var(--spring-snappy); }
-  .op { opacity: 0; }
-  .op.shown { opacity: 1; }
-  .cl.gone { opacity: 0; }
   .crate.on .img { filter: drop-shadow(0 18px 30px color-mix(in srgb, var(--c) 35%, transparent)); }
-  .crate.shake .img { animation: shake .65s var(--ease-snap); }
-  @keyframes shake { 15% { transform: rotate(-2.5deg) translateY(-2px); } 30% { transform: rotate(2.5deg); } 45% { transform: rotate(-2deg) translateY(-3px); } 60% { transform: rotate(1.5deg); } 75% { transform: rotate(-1deg); } 90% { transform: scale(1.02); } }
-  .burst { position: absolute; left: 50%; top: 38%; width: 70%; aspect-ratio: 1; translate: -50% -50%; border-radius: 50%; pointer-events: none; background: radial-gradient(circle, color-mix(in srgb, var(--c) 85%, #fff) 0%, transparent 60%); mix-blend-mode: screen; animation: burst .9s var(--ease-snap) both; }
-  @keyframes burst { from { opacity: 0; transform: scale(.3); } 30% { opacity: 1; } to { opacity: 0; transform: scale(1.5); } }
   .plate { display: grid; justify-items: center; gap: 1px; padding: 5px 12px 6px; border-radius: 10px; background: rgba(10,11,16,.6); border: 1px solid rgba(255,255,255,.08); text-align: center; }
   .crate.on .plate { border-color: color-mix(in srgb, var(--c) 60%, transparent); }
   .plate b { font-size: .92rem; letter-spacing: -.01em; }
   .plate small { display: inline-flex; align-items: center; gap: 3px; font-size: .72rem; opacity: .75; }
   @media (hover: hover) { .crate:not(.on):not(:disabled):hover { opacity: .8; filter: saturate(.85); transform: scale(.9) translateY(-4px); } .crate.on:not(:disabled):hover .cl { transform: translateY(-4px); } }
 
-  .window { position: relative; overflow: hidden; margin-top: 16px; border-radius: 16px; background: #0b0c12; box-shadow: inset 0 0 0 1px rgba(255,255,255,.08); padding: 12px 0; animation: drop .5s var(--spring-snappy) both; }
+  .window { position: relative; width: 100%; overflow: hidden; border-radius: 16px; background: #0b0c12; box-shadow: inset 0 0 0 1px rgba(255,255,255,.08); padding: 12px 0; animation: drop .5s var(--spring-snappy) both; }
   @keyframes drop { from { opacity: 0; transform: translateY(-10px) scale(.98); } }
   .strip { display: flex; gap: 8px; will-change: transform; transition: filter .4s var(--ease-snap); }
   .strip.fast { filter: blur(2px); }
@@ -320,8 +319,6 @@
   .item .pic { width: 100%; padding: 0 6px; aspect-ratio: 8 / 5; }
   .pic img { width: 100%; height: 100%; object-fit: contain; display: block; pointer-events: none; }
   .iname { font-size: .74rem; opacity: .78; text-align: center; }
-  .item.won { animation: glow 1.2s var(--ease-snap) both; }
-  @keyframes glow { 40% { box-shadow: inset 0 -132px 0 color-mix(in srgb, var(--c) 30%, transparent), 0 0 40px 6px var(--c); } 100% { box-shadow: inset 0 -4px 0 var(--c), 0 0 24px 2px var(--c); } }
   .marker { position: absolute; left: 50%; top: 0; bottom: 0; width: 3px; margin-left: -1.5px; background: #f2c046; box-shadow: 0 0 14px #f2c046; }
   .fade { position: absolute; top: 0; bottom: 0; width: 16%; pointer-events: none; }
   .fade.l { left: 0; background: linear-gradient(90deg, #0b0c12, transparent); }
@@ -418,7 +415,6 @@
   }
   @media (prefers-reduced-motion: reduce) {
     .crate, .tile, .img img { transition: opacity .2s; }
-    .crate.shake .img, .burst { animation: none; }
     .hero, .show .eyebrow, .show h2, .show .have, .new, .show .acts, .window { animation: fade .25s both; }
     .rays { display: none; }
   }

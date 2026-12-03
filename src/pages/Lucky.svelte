@@ -4,7 +4,7 @@
   import { account } from '../lib/account.svelte';
   import { CARD_SET_1 } from '../lib/cardSet1';
   import { toCard } from '../lib/cards.svelte';
-  import { supplies, lucky, loadSupplies, loadLucky, luckyPick } from '../lib/market.svelte';
+  import { supplies, lucky, loadSupplies, loadLucky, luckyPick, type Lucky } from '../lib/market.svelte';
   import CardIcon from '../components/CardIcon.svelte';
   import BetlyCard from '../components/BetlyCard.svelte';
 
@@ -16,9 +16,17 @@
   onDestroy(() => { alive = false; clearTimeout(timer); });
   const wait = (ms: number) => new Promise<void>((r) => { timer = setTimeout(r, still ? 0 : ms); });
 
+  const RC = ['#9aa3ad', '#6fd08c', '#6fb4ff', '#c58bff', '#ffc933'];
+  const RN = ['Common', 'Uncommon', 'Holo-Rare', 'Full-Art', 'Gold / Secret'];
+  const RK = ['common', 'uncommon', 'holo', 'ultra', 'gold'];
   let innerWidth = $state(400);
+  let ow = $state(0); // width of the offer grid: 5 small cards must fit inside one tile
+  const mw = $derived(Math.max(44, Math.min(104, Math.floor(((ow > 640 ? (ow - 12) / 2 : ow) - 16 - 4 * 6) / 5))));
   const cw = $derived(Math.max(84, Math.min(190, Math.floor((innerWidth - 56 - 4 * 10) / 5))));
 
+  let activeId = $state<string | null>(null);
+  const active = $derived(lucky.list.find((o) => o.id === activeId) ?? null);
+  let before: string[] = [];
   let phase = $state<'show' | 'shuffle' | 'choose' | 'reveal'>('show');
   let busy = $state(false);
   let up = $state<boolean[]>([true, true, true, true, true]); // face-up per position
@@ -30,7 +38,9 @@
   onDestroy(() => clearInterval(tick));
 
   $effect(() => { if (account.user) { loadSupplies(); loadLucky(); } });
-  const cards = $derived(phase === 'reveal' ? shown : (lucky.v?.cards ?? []));
+  const cards = $derived(phase === 'reveal' ? shown : (active?.cards ?? []));
+  const rar = (id: string) => RK.indexOf(DEF[id].rarity);
+  const offers = $derived([...lucky.list].sort((a, b) => a.n - b.n));
   const energy = $derived(supplies.v?.energy ?? 0);
   const nextIn = $derived.by(() => {
     const t = supplies.v?.next_refill ? new Date(supplies.v.next_refill).getTime() - now : 0;
@@ -38,9 +48,20 @@
     return `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
   });
 
+  const toMidnight = $derived.by(() => {
+    const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Zurich', hourCycle: 'h23', hour: 'numeric', minute: 'numeric', second: 'numeric' }).formatToParts(now).map((x) => [x.type, +x.value]));
+    const s = Math.max(0, 86400 - (p.hour * 3600 + p.minute * 60 + p.second)); // ponytail: ignores DST-change days
+    return `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+  });
+
+  function open(o: Lucky) {
+    if (busy || o.picked || energy < 1) return;
+    activeId = o.id; phase = 'show'; won = null; chosen = -1; up = up.map(() => true);
+  }
   async function mix() {
-    if (busy || !lucky.v || energy < 1) return;
+    if (busy || !active || active.picked || energy < 1) return;
     busy = true;
+    before = [...active.cards];
     up = up.map(() => false);
     await wait(750);
     if (!alive) return;
@@ -53,9 +74,8 @@
   async function pick(i: number) {
     if (phase !== 'choose' || busy) return;
     busy = true;
-    const before = lucky.v?.cards ?? [];
     try {
-      const r = await luckyPick(i);
+      const r = await luckyPick(active!.id);
       if (!alive) return;
       const rest = [...before];
       const k = rest.indexOf(r.card);
@@ -70,14 +90,11 @@
       if (!alive) return;
       up = up.map(() => true);
     } catch {
-      if (alive) { phase = 'show'; up = up.map(() => true); loadLucky(); loadSupplies(); }
+      if (alive) { phase = 'show'; activeId = null; up = up.map(() => true); loadLucky(); loadSupplies(); }
     }
     if (alive) busy = false;
   }
-  const RC = ['#9aa3ad', '#6fd08c', '#6fb4ff', '#c58bff', '#ffc933'];
-  const RN = ['Common', 'Uncommon', 'Holo-Rare', 'Full-Art', 'Gold / Secret'];
-  const RK = ['common', 'uncommon', 'holo', 'ultra', 'gold'];
-  function again() { phase = 'show'; won = null; chosen = -1; up = up.map(() => true); }
+  function again() { phase = 'show'; won = null; chosen = -1; activeId = null; up = up.map(() => true); }
 </script>
 
 <svelte:window bind:innerWidth />
@@ -88,15 +105,39 @@
     <p class="hint">{L('Melde dich an, um zu greifen.', 'Sign in to play.')}</p>
   {:else}
     <div class="cpanel head rise">
-      <h2 class="chead"><span class="ico"><CardIcon name="lucky" size={18} /></span>{L('Glücksgriff', 'Lucky pick')}</h2>
+      <h2 class="chead"><span class="ico"><CardIcon name="lucky" size={18} /></span>Wonder Pick</h2>
       <div class="en">
         <span class="big"><CardIcon name="energy" size={26} /><b class="mono">{energy}</b><span class="of mono">/3</span></span>
         <span class="pips" aria-hidden="true">{#each [0, 1, 2] as k}<i class:on={k < energy}></i>{/each}</span>
         {#if supplies.v && energy < 3}<span class="nxt"><CardIcon name="clock" size={15} />{L('nächste Energie in', 'next energy in')} <b class="mono">{nextIn}</b></span>{/if}
+        <span class="nxt"><CardIcon name="clock" size={15} />{L('Neue Angebote in', 'New offers in')} <b class="mono">{toMidnight}</b></span>
       </div>
-      <p class="hint">{L('Fünf Karten liegen offen. Der Griff kostet 1 Energie. Die Karten werden gemischt, du tippst eine an.', 'Five cards lie face up. A pick costs 1 energy. They get shuffled, then you tap one.')}</p>
+      <p class="hint">{L('Vier Angebote mit je fünf offenen Karten. Ein Griff kostet 1 Energie: Die Karten werden gemischt, du tippst eine an.', 'Four offers with five open cards each. A pick costs 1 energy: the cards get shuffled, then you tap one.')}</p>
+      {#if energy < 1}<p class="hint">{L('Hol dir Energie über die', 'Get energy from the')} <a href="#/packs">{L('Tagesaufgaben', 'daily quests')}</a>.</p>{/if}
     </div>
 
+    {#if !active}
+      <div class="offers" class:one={ow <= 640} bind:clientWidth={ow}>
+        {#each offers as o, k (o.id)}
+          <div class="offer rise" class:done={!!o.picked} style="--i:{k + 1}">
+            <div class="oh"><b>{L('Angebot', 'Offer')} {o.n}</b>
+              {#if o.picked}<span class="rchip" style="--rc:{RC[rar(o.picked)]}">{L('Gezogen', 'Drawn')}: {L(DEF[o.picked].name[0], DEF[o.picked].name[1])}</span>{/if}
+            </div>
+            <div class="mini">
+              {#each o.cards as id, i (i)}
+                <span class="mc" class:good={rar(id) >= 2} class:win={o.picked && i === o.slot} class:dim={o.picked && i !== o.slot}>
+                  <BetlyCard card={toCard(DEF[id])} width={mw} strength={4} />
+                </span>
+              {/each}
+            </div>
+            {#if !o.picked}
+              <button class="btn primary mixbtn" onclick={() => open(o)} disabled={busy || energy < 1}><CardIcon name="energy" size={20} />{L('Griff (1 Energie)', 'Pick (1 energy)')}</button>
+            {/if}
+          </div>
+        {/each}
+        {#if lucky.loaded && !offers.length}<p class="hint">{L('Keine Angebote.', 'No offers.')}</p>{/if}
+      </div>
+    {:else}
     <div class="felt rise" style="--i:1">
       <div class="row" style="--cw:{cw}px" class:mixing={phase === 'shuffle'}>
         {#each cards as id, i (i)}
@@ -112,24 +153,35 @@
     </div>
 
     {#if phase === 'reveal' && won && up.every(Boolean)}
-      {@const rr = RK.indexOf(DEF[won.card].rarity)}
+      {@const rr = rar(won.card)}
       <p class="sum"><span class="rchip" style="--rc:{RC[rr]}">{RN[rr]}</span><b>{L(DEF[won.card].name[0], DEF[won.card].name[1])}</b>{#if won.isNew}<span class="rchip new"><CardIcon name="spark" size={14} />{L('Neu im Album', 'New in your album')}</span>{/if}</p>
     {/if}
     <div class="ctl">
       {#if phase === 'show'}
-        <button class="btn primary mixbtn" onclick={mix} disabled={busy || energy < 1 || !lucky.v}><CardIcon name="energy" size={20} />{L('Mischen · 1', 'Shuffle · 1')}</button>
-        {#if energy < 1}<span class="hint">{L('Hol dir Energie über die', 'Get energy from the')} <a href="#/packs">{L('Tagesaufgaben', 'daily quests')}</a>.</span>{/if}
+        <button class="btn primary mixbtn" onclick={mix} disabled={busy || energy < 1 || !!active.picked}><CardIcon name="energy" size={20} />{L('Mischen · 1', 'Shuffle · 1')}</button>
+        <button class="btn" onclick={again} disabled={busy}>{L('Zurück', 'Back')}</button>
       {:else if phase === 'choose'}
         <span class="hint">{L('Tippe eine Karte an.', 'Tap a card.')}</span>
       {:else if phase === 'reveal'}
-        <button class="btn primary" onclick={again} disabled={busy}>{L('Neues Angebot', 'New offer')}</button>
+        <button class="btn primary" onclick={again} disabled={busy}>{L('Zu den Angeboten', 'Back to offers')}</button>
       {/if}
     </div>
+    {/if}
   {/if}
 </section>
 
 <style>
   .pg { padding: 6px 0 0; }
+  .offers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+  .offers.one { grid-template-columns: 1fr; }
+  .offer { display: flex; flex-direction: column; gap: 10px; align-items: center; padding: 12px 8px; border-radius: 14px; background: radial-gradient(ellipse at 50% 0%, color-mix(in srgb, #c58bff 10%, var(--surface-2)), var(--bg-2) 80%); border: 1px solid var(--line); }
+  .offer.done { border-style: dashed; }
+  .oh { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; justify-content: center; }
+  .mini { display: flex; gap: 6px; justify-content: center; }
+  .mc { display: block; border-radius: 8px; transition: opacity .3s var(--ease-snap); }
+  .mc.good { filter: drop-shadow(0 0 6px #c58bff88); }
+  .mc.win { filter: drop-shadow(0 0 14px #ffd24a); }
+  .mc.dim { opacity: .4; }
   .hint { color: var(--muted); margin: 10px 0 0; max-width: 68ch; }
   .hint a { color: var(--accent); font-weight: 700; }
   .head { margin-bottom: 0; }
@@ -146,7 +198,7 @@
   .mixbtn :global(svg) { color: #ffd24a; }
   .rchip { display: inline-flex; align-items: center; gap: 5px; padding: 4px 12px; border-radius: 999px; font-size: .8rem; font-weight: 800; color: var(--rc, var(--text)); border: 1px solid var(--rc, var(--line-2)); background: color-mix(in srgb, var(--rc, #888) 14%, transparent); }
   .rchip.new { --rc: #ffd24a; }
-  .felt { margin-top: 14px; padding: 26px 12px; border-radius: 18px; background: radial-gradient(ellipse at 50% 30%, #1d5a45, #0f3527 75%); border: 1px solid #0007; box-shadow: inset 0 0 40px #0008; overflow: hidden; }
+  .felt { margin-top: 14px; padding: 26px 12px; border-radius: 18px; background: radial-gradient(ellipse at 50% 20%, color-mix(in srgb, #c58bff 12%, var(--surface-2)), var(--bg-2) 80%); border: 1px solid var(--line); box-shadow: inset 0 0 40px #0006; overflow: hidden; }
   .row { display: flex; gap: 10px; justify-content: center; }
   .slot { transition: opacity .4s, filter .4s; }
   .slot.dim { opacity: .55; filter: saturate(.7); }
@@ -172,7 +224,7 @@
   .ctl .hint { margin: 0; }
   @media (prefers-reduced-motion: reduce) {
     .mixbtn, .pips i { transition: none; }
-    .face, .slot, .flip { transition: none; }
+    .face, .slot, .flip, .mc { transition: none; }
     .mixing .slot { animation: none; }
   }
   @media (max-width: 560px) { .row { gap: 6px; } .felt { padding: 18px 6px; } }

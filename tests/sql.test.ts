@@ -746,7 +746,12 @@ async function best(db: PGlite, uid: string, score: number) {
   const accept = async (u: string, id: string, req: string = crypto.randomUUID()) => { await tok(); return ((await call(u, `select public.accept_trade($1, $2) s`, [id, req])).rows[0] as { s: string }).s; };
   const it = (card: string, qty = 1) => ({ card, qty });
   await db.exec(readFileSync(new URL('010_trades.sql', dir), 'utf8')); // running it twice changes nothing
+  await db.exec(`drop function public.my_lucky()`); // 015 changed its return type
   await db.exec(readFileSync(new URL('011_market.sql', dir), 'utf8')); // 011 replaces offer_trade/accept_trade again
+  await db.exec(readFileSync(new URL('015_wonder_trade.sql', dir), 'utf8')); // 015 sets the start date and the age rule
+  // the start lies long ago here, so every account in this block is newer than the start and needs 7 days
+  const startAt = (sql: string) => db.exec(`create or replace function public.trade_start() returns timestamptz language sql stable set search_path = '' as $$ select ${sql} $$`);
+  await startAt(`now() - interval '30 days'`);
 
   const a = await mk(), b = await mk(), c = await mk(), g = await mk({ guest: true }), y = await mk({ young: true });
   await befriend(a, b); await befriend(a, g); await befriend(y, a); await befriend(b, g);
@@ -843,6 +848,19 @@ async function best(db: PGlite, uid: string, score: number) {
   const ts = async (u: string) => (await call(u, `select * from public.trade_status()`)).rows[0] as { ok: boolean; reason: string | null; ready_at: Date | null };
   assert.equal((await ts(a)).ok, true); assert.equal((await ts(g)).reason, 'guest'); assert.equal((await ts(y)).reason, 'young');
   assert.ok((await ts(y)).ready_at! > new Date());
+  // start date: before it nobody trades; accounts older than the start trade at once, newer ones after 7 days
+  await startAt(`now() + interval '1 hour'`);
+  await assert.rejects(offer(a, b, [it('tank-dash')], []), /account/);
+  const soon = await ts(a); assert.equal(soon.reason, 'soon'); assert.ok(soon.ready_at! > new Date());
+  await startAt(`now() - interval '1 hour'`); // a, b: 10 days old, y: 1 day old, all from before the start
+  assert.equal((await ts(y)).ok, true);
+  await stock(y, 'arc-car', 1);
+  const ty = await offer(y, a, [it('arc-car')], []); // older than the start: may trade although only 1 day old
+  const fresh1 = await mk({ young: true }); await db.query(`update public.profiles set created_at = now() - interval '10 minutes' where id = $1`, [fresh1]); await befriend(fresh1, a);
+  await assert.rejects(offer(fresh1, a, [it('tank-dash')], []), /account/); // made after the start: waits 7 days
+  assert.equal((await ts(fresh1)).reason, 'young');
+  await call(y, `select public.cancel_trade($1)`, [ty]);
+  await startAt(`now() - interval '30 days'`);
   // an account that gets banned after the offer can no longer finish it
   const t8 = await offer(a, b, [it('tank-hunter')], []);
   await db.query(`update public.profiles set banned = true where id = $1`, [b]);
@@ -907,7 +925,10 @@ async function best(db: PGlite, uid: string, score: number) {
   const bal = async (u: string) => Number((await one<{ b: string }>(db, `select balance::text b from public.wallets where user_id = $1`, [u])).b);
   const ledgerSum = async (u: string) => Number((await one<{ s: string }>(db, `select sum(delta)::text s from public.ledger where user_id = $1`, [u])).s);
   const day = async () => (await one<{ d: Date }>(db, `select public.card_day() d`)).d;
+  await db.exec(`drop function public.my_lucky()`); // 015 changed its return type
   await db.exec(readFileSync(new URL('011_market.sql', dir), 'utf8')); // running it twice changes nothing
+  await db.exec(readFileSync(new URL('015_wonder_trade.sql', dir), 'utf8')); // 015 replaces the lucky pick again
+  await db.exec(`create or replace function public.trade_start() returns timestamptz language sql stable set search_path = '' as $$ select now() - interval '30 days' $$`);
 
   const a = await mk(), b = await mk(), c = await mk();
 
@@ -915,7 +936,7 @@ async function best(db: PGlite, uid: string, score: number) {
   for (const f of [`my_supplies()`, `my_quests()`, `claim_quest('pack')`, `my_lucky()`, `lucky_pick(gen_random_uuid(), null)`, `market_today()`, `market_buy(1, 'credits')`, `market_swap(5, '{}')`]) {
     await assert.rejects(call(null, `select * from public.${f}`), /permission denied/, f);
   }
-  for (const f of [`card_day()`, `card_refill('${a}')`, `market_for(current_date)`, `quests_for(current_date)`, `quest_progress('${a}', current_date, 'pack')`, `lucky_make('${a}')`, `quest_goal('pack')`, `market_card(2, 0)`]) {
+  for (const f of [`card_day()`, `card_refill('${a}')`, `market_for(current_date)`, `quests_for(current_date)`, `quest_progress('${a}', current_date, 'pack')`, `lucky_make('${a}', current_date, 1)`, `quest_goal('pack')`, `market_card(2, 0)`]) {
     await assert.rejects(call(a, `select * from public.${f}`), /permission denied/, f);
   }
   await assert.rejects(call(a, `insert into public.quest_claims (user_id, day, quest) values ($1, current_date, 'pack')`, [a]));
@@ -1006,13 +1027,19 @@ async function best(db: PGlite, uid: string, score: number) {
   await db.exec(`update public.ledger set created_at = created_at - interval '2 days'; update public.pack_opens set created_at = created_at - interval '2 days'; update public.runs set finished_at = finished_at - interval '2 days'; update public.lucky_picks set picked_at = picked_at - interval '2 days'`);
   assert.ok((await quests(a)).every((x) => x.progress === 0));
 
-  // lucky pick: 5 visible cards, one random card, new offer, energy, repeat safe
-  const offerOf = async (u: string) => (await call(u, `select * from public.my_lucky()`)).rows[0] as { id: string; cards: string[] };
-  const lc = await offerOf(c);
-  assert.equal(lc.cards.length, 5); assert.equal((await offerOf(c)).id, lc.id);
+  // wonder pick: 4 offers a day, 5 cards each with 1-2 good ones, energy, repeat safe, picked stays visible
+  type Off = { id: string; n: number; cards: string[]; picked: string | null; slot: number | null };
+  const offers = async (u: string) => (await call(u, `select * from public.my_lucky()`)).rows as Off[];
+  const lo = await offers(c);
+  assert.deepEqual(lo.map((x) => x.n), [1, 2, 3, 4]); assert.deepEqual((await offers(c)).map((x) => x.id), lo.map((x) => x.id));
   const rar = (await q<{ id: string; rarity: number }>(db, `select id, rarity from public.cards`));
   const rOf = (id: string) => rar.find((x) => x.id === id)!.rarity;
-  assert.deepEqual(lc.cards.slice(0, 4).map(rOf), [0, 0, 1, 2]); assert.ok(rOf(lc.cards[4]) >= 1);
+  for (const o of lo) {
+    assert.equal(o.cards.length, 5); assert.equal(o.picked, null);
+    const good = o.cards.filter((x) => rOf(x) >= 2).length;
+    assert.ok(good === 1 || good === 2, `good ${good}`); assert.ok(o.cards.every((x) => rOf(x) >= 2 || rOf(x) <= 1));
+  }
+  const lc = lo[0];
   const pick = async (u: string, id: string, req: string | null = crypto.randomUUID()) => (await call(u, `select public.lucky_pick($1, $2) r`, [id, req])).rows[0].r as { card: string; slot: number; new: boolean; energy: number };
   await set(c, `energy = 0`);
   await assert.rejects(pick(c, lc.id), /energy/);
@@ -1024,20 +1051,27 @@ async function best(db: PGlite, uid: string, score: number) {
   const g1 = await pick(c, lc.id, rq);
   assert.ok(g1.slot >= 1 && g1.slot <= 5 && lc.cards[g1.slot - 1] === g1.card); assert.equal(g1.new, true); assert.equal(g1.energy, 0);
   assert.equal(await invSum(c), 1); assert.equal(await inv(c, g1.card), 1);
-  const ln = await offerOf(c); assert.notEqual(ln.id, lc.id); assert.equal(ln.cards.length, 5);
-  assert.equal((await q(db, `select 1 from public.lucky_picks where user_id = $1 and picked is null`, [c])).length, 1);
+  const after = await offers(c); // still the same 4, the picked one shows its card
+  assert.deepEqual(after.map((x) => x.id), lo.map((x) => x.id));
+  assert.equal(after[0].picked, g1.card); assert.equal(after[0].slot, g1.slot); assert.ok(after.slice(1).every((x) => x.picked === null));
   assert.deepEqual(await pick(c, lc.id, rq), g1); // same request id: same answer, nothing booked
   assert.equal(await invSum(c), 1); assert.equal((await sup(c)).energy, 0);
   await set(c, `energy = 3`);
-  await assert.rejects(pick(c, lc.id), /offer/); // the old offer is used up
-  // the server draws: 2000 picks, every position about 20 %
-  const d = await mk(); const hits = [0, 0, 0, 0, 0, 0];
-  for (let i = 0; i < 2000; i++) {
+  await assert.rejects(pick(c, lc.id), /offer/); // used up
+  await db.query(`update public.lucky_picks set day = day - 1 where id = $1`, [lo[1].id]);
+  await assert.rejects(pick(c, lo[1].id), /offer/); // yesterday's offer is gone
+  // the server draws: 600 days x 3 picks (energy max 3), every position about 20 %, about 40 % of offers with 2 good cards
+  const d = await mk(); const hits = [0, 0, 0, 0, 0, 0]; let twos = 0;
+  for (let i = 0; i < 600; i++) {
     await set(d, `energy = 3`);
-    const o = await offerOf(d); hits[(await pick(d, o.id, null)).slot]++;
+    const os = await offers(d);
+    for (const o of os) if (o.cards.filter((x) => rOf(x) >= 2).length === 2) twos++;
+    for (const o of os.slice(0, 3)) hits[(await pick(d, o.id, null)).slot]++;
+    await db.query(`update public.lucky_picks set day = null where user_id = $1`, [d]);
   }
-  for (let i = 1; i <= 5; i++) assert.ok(Math.abs(hits[i] / 2000 - 0.2) <= 0.03, `slot ${i}: ${hits[i]}`);
-  assert.equal(await invSum(d), 2000);
+  for (let i = 1; i <= 5; i++) assert.ok(Math.abs(hits[i] / 1800 - 0.2) <= 0.03, `slot ${i}: ${hits[i]}`);
+  assert.ok(Math.abs(twos / 2400 - 0.4) <= 0.04, `two good: ${twos}`);
+  assert.equal(await invSum(d), 1800);
 
   // black market: same for everybody, new every day, 4 wares + swap deal
   const today = async (u: string) => (await call(u, `select * from public.market_today()`)).rows as { slot: number; kind: string; card_id: string; rarity: number; credits: number | null; dust: number | null; swap_rarity: number | null; swap_n: number | null; bought: boolean }[];

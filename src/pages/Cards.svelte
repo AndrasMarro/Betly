@@ -30,6 +30,7 @@
   import { loadTrades } from '../lib/trades.svelte';
   import CardNav from '../components/CardNav.svelte';
   import SupplyBar from '../components/SupplyBar.svelte';
+  import QuestPanel from '../components/QuestPanel.svelte';
 
   let { id, page = 'packs' }: { id?: string; page?: string } = $props();
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
@@ -41,16 +42,18 @@
   const C = $derived(mods.get(page));
 
   const SUB: Record<string, [string, string]> = {
-    packs: ['Packs öffnen, Aufgaben abholen', 'Open packs, claim quests'],
+    packs: ['Packs öffnen', 'Open packs'],
     album: ['Sammeln, zerlegen, herstellen', 'Collect, break down, craft'],
     trades: ['Karten mit Freunden tauschen', 'Trade cards with friends'],
     market: ['Täglich neue seltene Waren', 'New rare goods every day'],
-    lucky: ['Eine von fünf Karten ziehen', 'Pick one of five cards'],
+    lucky: ['Jeden Tag vier Angebote, je eine von fünf Karten ziehen', 'Four offers a day, pick one of five cards each'],
     armory: ['Kiste wählen, Schlüssel kaufen, aufschliessen', 'Pick a crate, buy a key, unlock it'],
     arsenal: ['Deine Waffen, zerlegen und herstellen', 'Your weapons, break down and craft'],
     shop: ['Themes, Kartenrücken, Titel, Rahmen', 'Themes, card backs, titles, frames'],
     'cards-guide': ['So funktionieren Karten', 'How cards work'],
   };
+  let innerWidth = $state(1200);
+  const wide = $derived(innerWidth >= 1100);
   let headEl: HTMLElement | undefined;
   // on tab change: if scrolled far down (header out of view), glide back so the tab bar sits at the top
   let first = true;
@@ -64,6 +67,8 @@
   });
 </script>
 
+<svelte:window bind:innerWidth />
+
 <section class="wrap shell">
   <header class="head" bind:this={headEl}>
     <div class="ttl">
@@ -73,12 +78,15 @@
     <SupplyBar />
   </header>
   <CardNav current={page} />
-  <div class="stage">
-    {#key page}
-      {#if C}
-        <div class="pane" out:leave|global><C {id} {page} /></div>
-      {/if}
-    {/key}
+  <div class="body" class:wide={wide && account.user}>
+    {#if account.user}<QuestPanel {wide} />{/if}
+    <div class="stage">
+      {#key page}
+        {#if C}
+          <div class="pane" out:leave|global><C {id} {page} /></div>
+        {/if}
+      {/key}
+    </div>
   </div>
 </section>
 
@@ -90,7 +98,8 @@
   @keyframes subin { from { opacity: 0; transform: translateY(4px); } }
   h1 { margin: 0; font-size: 1.5rem; letter-spacing: -0.02em; display: flex; align-items: center; gap: 10px; }
   .beta { padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line-2); font-size: .62rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
-  .stage { position: relative; }
+  .body.wide { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 20px; align-items: start; margin-top: 12px; }
+  .stage { position: relative; min-width: 0; }
   .pane { animation: in .35s var(--spring-snappy) backwards; }
   @keyframes in { from { opacity: 0; transform: translateY(8px); } }
   @media (max-width: 560px) { .shell { padding: 16px 12px 40px; } }

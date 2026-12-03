@@ -33,6 +33,17 @@
   const st = $derived(trades.status);
   const items = (o: Record<string, number>): Item[] => Object.entries(o).filter(([, n]) => n > 0).map(([card, qty]) => ({ card, qty }));
   const cnt = (o: Record<string, number>) => items(o).length;
+  // countdown to the trade start; at zero reload the status so the page opens by itself
+  let tick = $state(Date.now());
+  $effect(() => {
+    if (st?.reason !== 'soon') return;
+    const t = setInterval(() => { const now = tick = Date.now(); if (st.ready_at && now >= Date.parse(st.ready_at)) { clearInterval(t); setTimeout(() => loadTrades(), 1500); } }, 1000);
+    return () => clearInterval(t);
+  });
+  const toStart = $derived.by(() => {
+    const ms = Math.max(0, Date.parse(st?.ready_at ?? '') - tick) || 0, x = Math.floor(ms / 1000);
+    return [Math.floor(x / 3600), Math.floor(x / 60) % 60, x % 60].map((v) => String(v).padStart(2, '0')).join(':');
+  });
   const date = (s: string | null) => (s ? new Date(s).toLocaleDateString(settings.lang === 'de' ? 'de-CH' : 'en-GB') : '');
   const STATE: Record<Trade['status'], [string, string]> = {
     open: ['offen', 'open'], done: ['abgeschlossen', 'done'], declined: ['abgelehnt', 'declined'], cancelled: ['zurückgezogen', 'withdrawn'], expired: ['abgelaufen', 'expired'],
@@ -127,6 +138,9 @@
       <p>
         {#if st.reason === 'guest'}
           {L('Tauschen geht nur mit einem Google-Konto.', 'Trading needs a Google account.')}
+        {:else if st.reason === 'soon'}
+          {L('Tauschen startet heute um 16:00.', 'Trading opens today at 16:00.')}
+          <b class="cd" aria-live="off">{toStart}</b>
         {:else if st.reason === 'young'}
           {L(`Tauschen ab ${date(st.ready_at)}.`, `Trading unlocks on ${date(st.ready_at)}.`)}
         {:else}
@@ -215,6 +229,7 @@
 {/snippet}
 
 <style>
+  .cd { display: block; margin-top: 8px; font-size: 2rem; font-variant-numeric: tabular-nums; letter-spacing: .04em; color: var(--text); }
   .pg { padding: 6px 0 0; --c-t: #2dd4bf; }
   :global([data-theme='ivory']) .pg { --c-t: #0f8f84; }
   .note { margin-top: 18px; display: flex; align-items: center; gap: 12px; border-color: color-mix(in srgb, var(--c-t) 35%, var(--line)); background: color-mix(in srgb, var(--c-t) 7%, var(--surface)); }

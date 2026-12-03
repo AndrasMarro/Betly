@@ -404,3 +404,13 @@ Parallel liefert der Nutzer die Bilder (Gemini, Vorgaben in Konzept 4.1) nach `s
 | 9.1 | `src/games/duel.ts`: Regeln aus Konzept 4.7, Bot | Engine-Tests: Gleichstand-Regel, Ende nach 10 Zügen, Bot wählt den stärksten Wert |
 | 9.2 | `src/pages/Duel.svelte` mit `Room`, Einsatz über `openRound`/`closeRound`, Decks aus `inventory` (Server prüft den Besitz beim Rundenstart) | Browser mit zwei Profilen |
 | 9.3 | Wochen-Turniere: `tournaments (id, board, week, fee)`, `join_tournament`, Topf 70 %, Auszahlung 50/30/20 per `pg_cron` am Montag; nur geprüfte Läufe | SQL: Auszahlung genau einmal, Summe = 70 % der Startgelder |
+
+## Phase 10 (später, noch nicht bauen): Erfolge pro Spiel
+
+Ziel: Jeder soll auch andere Spiele ausprobieren. Jedes Spiel bekommt einige Erfolge, z. B. 100 Panzer zerstören in Pappkameraden, 3 Siege nacheinander im Jass, 2 Siege nacheinander im Blackjack.
+
+| Aufgabe | Inhalt | Test |
+|---|---|---|
+| 10.1 | `achievements (id, game, goal)`, `achievement_progress (user_id, id, n, done_at)`; Fortschritt nur vom Server (aus `ledger`/`runs`/Raum-Ergebnissen), Serien («nacheinander») über den letzten Ausgang je Spiel | SQL: Serie bricht bei Niederlage ab; doppelt gutschreiben geht nicht |
+| 10.2 | Pro Spiel eine exklusive Karte, die es nur über die Erfolge dieses Spiels gibt (nicht in Packs, Schwarzmarkt, Wonder Pick, nicht herstellbar) | SQL: Karte kommt in keiner Pack-/Markt-Ziehung vor |
+| 10.3 | Erfolgs-Übersicht im Tresor und im Spiel (Fortschrittsbalken, Hinweis auf noch nicht gespielte Spiele) | Browser |

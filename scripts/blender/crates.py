@@ -269,9 +269,19 @@ def show(cid):
     for n in ('key', 'rim', 'fill'): sc.objects[n].visible_glossy = cid != 'prototype'  # no light panels mirrored in the glass
 
 ONLY = globals().get('ONLY')
+FRAMES = int(globals().get('FRAMES', 0)); FRAME_DIR = globals().get('FRAME_DIR', '/tmp/crate-frames')
+if FRAMES: os.makedirs(FRAME_DIR, exist_ok=True)
 for cid, (r, hinge) in roots.items():
     if ONLY and cid not in ONLY: continue
     show(cid)
+    if FRAMES:  # lid flipbook: FRAMES evenly spaced angles 0..-108 at half size into FRAME_DIR (glued to a strip by crate_strip.py)
+        sc.render.resolution_percentage = 50
+        for i in range(FRAMES):
+            hinge.rotation_euler = (math.radians(-108 * i / (FRAMES - 1)), 0, 0)
+            sc.render.filepath = os.path.join(FRAME_DIR, f'{cid}-{i:02d}.webp')
+            bpy.ops.render.render(write_still=True, scene=sc.name)
+        sc.render.resolution_percentage = 100
+        continue
     for state, ang in (('closed', 0), ('open', -108)):
         hinge.rotation_euler = (math.radians(ang), 0, 0)
         sc.render.filepath = os.path.join(OUT, f'{cid}-{state}.webp')

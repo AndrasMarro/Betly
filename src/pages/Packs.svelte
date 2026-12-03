@@ -7,8 +7,7 @@
   import { CARD_SET_1, CARD_GROUPS } from '../lib/cardSet1';
   import { collection, loadCollection, openPack, toCard, PACKS, PITY_AT } from '../lib/cards.svelte';
   import BetlyCard from '../components/BetlyCard.svelte';
-  import { quests, loadQuests, claimQuest } from '../lib/market.svelte';
-  import BoosterPack from '../components/BoosterPack.svelte';
+    import BoosterPack from '../components/BoosterPack.svelte';
   import PackOpening from '../components/PackOpening.svelte';
   import type { SetCardDef } from '../lib/cardSet1';
 
@@ -26,30 +25,6 @@
   let drawn = $state<{ cards: string[]; isNew: boolean[] } | null>(null); // set while the opening overlay is shown
 
   $effect(() => { if (account.user && !collection.loaded) loadCollection(); });
-  $effect(() => { if (account.user) loadQuests(); });
-  const QT: Record<string, [string, string]> = {
-    pack: ['1 Pack öffnen', 'Open 1 pack'], games3: ['In 3 verschiedenen Spielen setzen', 'Bet in 3 different games'],
-    stake5k: ['5 000 Credits einsetzen', 'Bet 5,000 credits'], win2k: ['2 000 Credits gewinnen', 'Win 2,000 credits'],
-    bonus3: ['3× Bonus abholen', 'Claim the bonus 3×'], run: ['Einen Ranglisten-Lauf beenden', 'Finish a leaderboard run'], pick: ['1 Glücksgriff machen', 'Make 1 lucky pick'],
-  };
-  const QI: Record<string, 'pack' | 'spark' | 'credits' | 'gift' | 'quest' | 'lucky'> = { pack: 'pack', games3: 'spark', stake5k: 'credits', win2k: 'credits', bonus3: 'gift', run: 'quest', pick: 'lucky' };
-  // time until midnight Zurich (quests reset then)
-  const ZH = new Intl.DateTimeFormat('en-US', { timeZone: 'Europe/Zurich', hourCycle: 'h23', hour: '2-digit', minute: '2-digit', second: '2-digit' });
-  const untilReset = () => {
-    const p = Object.fromEntries(ZH.formatToParts(Date.now()).map((x) => [x.type, +x.value]));
-    const m = Math.ceil((86400 - (p.hour * 3600 + p.minute * 60 + p.second)) / 60);
-    return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
-  };
-  let reset = $state(untilReset());
-  $effect(() => { const t = setInterval(() => (reset = untilReset()), 30000); return () => clearInterval(t); });
-  let qbusy = $state(false);
-  async function claim(id: string) {
-    if (qbusy) return;
-    qbusy = true;
-    try { await claimQuest(id); } catch { /* message already shown */ }
-    if (alive) qbusy = false;
-  }
-
   const sel = $derived(PACKS.find((p) => p.id === pack)!);
   const left = $derived(Math.max(0, PITY_AT - collection.pity));
 
@@ -101,7 +76,7 @@
       {#if !account.user}
         <p class="hint">{L('Zum Kaufen und Sammeln musst du angemeldet sein (Konto oben rechts).', 'Sign in to buy and collect (account button, top right).')}</p>
       {/if}
-      <div class="shop" class:solo={!(account.user && quests.list.length)}>
+      <div class="shop">
         <section class="cpanel store rise" style="--i:0">
           <h2 class="chead"><span class="ico"><CardIcon name="pack" size={18} /></span>{L('Pack-Laden', 'Pack shop')}</h2>
           <!-- a scrolling shelf: more packs just add to the row -->
@@ -130,7 +105,7 @@
           {#if account.user && wallet.balance < sel.price}<p class="hint">{L('Nicht genug Credits.', 'Not enough credits.')}</p>{/if}
 
           <details class="oddsd">
-            <summary><CardIcon name="spark" size={15} />{L('Chancen pro Platz', 'Odds per slot')}<span class="chev" aria-hidden="true"></span></summary>
+            <summary><CardIcon name="spark" size={15} />{L('Chancen pro Pack', 'Odds per pack')}<span class="chev" aria-hidden="true"></span></summary>
             <ul class="odds">
               {#each sel.odds as slot, i}
                 <li>
@@ -143,27 +118,6 @@
           </details>
         </section>
 
-        {#if account.user && quests.list.length}
-          <aside class="cpanel qp rise" style="--i:1">
-            <h2 class="chead"><span class="ico"><CardIcon name="quest" size={18} /></span>{L('Tagesaufgaben', 'Daily quests')}<span class="sub">{L('neu in', 'new in')} {reset}</span></h2>
-            <div class="ql">
-              {#each quests.list as q, i}
-                {@const pr = Math.min(q.progress, q.goal)}
-                {@const ready = !q.claimed && q.progress >= q.goal}
-                <div class="q rise" class:fin={q.claimed} class:ready style="--i:{i + 2}">
-                  <span class="qi"><CardIcon name={q.claimed ? 'check' : (QI[q.quest] ?? 'quest')} size={18} /></span>
-                  <div class="qt">
-                    <span class="qn">{QT[q.quest] ? L(QT[q.quest][0], QT[q.quest][1]) : q.quest}</span>
-                    <span class="qb"><span class="bar" role="progressbar" aria-valuemin="0" aria-valuemax={q.goal} aria-valuenow={pr}><i style:width="{pr / q.goal * 100}%"></i></span><small class="mono">{pr}/{q.goal}</small></span>
-                  </div>
-                  <span class="rw {q.reward === 'energy' ? 're' : 'rt'}"><CardIcon name={q.reward === 'energy' ? 'energy' : 'token'} size={14} />+1</span>
-                  <button class="btn" onclick={() => claim(q.quest)} disabled={qbusy || q.claimed || q.progress < q.goal}>{q.claimed ? L('Abgeholt', 'Claimed') : L('Abholen', 'Claim')}</button>
-                </div>
-              {/each}
-            </div>
-            <a class="guide" href="#/cards-guide"><CardIcon name="guide" size={14} />{L('Wofür sind Energie und Marken?', 'What are energy and tokens for?')}</a>
-          </aside>
-        {/if}
       </div>
 
     {:else if view === 'content'}
@@ -231,10 +185,9 @@
 <style>
   .pg { padding: 6px 0 0; }
   .hint { color: var(--muted); margin: 14px 0 0; max-width: 68ch; }
-  .shop { display: grid; gap: 16px; margin-top: 16px; align-items: start; }
-  @media (min-width: 960px) { .shop { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); } .shop.solo { grid-template-columns: minmax(0, 1fr); } }
-  .store, .qp { --c-e: #f5c542; --c-t: #2dd4bf; }
-  :global([data-theme='ivory']) .store, :global([data-theme='ivory']) .qp { --c-e: #b7791f; --c-t: #0f8f84; }
+  .shop { margin-top: 16px; }
+  .store { --c-e: #f5c542; --c-t: #2dd4bf; }
+  :global([data-theme='ivory']) .store { --c-e: #b7791f; --c-t: #0f8f84; }
   .chead { margin-bottom: 16px; }
   .packs { display: flex; gap: 10px; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: thin; padding: 4px 4px 8px; margin-inline: -4px; }
   .packs::before, .packs::after { content: ''; flex: 1 0 0; } /* centered while it fits, scrolls when it does not */
@@ -269,28 +222,6 @@
   .bar i { display: block; height: 100%; background: var(--accent); border-radius: inherit; }
   .buy { margin-top: 14px; min-height: 52px; width: 100%; display: inline-flex; align-items: center; justify-content: center; gap: 12px; font-size: 1.02rem; }
   .buy .cprice { font-size: 1rem; }
-
-  .ql { display: grid; gap: 8px; }
-  .q { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto auto; gap: 6px 12px; align-items: center; padding: 10px 12px; border: 1px solid var(--line-2); border-radius: 12px; background: var(--bg-2); }
-  .q.ready { border-color: color-mix(in srgb, #34c77b 55%, var(--line-2)); }
-  .q.fin { opacity: .6; }
-  .qi { width: 32px; height: 32px; border-radius: 10px; display: grid; place-items: center; background: var(--surface-2); color: var(--accent); }
-  .q.ready .qi, .q.fin .qi { color: #34c77b; }
-  .qt { display: grid; gap: 5px; min-width: 0; }
-  .qn { font-size: .88rem; line-height: 1.25; }
-  .qb { display: flex; align-items: center; gap: 8px; }
-  .qb small { color: var(--muted); font-size: .72rem; }
-  .q.ready .bar i, .q.fin .bar i { background: #34c77b; }
-  .rw { display: inline-flex; align-items: center; gap: 3px; padding: 3px 8px; border-radius: 999px; font: 700 .76rem/1 'Geist Mono Variable', monospace; color: var(--c); background: color-mix(in srgb, var(--c) 16%, transparent); border: 1px solid color-mix(in srgb, var(--c) 35%, transparent); }
-  .re { --c: var(--c-e); } .rt { --c: var(--c-t); }
-  .q .btn { padding: 6px 12px; font-size: .82rem; }
-  .guide { display: inline-flex; align-items: center; gap: 6px; margin-top: 14px; font-size: .82rem; color: var(--muted); text-decoration: none; }
-  @media (hover: hover) { .guide:hover { color: var(--text); } }
-  @media (max-width: 560px) {
-    .q { grid-template-columns: 28px minmax(0, 1fr) auto; padding: 9px 10px; }
-    .q .btn { grid-column: 2 / -1; justify-self: stretch; }
-    .qi { width: 28px; height: 28px; }
-  }
 
   .fls { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 18px; align-items: center; }
   .fl, select { font: inherit; font-size: .85rem; padding: 6px 13px; border-radius: 999px; border: 1px solid var(--line-2); background: var(--bg-2); color: var(--text); cursor: pointer; }

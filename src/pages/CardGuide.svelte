@@ -22,18 +22,18 @@
     { icon: 'album', h: ['Album & Splitter', 'Album & shards'], href: '#/album', link: ['Zum Album', 'Go to album'],
       p: [`Neue Karten landen im Album. Doppelte zerlegst du in Splitter (◈): ${DUST.common[0]} / ${DUST.uncommon[0]} / ${DUST.holo[0]} / ${DUST.ultra[0]} / ${fmt(DUST.gold[0])} je nach Seltenheit. Damit stellst du eine fehlende Karte her; das kostet das 8-Fache.`,
           `New cards land in your album. Duplicates break down into shards (◈): ${DUST.common[0]} / ${DUST.uncommon[0]} / ${DUST.holo[0]} / ${DUST.ultra[0]} / ${fmt(DUST.gold[0])} by rarity. Spend them to craft a missing card; crafting costs 8 times that.`] },
-    { icon: 'quest', h: ['Tagesaufgaben', 'Daily quests'], href: '#/packs', link: ['Zu den Aufgaben (Packs)', 'To the quests (packs)'],
+    { icon: 'quest', h: ['Tagesaufgaben', 'Daily quests'], href: '#/packs', link: ['Zu den Aufgaben', 'To the quests'],
       p: ['Jeden Tag warten 3 Aufgaben. Ist der Balken voll, holst du die Belohnung ab: Energie oder eine Tauschmarke landet in deiner Vorratsleiste. Neue Aufgaben gibt es um Mitternacht (Zürich).',
           'Every day brings 3 quests. When the bar is full, claim the reward: energy or a trade token lands in your supply bar. New quests arrive at midnight (Zurich time).'] },
-    { icon: 'lucky', h: ['Glücksgriff', 'Lucky pick'], href: '#/lucky', link: ['Zum Glücksgriff', 'Go to lucky pick'],
-      p: ['5 Karten liegen offen, dann mischen sie sich verdeckt und du tippst eine an. Ein Griff kostet 1 Energie. Die Wahl ist nur Show: Der Server zieht zufällig. Du bekommst +1 Energie pro Tag (höchstens 3), dazu Energie aus Aufgaben.',
-          '5 cards lie face up, then shuffle face down and you tap one. A pick costs 1 energy. Your choice is just show: the server draws at random. You get +1 energy per day (3 at most), plus energy from quests.'] },
+    { icon: 'lucky', h: ['Wonder Pick', 'Wonder Pick'], href: '#/lucky', link: ['Zum Wonder Pick', 'Go to Wonder Pick'],
+      p: ['Jeden Tag gibt es 4 Angebote zu je 5 Karten, in jedem 1 bis 2 gute (Holo oder besser), der Rest normal. Die Karten liegen offen, dann mischen sie sich verdeckt und du tippst eine an. Ein Griff kostet 1 Energie. Die Wahl ist nur Show: Der Server zieht zufällig. Gegriffene Angebote bleiben bis Mitternacht sichtbar. Du bekommst +1 Energie pro Tag (höchstens 3), dazu Energie aus Aufgaben.',
+          'Every day brings 4 offers of 5 cards, each with 1 to 2 good ones (holo or better), the rest average. The cards lie face up, then shuffle face down and you tap one. A pick costs 1 energy. Your choice is just show: the server draws at random. Picked offers stay visible until midnight. You get +1 energy per day (3 at most), plus energy from quests.'] },
     { icon: 'market', h: ['Schwarzmarkt', 'Black market'], href: '#/market', link: ['Zum Schwarzmarkt', 'Go to black market'],
       p: ['Täglich 5 Waren, für alle gleich, jede nur 1× pro Tag; an jedem 3. Tag ist Gold dabei. Kaufen geht mit Credits oder Splittern. Im Tauschhandel werden 3 Holo-Dubletten zu 1 Full-Art. Der Countdown zeigt, wann alles neu ist.',
           '5 wares per day, the same for everyone, each only once a day; every 3rd day includes gold. Pay with credits or shards. In barter, 3 Holo duplicates become 1 Full-Art. The countdown shows when everything refreshes.'] },
     { icon: 'trade', h: ['Tauschen', 'Trading'], href: '#/trades', link: ['Zu den Tauschangeboten', 'Go to trades'],
-      p: ['Getauscht wird nur mit Freunden, mit Google-Konto ab 7 Tagen. Je Seite höchstens 5 Karten-Arten und 10 Karten; ein Angebot läuft nach 3 Tagen ab. Jeder Tausch kostet beide 1 Tauschmarke (+1 pro Tag, höchstens 3).',
-          'Trades are friends only, with a Google account at least 7 days old. Each side offers at most 5 kinds and 10 cards; an offer expires after 3 days. Every trade costs both of you 1 trade token (+1 per day, 3 at most).'] },
+      p: ['Tauschen startet am 3. Dezember um 16:00. Getauscht wird nur mit Freunden und mit Google-Konto; Konten, die nach dem Start entstehen, dürfen nach 7 Tagen. Je Seite höchstens 5 Karten-Arten und 10 Karten; ein Angebot läuft nach 3 Tagen ab. Jeder Tausch kostet beide 1 Tauschmarke (+1 pro Tag, höchstens 3).',
+          'Trading opens on 3 December at 16:00. Trades are friends only and need a Google account; accounts created after the start can trade after 7 days. Each side offers at most 5 kinds and 10 cards; an offer expires after 3 days. Every trade costs both of you 1 trade token (+1 per day, 3 at most).'] },
   ];
 
   const RARITY: { sym: string; n: string; d: number }[] = [
@@ -105,7 +105,7 @@
                 <span class="chip ca"><CardIcon name="energy" size={15} />{L('Energie', 'Energy')}</span>
                 <span class="chip cb"><CardIcon name="token" size={15} />{L('Marke', 'Token')}</span>
               </div>
-              {#each [[L('3 Packs öffnen', 'Open 3 packs'), 'fa', 'ba', 'energy', 'ya', '-68px', '-45px'], [L('2 Karten herstellen', 'Craft 2 cards'), 'fb', 'bb', 'token', 'yb', '0px', '-91px'], [L('Glücksgriff spielen', 'Play lucky pick'), 'fc2', '', '', '', '', '']] as [t, f, b, ic, y, fx, fy]}
+              {#each [[L('3 Packs öffnen', 'Open 3 packs'), 'fa', 'ba', 'energy', 'ya', '-68px', '-45px'], [L('2 Karten herstellen', 'Craft 2 cards'), 'fb', 'bb', 'token', 'yb', '0px', '-91px'], [L('Wonder Pick spielen', 'Play Wonder Pick'), 'fc2', '', '', '', '', '']] as [t, f, b, ic, y, fx, fy]}
                 <div class="qr">
                   <span class="qt">{t}</span>
                   <span class="bar"><i class="fill {f}"></i></span>

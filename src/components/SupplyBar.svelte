@@ -30,7 +30,7 @@
 
 {#if account.user && s}
   <div class="sup">
-    <div class="sc e" title={L('Energie: jeder Glücksgriff kostet 1. Sie füllt sich mit der Zeit bis 3 auf.', 'Energy: each lucky pick costs 1. It refills over time up to 3.') + (next ? L(` Nächste Energie in ${next}`, ` Next energy in ${next}`) : '')}>
+    <div class="sc e" title={L('Energie: jeder Wonder Pick kostet 1. Sie füllt sich mit der Zeit bis 3 auf.', 'Energy: each Wonder Pick costs 1. It refills over time up to 3.') + (next ? L(` Nächste Energie in ${next}`, ` Next energy in ${next}`) : '')}>
       <span class="ic"><CardIcon name="energy" size={18} /></span>
       <span class="tx">{#key pops[0]}<b class="mono n" class:pop={pops[0] > 0}>{s.energy}</b>{/key}<small>{L('Energie', 'Energy')}</small></span>
       <span class="pips" aria-hidden="true">{#each [0, 1, 2] as i}<i class:f={i < s.energy}></i>{/each}</span>

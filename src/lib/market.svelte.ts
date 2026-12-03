@@ -7,7 +7,7 @@ const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
 
 export type Supplies = { energy: number; tokens: number; dust: number; pity: number; next_refill: string | null };
 export type Quest = { quest: string; goal: number; progress: number; reward: 'energy' | 'token'; claimed: boolean };
-export type Lucky = { id: string; cards: string[] };
+export type Lucky = { id: string; n: number; cards: string[]; picked: string | null; slot: number | null; picked_at: string | null; day: string };
 export type Ware = {
   slot: number; kind: 'buy' | 'swap'; card_id: string; rarity: number; credits: number; dust: number;
   swap_rarity: number | null; swap_n: number | null; bought: boolean;
@@ -15,7 +15,7 @@ export type Ware = {
 
 export const supplies = $state({ v: null as Supplies | null });
 export const quests = $state({ list: [] as Quest[], loaded: false });
-export const lucky = $state({ v: null as Lucky | null });
+export const lucky = $state({ list: [] as Lucky[], loaded: false });
 export const market = $state({ list: [] as Ware[], loaded: false });
 
 const WHY: Record<string, [string, string]> = {
@@ -64,14 +64,12 @@ export async function claimQuest(id: string) {
 }
 export async function loadLucky() {
   if (!account.user) return;
-  try { lucky.v = one(await rpc('my_lucky')) ?? null; } catch { /* shown */ }
+  try { lucky.list = (await rpc('my_lucky')) ?? []; lucky.loaded = true; } catch { /* shown */ }
 }
-/** slot = position the player tapped (show only; the server draws). Returns the card and the slot the server drew. */
-export async function luckyPick(slot: number): Promise<{ card: string; slot: number; isNew: boolean }> {
-  if (!lucky.v) throw new Error('offer');
-  const r = one(await rpc('lucky_pick', { p_id: lucky.v.id, p_req: crypto.randomUUID() }));
+/** Wonder Pick on offer `id` (the server draws the slot). Returns the card and the slot the server drew. */
+export async function luckyPick(id: string): Promise<{ card: string; slot: number; isNew: boolean }> {
+  const r = one(await rpc('lucky_pick', { p_id: id, p_req: crypto.randomUUID() }));
   if (supplies.v) supplies.v = { ...supplies.v, energy: Number(r.energy) };
-  void slot;
   await Promise.all([loadCollection(), loadLucky()]);
   return { card: r.card, slot: Number(r.slot), isNew: !!r.new };
 }
