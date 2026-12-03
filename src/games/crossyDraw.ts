@@ -343,7 +343,8 @@ export function drawLog(ctx: CanvasRenderingContext2D, it: Item, y: number, C: n
 }
 // Vehicles by colour index: small cars 0-5 plain, 6 police, 7 taxi, 8 sports car; long ones 0-4 trucks, 5-6 bus, 7-8 fire engine.
 export function drawCar(ctx: CanvasRenderingContext2D, x: number, y: number, len: number, C: number, c: number, dir: number) {
-  const w = len * C - C * 0.12, x0 = x + C * 0.06, fwd = dir > 0;
+  x = Math.round(x); y = Math.round(y); // whole pixels: no shimmering edges on moving vehicles
+  const w = Math.round(len * C - C * 0.12), x0 = Math.round(x + C * 0.06), fwd = dir > 0;
   // a flashing lamp with a halo (rgb as 'r,g,b')
   const lamp = (lx: number, ly: number, rgb: string, on: boolean) => {
     if (on) {
@@ -362,10 +363,13 @@ export function drawCar(ctx: CanvasRenderingContext2D, x: number, y: number, len
       // bus: one long body with a band of windows and a door at the front
       const col = c === 5 ? '#ffb000' : '#2e7dd7', top = y + C * 0.82 - C * 0.75;
       box(ctx, x0, y + C * 0.12, w, C * 0.7, C * 0.75, shade(col, 1.08), shade(col, 0.78));
+      // everything is snapped to whole pixels, else the window edges shimmer while the bus rolls on
+      const rr = Math.round, dw = C * 0.2, dx = fwd ? x0 + w - dw - C * 0.1 : x0 + C * 0.1;
+      const from = fwd ? x0 + C * 0.14 : dx + dw + C * 0.12, to = fwd ? dx - C * 0.12 : x0 + w - C * 0.14; // windows stay clear of the door
       ctx.fillStyle = '#26303f';
-      for (let wx = x0 + C * 0.14; wx < x0 + w - C * 0.3; wx += C * 0.36) ctx.fillRect(wx, top + C * 0.1, C * 0.26, C * 0.2);
-      ctx.fillStyle = 'rgba(255,255,255,.7)'; ctx.fillRect(x0, top + C * 0.44, w, C * 0.04);
-      ctx.fillStyle = '#26303f'; ctx.fillRect(fwd ? x0 + w - C * 0.3 : x0 + C * 0.12, top + C * 0.34, C * 0.18, C * 0.38);
+      for (let wx = from; wx + C * 0.26 <= to + 0.5; wx += C * 0.36) ctx.fillRect(rr(wx), rr(top + C * 0.1), rr(C * 0.26), rr(C * 0.2));
+      ctx.fillStyle = 'rgba(255,255,255,.7)'; ctx.fillRect(rr(x0), rr(top + C * 0.44), rr(w), rr(C * 0.04));
+      ctx.fillStyle = '#26303f'; ctx.fillRect(rr(dx), rr(top + C * 0.4), rr(dw), rr(C * 0.3));
       wheels([0.14, 0.76]); head(); return;
     }
     if (c === 7 || c === 8) {

@@ -343,6 +343,13 @@
 
   <div class="stage" class:full={fs.on} bind:this={wrap}>
     <span class="fsb"><FullscreenButton target={wrap} /></span>
+    {#if fs.on}
+      <!-- full screen only the stage is shown: steps and cash-out live in here (siblings of .screen, so they never start a hop) -->
+      <span class="fshud mono" aria-hidden="true">{score}</span>
+      {#if phase === 'play' && staked}
+        <button class="btn primary cash fscash" onclick={() => cash()}>{t('a.cashout')} <span class="mono">{fmt(Math.round(staked * mult * 100) / 100)}</span> <span class="mono x">×{mult.toFixed(2)}</span></button>
+      {/if}
+    {/if}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="screen" style="width:{W}px; height:{H}px" onpointerdown={pdown} onpointerup={pup}>
       <canvas bind:this={canvas} style="width:{W}px; height:{H}px"></canvas>
@@ -385,6 +392,9 @@
   .stage { position: relative; display: grid; justify-items: center; gap: 12px; }
   .stage.full { place-content: center; background: radial-gradient(ellipse at 50% 30%, #1d3a2a, #07120c 80%); }
   .fsb { position: absolute; top: 10px; right: 10px; z-index: 5; }
+  .fshud { position: absolute; top: 10px; left: 14px; z-index: 5; pointer-events: none; font-size: clamp(2rem, 8vw, 3.4rem); font-weight: 800; line-height: 1; color: #fff; letter-spacing: -0.02em; text-shadow: 0 3px 0 rgba(0,0,0,.45), 0 0 14px rgba(0,0,0,.5); }
+  .fscash { position: absolute; top: 10px; right: 62px; z-index: 5; min-height: 40px; padding: 0 12px; gap: 8px; font-size: 0.85rem; }
+  .fscash .x { opacity: 0.7; font-size: 0.75rem; }
   .stage:not(.full) .fsb { right: max(10px, calc(50% - 380px + 10px)); }
   .screen { position: relative; border-radius: 24px; overflow: hidden; box-shadow: 0 0 0 1px var(--line-2), 0 40px 80px -30px rgba(0,0,0,.7); touch-action: none; user-select: none; }
   canvas { display: block; }
