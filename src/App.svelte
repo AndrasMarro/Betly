@@ -3,12 +3,12 @@
   import { fade } from 'svelte/transition';
   import Dialogs from './components/Dialogs.svelte';
   import Search from './components/Search.svelte';
-  import { settings, wallet, ui, fmt, bonusReadyIn, askName, risk } from './lib/state.svelte';
+  import { settings, wallet, ui, fmt, bonusReadyIn, claimBonus, askName, risk } from './lib/state.svelte';
   import { t } from './lib/i18n';
   import { byId } from './lib/games';
   import { visit } from './lib/mine.svelte';
   import { VERSION } from './lib/version';
-  import { menuMusic, setVolumes } from './lib/sfx';
+  import { menuMusic, setVolumes, sfx } from './lib/sfx';
   import { note } from './lib/ranks.svelte';
   import { account, hasSession, bootPic } from './lib/account.svelte';
   // höchster Jeton-Stil, den das Guthaben erreicht (über 5000 gibt es keinen höheren Stil)
@@ -105,6 +105,14 @@
     return () => clearInterval(id);
   });
   const bonusReady = $derived(bonusReadyIn(now) === 0);
+  // the blinking + claims the bonus right away; anywhere else on the chip opens the credits dialog
+  function balanceClick(e: MouseEvent) {
+    if ((e.target as Element).closest('.plus') && bonusReadyIn(Date.now()) === 0) {
+      if (claimBonus()) { sfx('win'); now = Date.now(); }
+      return;
+    }
+    ui.credits = true;
+  }
   const links = [['classic', 'cat.classic'], ['arcade', 'cat.arcade']] as const;
   const activeCat = $derived(section === 'soon' ? byId(arg)?.cat : (byId(section)?.cat ?? section));
 
@@ -140,7 +148,7 @@
       <a href="#/packs" class:on={isCards(section)}>{settings.lang === 'de' ? 'Tresor' : 'Vault'}<span class="beta">Beta</span></a>
     </div>
     <div class="tools">
-      <button class="balance" onclick={() => (ui.credits = true)} aria-label={t('nav.credits')} title={fmt(wallet.balance, true)}>
+      <button class="balance" onclick={balanceClick} aria-label={t('nav.credits')} title={fmt(wallet.balance, true)}>
         {#key chipV}<span class="chip snap" data-v={chipV} style="--size:22px"></span>{/key}
         <span class="mono">{fmt(wallet.balance)}</span>
         <span class="plus" class:ready={bonusReady}>+</span>
