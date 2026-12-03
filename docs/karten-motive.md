@@ -148,10 +148,25 @@ Je eine exklusive Belohnungskarte pro Spiel (`src/assets/cards/ach-<game>.webp`,
 | `ach-mines` | Minen | fertig (`50.1 KB`) | 5×5-Wellpapp-Raster mit drei aufgeklappten blauen Papier-Diamanten und einer Stachelmine mit roter Filzfahne |
 | `ach-plinko` | Plinko | fertig (`56.7 KB`) | Hochkant-Plinko-Brett aus Wellpappe mit Messingstiften, goldener Blechkugel und beleuchteten Fächern |
 | `ach-derby` | Pferderennen | fertig (`48.3 KB`) | Reiterloses Sieger-Papppferd mit Goldfolien-Kranz am Ziel *(Hinweis: Zielfähnchen tragen «FINISH» und «1», ggf. nachbessern)* |
-| `ach-jass` | Jass | nachbessern (FR-CH) | Vier französisch-schweizerische Papp-Jasskarten (Schaufel ♠, Herz ♥, Ecke ♦, Kreuz ♣, mit Puur/Bauer-Figur) neben Schiefertafel und Kreide auf Holztisch |
-| `ach-durak` | Durak | nachbessern (Motiv) | Verwitterter Papp-Kartenstapel mit aufrechter, bemalter Trumpfkarte (Papp-Narr / Trumpf-Wappen, nicht leer!) unter Blechkrone auf dunklem Holztisch |
-| `ach-tetris` | Tetris | offen (Quota 429) | Bunte geometrische Tetromino-Steine aus Wellpappe und lackiertem Blech in einem offenen Papp-Arcade-Rahmen |
+| `ach-jass` | Jass | fertig (`48.4 KB`) | Vier französisch-schweizerische Papp-Jasskarten (Bube/Puur mit Schaufel, Herz, Ecke, Kreuz) neben Schiefertafel, Kreide und grünem Filz auf Holztisch |
+| `ach-durak` | Durak | fertig (`39.0 KB`) | Verwitterter Papp-Kartenstapel mit aufrechter, bunt bemalter Narr-/Trumpfkarte unter Blechkrone auf dunklem Holztisch |
+| `ach-tetris` | Tetris | fertig (`43.7 KB`) | Bunte geometrische Tetromino-Steine aus Wellpappe und lackiertem Blech in einem offenen Papp-Arcade-Rahmen |
+| `ach-g2048` | 2048 | fertig (`55.1 KB`) | 4×4-Schieberahmen aus Pappe mit glänzenden Kupfer-, Silber- und Goldfolien-Kacheln (ohne Zahlen) |
+| `ach-snake` | Snake | fertig (`37.5 KB`) | Grüne Papp-Schlange mit kleiner Blechkrone vor Goldfolien-Apfel auf dunklem Raster |
+| `ach-crossy` | Retro Crossy Run | fertig (`32.7 KB`) | Blockiges weisses Papphuhn mit kleiner Goldkrone auf Papp-Baumstamm über Papierfluss |
+| `ach-minesweeper` | Minesweeper | fertig (`27.2 KB`) | 5×5-Pappkachel-Feld mit aufgeklappten Feldern, roten Fähnchen und freigelegter Blechmine |
+| `ach-memory` | Memory | fertig (`52.3 KB`) | Holztisch mit quadratischen Papp-Kärtchen, zwei aufgedeckten goldenen Stern-Kärtchen |
+| `ach-words` | Wortjagd | fertig (`49.8 KB`) | Blanke Holz-/Papp-Kreuzwort-Kacheln (ohne Text) neben kleiner Lupe auf Holztisch |
+| `ach-baccarat` | Baccarat | fertig (`39.3 KB`) | Zwei Pappkarten auf dunklem Samt-Tablett neben Messing-Kartenschlitten und Chip-Stapeln |
+| `ach-threecard` | Three Card Poker | fertig (`54.5 KB`) | Drei gefächerte Königskarten aus Pappe mit kleinen Blech-Kronen und Chip-Stapeln auf grünem Filz |
+| `ach-hop` | Hop Street | fertig (`42.8 KB`) | Blockiges Papphuhn mit Blechbrille im Sprung über Pappsteg und blauen Papierbach |
+| `ach-keno` | Keno | fertig (`58.8 KB`) | Papp-Keno-Brett mit Zahlenfächern und goldenen Kugeln im diagonalen Treffermuster |
+| `ach-scratch` | Rubbellos | fertig (`53.4 KB`) | Papp-Rubbellos mit abgeschabten Silberfolien-Locken, Blechmünze und drei Goldsternen |
+| `ach-lotto` | Lotto | fertig (`53.3 KB`) | Handgekurbelter Draht-/Blech-Lottoturm mit geschwungener Papprutsche und bunten/goldenen Kugeln auf rotem Samt |
+| `ach-ships` | Schiffe versenken | fertig (`49.7 KB`) | Zwei Miniatur-Flotten aus Wellpappe auf blauem Knitterpapier-Meer mit Watte-Rauch und roten Treffer-Pins |
+| `ach-slf` | Stadt Land Fluss | fertig (`46.7 KB`) | Aufgeschlagenes leeres liniertes Heft mit Buntstiften, Mini-Globus, Papierfluss und Papphaus |
+| `ach-doodle` | Kritzelpost | fertig (`58.2 KB`) | Papp-Pop-up-Kreatur auf aufgeschlagenem Skizzenbuch neben Füller und Tintenfass |
 
-### Nächste Spiele (Runde 2, nach Quota-Reset)
+### Noch offen (`8` Live-Spiele aus Block 2)
 
-`ach-g2048` (2048), `ach-snake` (Snake), `ach-crossy` (Retro Crossy Run), `ach-minesweeper` (Minesweeper), `ach-memory` (Memory), `ach-words` (Wortjagd), `ach-baccarat` (Baccarat), `ach-threecard` (Three Card Poker), `ach-cases` (Kisten), `ach-dice` (Würfel), `ach-ships` (Schiffe versenken), `ach-slf` (Stadt Land Fluss), `ach-doodle` (Kritzelpost).
+`ach-cases` (Kisten), `ach-dice` (Würfel), `ach-wheel` (Glücksrad), `ach-hilo` (Hi-Lo), `ach-tower` (Turm), `ach-coinflip` (Münzwurf), `ach-balloon` (Ballon), `ach-cups` (Hütchenspiel).

@@ -98,7 +98,7 @@
             </div>
           </div>
           {#if ach}
-            <p class="blurb"><b>{L('Erfolgs-Pack', 'Achievement pack')}</b> · {L('Nicht zu kaufen und nicht herstellbar. Jede dieser elf exklusiven Karten steckt versteckt in einem besonders schweren Spezial-Erfolg.', 'Not for sale and cannot be crafted. Each of these eleven exclusive cards hides in one especially hard special achievement.')}</p>
+            <p class="blurb"><b>{L('Erfolgs-Pack', 'Achievement pack')}</b> · {L('Nicht zu kaufen und nicht herstellbar. Jede dieser exklusiven Karten steckt versteckt in einem besonders schweren Erfolg.', 'Not for sale and cannot be crafted. Each of these exclusive cards hides in one especially hard achievement.')}</p>
             <div class="achg">
               {#each CARD_ACH as d (d.id)}
                 {#if collection.qty[d.id]}<BetlyCard card={toCard(d)} width={innerWidth <= 560 ? 84 : 104} strength={6} />

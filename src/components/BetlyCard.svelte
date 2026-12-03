@@ -11,6 +11,7 @@
 </script>
 
 <script lang="ts">
+  import { CARD_ACH } from '../lib/cardSet1';
   import { settings, type CardBack } from '../lib/state.svelte';
   import { owns } from '../lib/shop.svelte';
   import RarityMark from './RarityMark.svelte';
@@ -44,6 +45,7 @@
     if (n.complete && n.naturalWidth) f(); else n.addEventListener('load', f, { once: true });
   }
   const no = $derived(String(card.no).padStart(3, '0'));
+  const EXN = String(CARD_ACH.length).padStart(3, '0');
 
   const still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   let rx = $state(0), ry = $state(0), mx = $state(50), my = $state(50), on = $state(false);
@@ -97,7 +99,7 @@
       {/if}
     </svg>
   {:else}
-    <div class="miss" aria-hidden="true"><span>?</span><small>{no}/{card.series === 2 ? '011' : '080'}</small></div>
+    <div class="miss" aria-hidden="true"><span>?</span><small>{no}/{card.series === 2 ? EXN : '080'}</small></div>
   {/if}
 {/snippet}
 
@@ -150,7 +152,7 @@
             </div>
           {/if}
           <p class="flavor" class:solo={!card.stats.length}>{L(card.flavor[0], card.flavor[1])}</p>
-          <div class="foot"><span>{no}/{card.series === 2 ? '011' : '080'}</span><span>{card.series === 2 ? 'EX' : 'S1'}</span><span class="sym" title={card.rarity}><RarityMark rarity={card.rarity} size="7cqw"/></span></div>
+          <div class="foot"><span>{no}/{card.series === 2 ? EXN : '080'}</span><span>{card.series === 2 ? 'EX' : 'S1'}</span><span class="sym" title={card.rarity}><RarityMark rarity={card.rarity} size="7cqw"/></span></div>
         </div>
       </div>
       {#if card.rarity === 'ultra' || card.rarity === 'variant'}<div class="foil"></div><div class="relief"></div>{/if}

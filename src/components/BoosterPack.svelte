@@ -1,5 +1,6 @@
 <script lang="ts">
   import { settings } from '../lib/state.svelte';
+  import { CARD_ACH } from '../lib/cardSet1';
   const ART = Object.fromEntries(
     Object.entries(import.meta.glob('../assets/cards/tank-{hunter,fog}.webp', { eager: true, import: 'default' }))
       .map(([k, v]) => [k.split('/').pop()!.replace('.webp', ''), v as string])
@@ -37,7 +38,7 @@
   <div class="label">
     <b>{soon ? '???' : ach ? L('Erfolge', 'Awards') : sam ? L('Sammler', 'Collector') : L('Basis', 'Basic')}</b>
     <small>{soon ? L('Kommt bald', 'Coming soon') : ach ? L('Exklusiv · nicht käuflich', 'Exclusive · not for sale') : `${L('Serie', 'Series')} 1 · ${L('Eröffnungsnacht', 'Opening Night')}`}</small>
-    <em>{ach ? 11 : 5} {L('Karten', 'Cards')}</em>
+    <em>{ach ? CARD_ACH.length : 5} {L('Karten', 'Cards')}</em>
   </div>
   <div class="gloss"></div>
 {/snippet}

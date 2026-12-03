@@ -418,7 +418,7 @@ export const CARD_SET_1: readonly SetCardDef[] = [
   ]),
 ];
 
-/** Serie 2 «Exklusiv»: je eine Ultra-Karte pro Spiel, nur über den höchsten Runden-Erfolg (024_exclusive_cards.sql). */
+/** Serie 2 «Exklusiv»: je eine Ultra-Karte pro Spiel, nur über Spezial- und Meister-Erfolge (024–026). */
 const x = (no: number, game: string, name: [string, string], type: CardType, power: number, flavor: [string, string]): SetCardDef =>
   ({ ...c(no, 'ach-' + game, name, 'ach', type, 'ultra', power, null, flavor), series: 2 });
 export const CARD_ACH: readonly SetCardDef[] = [
@@ -433,6 +433,22 @@ export const CARD_ACH: readonly SetCardDef[] = [
   x(9, 'plinko', ['Messingregen', 'Brass Rain'], 'arcade', 90, ['Tausend Kugeln gefallen, und alle klingen nach Gewinn.', 'A thousand balls dropped, and every one rings like a win.']),
   x(10, 'tanks', ['Lorbeerpanzer', 'Laurel Tank'], 'tank', 93, ['Ein Papp-Veteran mit Lorbeer am Rohr.', 'A cardboard veteran with laurels on its barrel.']),
   x(11, 'derby', ['Siegerpferd', 'Winning Horse'], 'derby', 91, ['Tausend Rennen gelaufen, immer eine Nasenlänge vorn.', 'A thousand races run, always a nose ahead.']),
+  x(12, 'baccarat', ['Samtschlitten', 'Velvet Shoe'], 'cards', 90, ['Zwei Karten, ein Paar, und der Schlitten glänzt wie neu.', 'Two cards, a pair, and the shoe shines like new.']),
+  x(13, 'threecard', ['Drei Kronen', 'Three Crowns'], 'cards', 91, ['Drei Könige in einer Reihe, so selten wie ein Sternschnuppen-Abend.', 'Three kings in a row, rare as a night of shooting stars.']),
+  x(14, 'keno', ['Goldraster', 'Golden Grid'], 'arcade', 90, ['Die Kugeln fallen genau dorthin, wo du sie haben wolltest.', 'The balls land exactly where you wanted them.']),
+  x(15, 'scratch', ['Silberlocke', 'Silver Curl'], 'arcade', 90, ['Unter der Folie drei Sterne und ein leises Klingeln.', 'Under the foil, three stars and a quiet chime.']),
+  x(16, 'hop', ['Brillenhuhn', 'Goggle Hen'], 'arcade', 90, ['Mit Schutzbrille über jeden Bach, ohne nasse Füsse.', 'Goggles on, over every stream, feet still dry.']),
+  x(17, 'crossy', ['Kronenhuhn', 'Crowned Hen'], 'arcade', 91, ['Hundert Schritte weit, und die Krone sitzt noch.', 'A hundred steps on, and the crown still sits tight.']),
+  x(18, 'g2048', ['Goldkachel', 'Golden Tile'], 'arcade', 91, ['Kupfer, Silber, Gold: am Ende bleibt nur eine Kachel.', 'Copper, silver, gold: in the end only one tile remains.']),
+  x(19, 'tetris', ['Blechturm', 'Tin Stack'], 'arcade', 91, ['Jede Lücke gefüllt, jede Reihe verschwunden.', 'Every gap filled, every row gone.']),
+  x(20, 'snake', ['Schlangenkönigin', 'Serpent Queen'], 'arcade', 90, ['So lang, dass sie sich selbst kaum noch sieht.', 'So long she can barely see her own tail.']),
+  x(21, 'minesweeper', ['Fähnchenmeister', 'Flag Master'], 'arcade', 90, ['Jede Mine markiert, bevor die Uhr nervös wird.', 'Every mine flagged before the clock gets nervous.']),
+  x(22, 'memory', ['Sternenpaar', 'Star Pair'], 'doodle', 90, ['Zwei Sterne, sofort gefunden, als wäre es ein Kinderspiel.', 'Two stars, found at once, as if it were child\'s play.']),
+  x(23, 'words', ['Wortlupe', 'Word Lens'], 'arcade', 90, ['Drei Versuche genügen, wenn die Lupe richtig liegt.', 'Three guesses are enough when the lens sits right.']),
+  x(24, 'lotto', ['Goldkurbel', 'Golden Crank'], 'place', 91, ['Die Trommel dreht sich, und deine Zahlen rollen heraus.', 'The drum turns, and your numbers roll out.']),
+  x(25, 'ships', ['Flottenadmiral', 'Fleet Admiral'], 'place', 91, ['Kein Schiff blieb unentdeckt, keine Welle unberührt.', 'No ship went unfound, no wave untouched.']),
+  x(26, 'slf', ['Heftmeister', 'Notebook Master'], 'doodle', 90, ['Jede Spalte gefüllt, bevor der Stift stumpf wird.', 'Every column filled before the pencil goes blunt.']),
+  x(27, 'doodle', ['Tintenwesen', 'Ink Creature'], 'doodle', 90, ['Aus einem Klecks wurde ein Wesen, das alle erraten.', 'A blot became a creature everyone guessed.']),
 ];
 /** Alles, was im Inventar liegen kann (Besitz auflösen, anzeigen). Packs, Markt und Wonder Pick bleiben bei CARD_SET_1. */
 export const ALL_CARDS: readonly SetCardDef[] = [...CARD_SET_1, ...CARD_ACH];

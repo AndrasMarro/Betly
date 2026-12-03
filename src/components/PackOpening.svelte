@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
   import { settings, fmt } from '../lib/state.svelte';
-  import { CARD_SET_1 } from '../lib/cardSet1';
+  import { ALL_CARDS } from '../lib/cardSet1';
   import { toCard } from '../lib/cards.svelte';
   import { sfx, reveal } from '../lib/sfx';
   import BetlyCard from './BetlyCard.svelte';
@@ -9,18 +9,20 @@
 
   // Full-screen pack opening: tear the foil (drag), cards slide out as a stack, tap to turn them one by one.
   // The cards are already fixed by the server; everything here is show.
-  let { drawn, variant, price, canAgain = true, busy = false, onagain, onclose }: {
-    drawn: { cards: string[]; isNew: boolean[] }; variant: 'basis' | 'sammler'; price: number;
-    canAgain?: boolean; busy?: boolean; onagain: () => void; onclose: () => void;
+  let { drawn, variant, price = 0, canAgain = true, busy = false, onagain, onclose }: {
+    drawn: { cards: string[]; isNew: boolean[] }; variant: 'basis' | 'sammler' | 'ach'; price?: number;
+    canAgain?: boolean; busy?: boolean; onagain?: () => void; onclose: () => void;
   } = $props();
 
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
-  const DEF = Object.fromEntries(CARD_SET_1.map((d) => [d.id, d]));
+  const DEF = Object.fromEntries(ALL_CARDS.map((d) => [d.id, d]));
   const RAR = ['common', 'uncommon', 'holo', 'ultra', 'gold'];
   const RN: Record<string, [string, string]> = { common: ['Common', 'Common'], uncommon: ['Uncommon', 'Uncommon'], holo: ['Holo-Rare', 'Holo Rare'], ultra: ['Full-Art', 'Full Art'], gold: ['Gold / Secret', 'Gold / Secret'] };
   const RC: Record<string, string> = { common: '#b98d55', uncommon: '#4fa36b', holo: '#4da3ff', ultra: '#b06cff', gold: '#f0b429' };
   const still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const N = 5;
+  // svelte-ignore state_referenced_locally
+  const N = drawn.cards.length; // 1..5 (achievement pack: one card)
+  const mid = (N - 1) / 2;
 
   let iw = $state(typeof innerWidth === 'number' ? innerWidth : 400);
   let ih = $state(typeof innerHeight === 'number' ? innerHeight : 700);
@@ -42,7 +44,8 @@
   const mw = $derived(Math.max(40, Math.min(64, (iw - 40) / 5.4)));
   const trayY = $derived(ih / 2 - 84 - mw * 0.7);
   const ew = $derived(Math.min(170, (iw - 24) / 3.2));
-  const step = $derived(Math.min(ew * 1.08, (iw - 24 - ew) / 4));
+  const ew1 = $derived(N === 1 ? cw * 0.9 : ew); // end-row card width
+  const step = $derived(N === 1 ? 0 : Math.min(ew * 1.08, (iw - 24 - ew) / (N - 1)));
 
   const timers: ReturnType<typeof setTimeout>[] = [];
   let alive = true;
@@ -166,9 +169,9 @@
     if (phase === 'tear') return { tf: `translate(0px, ${cy}px) scale(${(pw * 0.74 / cw).toFixed(3)})`, z: 5, o: 0, k: 'in' };
     if (phase === 'end') {
       const r = step < ew ? 2.2 : 0.6;
-      return { tf: `translate(${((i - 2) * step).toFixed(1)}px, -8px) rotate(${((i - 2) * r).toFixed(2)}deg) scale(${(ew / cw).toFixed(3)})`, z: 10 + i, o: 1, k: 'row' };
+      return { tf: `translate(${((i - mid) * step).toFixed(1)}px, -8px) rotate(${((i - mid) * r).toFixed(2)}deg) scale(${(ew1 / cw).toFixed(3)})`, z: 10 + i, o: 1, k: 'row' };
     }
-    if (i < cur) return { tf: `translate(${((i - 2) * (mw + 8)).toFixed(1)}px, ${trayY.toFixed(1)}px) scale(${(mw / cw).toFixed(3)})`, z: 10 + i, o: 1, k: 'tray' };
+    if (i < cur) return { tf: `translate(${((i - mid) * (mw + 8)).toFixed(1)}px, ${trayY.toFixed(1)}px) scale(${(mw / cw).toFixed(3)})`, z: 10 + i, o: 1, k: 'tray' };
     const d = i - cur;
     return { tf: `translate(${sg(i) * d * 3}px, ${cy - d * 4}px) rotate(${sg(i) * d * 1.4}deg)`, z: d === 0 ? 40 : 30 - d, o: 1, k: 'stack' };
   }
@@ -227,7 +230,7 @@
     {#each drawn.cards as id, i}
       {@const p = place(i)}
       {@const l = lvl(i)}
-      {@const charge = building === i || (phase === 'stack' && i === 4 && cur === 4 && !ups[4] && l >= 2)}
+      {@const charge = building === i || (phase === 'stack' && i === N - 1 && cur === N - 1 && !ups[N - 1] && l >= 2)}
       <div class="card {p.k}" class:up={ups[i]} class:moving
         style="transform:{p.tf};z-index:{p.z};opacity:{p.o};--rc:{RC[DEF[id].rarity]};transition-delay:{phase === 'deal' ? i * 70 : 0}ms">
         <div class="flip" class:charge>
@@ -239,7 +242,7 @@
             </span>
           {/if}
         </div>
-        {#if ups[i] && drawn.isNew[i]}<span class="new" style="--inv:{p.k === 'stack' ? 1 : (0.85 * cw / (p.k === 'row' ? ew : mw)).toFixed(2)}">{L('Neu', 'New')}</span>{/if}
+        {#if ups[i] && drawn.isNew[i]}<span class="new" style="--inv:{p.k === 'stack' ? 1 : (0.85 * cw / (p.k === 'row' ? ew1 : mw)).toFixed(2)}">{L('Neu', 'New')}</span>{/if}
       </div>
     {/each}
   </div>
@@ -265,9 +268,9 @@
       <button class="btn primary" bind:this={btn} onclick={advance}>{ups[cur] ? L('Weiter', 'Next') : L('Aufdecken', 'Reveal')}</button>
       <button class="btn ghost" onclick={revealAll}>{L('Alle aufdecken', 'Reveal all')}</button>
     {:else}
-      <button class="btn primary" onclick={onagain} disabled={busy || !canAgain}>{L('Noch ein Pack', 'Another pack')} · {fmt(price)}</button>
+      {#if variant !== 'ach' && onagain}<button class="btn primary" onclick={onagain} disabled={busy || !canAgain}>{L('Noch ein Pack', 'Another pack')} · {fmt(price)}</button>{/if}
       <a class="btn" href="#/album">{L('Zum Album', 'To album')}</a>
-      <button class="btn ghost" onclick={onclose}>{L('Fertig', 'Done')}</button>
+      <button class="btn" class:primary={variant === 'ach'} class:ghost={variant !== 'ach'} onclick={onclose}>{L('Fertig', 'Done')}</button>
     {/if}
   </div>
 </div>

@@ -1,18 +1,23 @@
 <script lang="ts">
   import { settings, fmt } from '../lib/state.svelte';
-  import { claimAchievement, goalText, fill, progressText, type Achievement } from '../lib/achievements.svelte';
+  import { achievements, claimAchievement, goalText, fill, progressText, type Achievement } from '../lib/achievements.svelte';
   import { say } from '../lib/ranks.svelte';
   import CardIcon from './CardIcon.svelte';
+  import PackOpening from './PackOpening.svelte';
 
   let { a }: { a: Achievement } = $props();
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
   let busy = $state(false);
+  let drawn = $state<{ cards: string[]; isNew: boolean[] } | null>(null);
   const frac = $derived(fill(a));
   async function claim() {
     busy = true;
+    const had = a.hidden_card;
     const err = await claimAchievement(a.id);
     busy = false;
-    if (err) say(err);
+    if (err) return say(err);
+    const id = had ? achievements.list.find((x) => x.id === a.id)?.card_id : null;
+    if (id) drawn = { cards: [id], isNew: [true] };
   }
 </script>
 
@@ -42,6 +47,7 @@
     {:else if a.done}<button class="btn sm primary" disabled={busy} onclick={claim}>{L('Abholen', 'Claim')}</button>{/if}
   </span>
 </div>
+{#if drawn}<PackOpening {drawn} variant="ach" onclose={() => (drawn = null)} />{/if}
 
 <style>
   .row { --m: #c0814a; display: grid; grid-template-columns: 34px 1fr auto auto 86px; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 14px; background: var(--surface-2); border: 1px solid var(--line); }
