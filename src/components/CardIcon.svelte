@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  export type IconName = 'energy' | 'token' | 'shard' | 'credits' | 'pack' | 'album' | 'trade' | 'market' | 'lucky' | 'quest' | 'clock' | 'guide' | 'check' | 'lock' | 'gift' | 'spark' | 'weapon';
+  export type IconName = 'energy' | 'token' | 'shard' | 'credits' | 'pack' | 'album' | 'trade' | 'market' | 'lucky' | 'quest' | 'clock' | 'guide' | 'check' | 'lock' | 'gift' | 'spark' | 'weapon' | 'key';
 </script>
 
 <script lang="ts">
@@ -23,6 +23,7 @@
   {:else if name === 'check'}<path d="m5 12.5 4.5 4.5L19 7.5" />
   {:else if name === 'lock'}<rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" />
   {:else if name === 'gift'}<rect x="4" y="9" width="16" height="12" rx="1.5" /><path d="M3 9h18M12 9v12M12 9c-1.5-3-5-4-5-1.5S10 9 12 9Zm0 0c1.5-3 5-4 5-1.5S14 9 12 9Z" />
+  {:else if name === 'key'}<circle cx="8" cy="12" r="4" fill="currentColor" fill-opacity=".16" /><path d="M12 12h9M18 12v3M21 12v2" />
   {:else if name === 'weapon'}<path d="M3 13h3l1-3h12l2 2-2 2H10l-1 5H6l1-4H3v-2Z" fill="currentColor" fill-opacity=".14" /><path d="M13 14v2h-3" />
   {:else if name === 'spark'}<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M18 6l-2.5 2.5M8.5 15.5 6 18" />
   {/if}

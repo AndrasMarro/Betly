@@ -1207,12 +1207,18 @@ async function best(db: PGlite, uid: string, score: number) {
   const db = await fresh(true);
   const call = (u: string | null, sql: string, args: unknown[] = []) => as(db, u, () => db.query(sql, args));
   await db.exec(readFileSync(new URL('013_weapons.sql', dir), 'utf8')); // running it twice changes nothing
+  await db.exec(readFileSync(new URL('014_weapon_keys.sql', dir), 'utf8')); // 014 replaces open_case (key instead of credits)
   const bal = async (u: string) => Number((await one<{ b: string }>(db, `select balance::text b from public.wallets where user_id = $1`, [u])).b);
   const ledgerSum = async (u: string) => Number((await one<{ s: string }>(db, `select sum(delta)::text s from public.ledger where user_id = $1`, [u])).s);
   const fund = async (u: string, amt: number) => { await db.query(`update public.wallets set balance = balance + $2 where user_id = $1`, [u, amt]); await db.query(`insert into public.ledger (user_id, delta, reason) values ($1, $2, 'import')`, [u, amt]); };
   // cool: moves a person's openings out of the 20-per-minute window
   const cool = (u: string) => db.query(`update public.weapon_opens set created_at = created_at - interval '2 minutes' where user_id = $1`, [u]);
-  const open = (u: string, c: string, req: string | null = crypto.randomUUID()) => call(u, `select public.open_case($1, $2) r`, [c, req]).then(async (r) => { await cool(u); return (r.rows[0] as { r: { weapon: string; rarity: number; new: boolean; balance: number } }).r; });
+  type Opened = { weapon: string; rarity: number; new: boolean; balance: number; keys: number };
+  const buyKey = (u: string, c: string, req: string | null = crypto.randomUUID()) => call(u, `select public.buy_key($1, $2) r`, [c, req]).then((r) => (r.rows[0] as { r: { keys: number; balance: number } }).r);
+  const unlock = (u: string, c: string, req: string | null = crypto.randomUUID()) => call(u, `select public.open_case($1, $2) r`, [c, req]).then(async (r) => { await cool(u); return (r.rows[0] as { r: Opened }).r; });
+  // open: buy a key, then unlock (what the page does)
+  const open = async (u: string, c: string) => { await buyKey(u, c); return unlock(u, c); };
+  const give = (u: string, c: string, n: number) => db.query(`insert into public.weapon_keys (user_id, case_id, n) values ($1, $2, $3) on conflict (user_id, case_id) do update set n = public.weapon_keys.n + $3`, [u, c, n]);
   const qty = async (u: string, w: string) => Number((await one<{ q: number }>(db, `select coalesce(sum(qty), 0)::int q from public.weapon_inv where user_id = $1 and weapon_id = $2`, [u, w])).q);
   const dust = async (u: string) => Number((await one<{ a: number }>(db, `select coalesce(sum(amount), 0)::int a from public.dust where user_id = $1`, [u])).a);
   const a = await user(db), b = await user(db), g = await user(db, { anon: true });
@@ -1228,7 +1234,7 @@ async function best(db: PGlite, uid: string, score: number) {
   await assert.rejects(call(a, `select * from public.weapon_pity`), /permission denied/);
 
   // anon: no
-  for (const f of [`open_case('field', null)`, `my_weapons()`, `weapon_disenchant('veteran', 1)`, `weapon_disenchant_dupes()`, `weapon_craft('veteran')`]) await assert.rejects(call(null, `select * from public.${f}`), /permission denied/, f);
+  for (const f of [`open_case('field', null)`, `buy_key('field', null)`, `my_weapons()`, `weapon_disenchant('veteran', 1)`, `weapon_disenchant_dupes()`, `weapon_craft('veteran')`]) await assert.rejects(call(null, `select * from public.${f}`), /permission denied/, f);
   await assert.rejects(call(null, `select * from public.weapon_inv`), /permission denied/);
 
   // open: books -price, +1 weapon from the right set
@@ -1241,10 +1247,19 @@ async function best(db: PGlite, uid: string, score: number) {
   await assert.rejects(open(a, 'nope'), /case/);
   await assert.rejects(call(null, `select * from public.weapon_opens`), /permission denied/);
 
-  // same request twice: one booking, same result
-  const req = crypto.randomUUID(), b0 = await bal(a);
-  const first = await open(a, 'field', req), again = await open(a, 'field', req);
-  assert.deepEqual(again, first); assert.equal(await bal(a), b0 - 800);
+  // keys: no key -> key error, nothing booked; buying twice with the same request books once
+  await assert.rejects(unlock(a, 'field'), /key/);
+  const kreq = crypto.randomUUID(), b0 = await bal(a);
+  const k1 = await buyKey(a, 'field', kreq), k2 = await buyKey(a, 'field', kreq);
+  assert.equal(k1.keys, 1); assert.deepEqual(k2, k1); assert.equal(await bal(a), b0 - 800);
+  assert.equal((await call(b, `select * from public.weapon_keys`)).rows.length, 0); // not b's
+  assert.equal((await call(a, `select n from public.weapon_keys where case_id = 'field'`)).rows.length, 1);
+  await assert.rejects(call(a, `update public.weapon_keys set n = 99`));
+  await assert.rejects(unlock(a, 'arsenal'), /key/); // keys belong to one crate
+  // same request twice: one key used, same result, no credits moved
+  const req = crypto.randomUUID();
+  const first = await unlock(a, 'field', req), again = await unlock(a, 'field', req);
+  assert.equal(first.keys, 0); assert.deepEqual(again, first); assert.equal(await bal(a), b0 - 800);
   assert.equal((await q(db, `select 1 from public.weapon_opens where request_id = $1`, [req])).length, 1);
   await assert.rejects(call(b, `select public.open_case('field', $1)`, [req])); // a's request id is not reusable by b
 
@@ -1262,8 +1277,9 @@ async function best(db: PGlite, uid: string, score: number) {
   assert.ok((await call(a, `select * from public.my_weapons()`)).rows.length >= 1);
 
   // rates: 3000 openings of one case stay in the frame
-  for (let i = 0; i < 150; i++) { await call(a, `select public.open_case('field', gen_random_uuid()) from generate_series(1, 20)`); await cool(a); }
+  for (let i = 0; i < 150; i++) { await give(a, 'field', 20); await call(a, `select public.open_case('field', gen_random_uuid()) from generate_series(1, 20)`); await cool(a); }
   // at most 20 per minute
+  await give(a, 'field', 20);
   await call(a, `select public.open_case('field', gen_random_uuid()) from generate_series(1, 20)`);
   await assert.rejects(open(a, 'field'), /rate/);
   await cool(a);

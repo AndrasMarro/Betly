@@ -16,8 +16,8 @@ export const PITY_AT = 25;
 
 /** Shown odds per pack, 5 slots; keys = rarity. Mirrors the `packs` table. */
 export const PACKS = [
-  { id: 'basis', price: 2500, odds: [{ common: 1 }, { common: 1 }, { common: 1 }, { uncommon: 0.9, holo: 0.1 }, { uncommon: 0.45, holo: 0.4, ultra: 0.12, gold: 0.03 }] },
-  { id: 'sammler', price: 5500, odds: [{ common: 1 }, { common: 1 }, { common: 1 }, { holo: 1 }, { holo: 0.6, ultra: 0.32, gold: 0.08 }] },
+  { id: 'basis', name: ['Basis', 'Basic'], blurb: ['5 Karten, Platz 5 mit Chance auf Gold', '5 cards, slot 5 can be gold'], price: 2500, odds: [{ common: 1 }, { common: 1 }, { common: 1 }, { uncommon: 0.9, holo: 0.1 }, { uncommon: 0.45, holo: 0.4, ultra: 0.12, gold: 0.03 }] },
+  { id: 'sammler', name: ['Sammler', 'Collector'], blurb: ['5 Karten, garantiert zwei Holo oder besser', '5 cards, two holo or better guaranteed'], price: 5500, odds: [{ common: 1 }, { common: 1 }, { common: 1 }, { holo: 1 }, { holo: 0.6, ultra: 0.32, gold: 0.08 }] },
 ] as const;
 
 export const toCard = (d: SetCardDef): CardData => ({

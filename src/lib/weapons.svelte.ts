@@ -24,12 +24,13 @@ export const RNAME: [string, string][] = [['Gewöhnlich', 'Common'], ['Ungewöhn
 /** Dust when breaking one down; crafting costs 8x (same as the server). */
 export const wvalue = (w: Weapon) => Math.floor([5, 20, 80, 400, 2000][w.rarity] * WCASES.find((c) => c.id === w.set)!.mult);
 
-export const armory = $state({ qty: {} as Record<string, number>, loaded: false });
+export const armory = $state({ qty: {} as Record<string, number>, keys: {} as Record<string, number>, loaded: false });
 
 const WHY: Record<string, [string, string]> = {
   login: ['Bitte zuerst anmelden.', 'Please sign in first.'],
   case: ['Unbekannte Kiste.', 'Unknown crate.'],
   funds: ['Nicht genug Credits.', 'Not enough credits.'],
+  key: ['Für diese Kiste fehlt ein Schlüssel.', 'You need a key for this crate.'],
   rate: ['Zu viele Kisten in kurzer Zeit. Kurz warten.', 'Too many crates in a short time. Wait a moment.'],
   qty: ['Nicht genug Exemplare.', 'Not enough copies.'],
   dust: ['Nicht genug Splitter.', 'Not enough shards.'],
@@ -49,15 +50,23 @@ const rpc = async (fn: string, args?: object) => {
 
 export async function loadArmory() {
   if (!account.user) return;
-  const d = (await rpc('my_weapons')) as { weapon_id: string; qty: number }[];
-  armory.qty = Object.fromEntries(d.map((r) => [r.weapon_id, r.qty]));
+  const [d, k] = await Promise.all([rpc('my_weapons'), (await sb()).from('weapon_keys').select('case_id,n')]);
+  armory.qty = Object.fromEntries((d as { weapon_id: string; qty: number }[]).map((r) => [r.weapon_id, r.qty]));
+  armory.keys = Object.fromEntries((k.data ?? []).map((r: { case_id: string; n: number }) => [r.case_id, r.n]));
   armory.loaded = true;
 }
 
+/** One key per click; the request id guards against a double booking. */
+export async function buyKey(id: string) {
+  const r = await rpc('buy_key', { p_case: id, p_req: crypto.randomUUID() });
+  armory.keys[id] = r.keys;
+  syncWallet();
+}
+/** Uses one key of that crate; the server picks the weapon. */
 export async function openCase(id: string): Promise<{ weapon: string; rarity: number; isNew: boolean }> {
   const r = await rpc('open_case', { p_case: id, p_req: crypto.randomUUID() });
   armory.qty[r.weapon] = (armory.qty[r.weapon] ?? 0) + 1;
-  syncWallet();
+  armory.keys[id] = r.keys;
   return { weapon: r.weapon, rarity: r.rarity, isNew: r.new };
 }
 export async function disenchantWeapon(id: string, n = 1) {

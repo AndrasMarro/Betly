@@ -135,7 +135,7 @@
       {#each links as [id, key]}
         <a href="#/{id}" class:on={activeCat === id}>{t(key)}</a>
       {/each}
-      <a href="#/packs" class:on={isCards(section)}>{settings.lang === 'de' ? 'Karten' : 'Cards'}<span class="beta">Beta</span></a>
+      <a href="#/packs" class:on={isCards(section)}>{settings.lang === 'de' ? 'Tresor' : 'Vault'}<span class="beta">Beta</span></a>
     </div>
     <div class="tools">
       <button class="balance" onclick={() => (ui.credits = true)} aria-label={t('nav.credits')} title={fmt(wallet.balance, true)}>

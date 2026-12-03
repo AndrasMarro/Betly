@@ -84,7 +84,7 @@
   const shownAll = $derived(CARD_SET_1.filter((d) => (!rf || d.rarity === rf) && (!gf || d.group === gf)));
   const ownedN = $derived(CARD_SET_1.filter((d) => collection.qty[d.id]).length);
   const gw = $derived(innerWidth <= 560 ? Math.max(84, Math.floor((innerWidth - 28 - 28 - 20) / 3)) : 128);
-  const packName = (id: string) => (id === 'basis' ? L('Basis', 'Basic') : L('Sammler', 'Collector'));
+  const packName = (id: string) => { const n = PACKS.find((p) => p.id === id)!.name; return L(n[0], n[1]); };
 </script>
 
 <svelte:window bind:innerWidth onkeydown={(e) => e.key === 'Escape' && (big = null)} />
@@ -104,26 +104,20 @@
       <div class="shop" class:solo={!(account.user && quests.list.length)}>
         <section class="cpanel store rise" style="--i:0">
           <h2 class="chead"><span class="ico"><CardIcon name="pack" size={18} /></span>{L('Pack-Laden', 'Pack shop')}</h2>
-          <div class="packs">
+          <!-- a scrolling shelf: more packs just add to the row -->
+          <div class="packs" role="radiogroup" aria-label={L('Pack wählen', 'Choose a pack')}>
             {#each PACKS as p}
-              <button class="pack" class:on={pack === p.id} onclick={() => (pack = p.id)} aria-pressed={pack === p.id} aria-label={packName(p.id)}>
-                <BoosterPack variant={p.id as 'basis' | 'sammler'} price={fmt(p.price)} width={innerWidth <= 560 ? 130 : innerWidth < 960 ? 170 : 190} tilt />
+              <button class="pack" class:on={pack === p.id} onclick={() => (pack = p.id)} role="radio" aria-checked={pack === p.id} aria-label={packName(p.id)}>
+                <BoosterPack variant={p.id as 'basis' | 'sammler'} price={fmt(p.price)} width={innerWidth <= 560 ? 120 : innerWidth < 960 ? 150 : 165} tilt />
                 <span class="pn">{packName(p.id)}</span>
               </button>
             {/each}
           </div>
+          {#key pack}<p class="blurb"><b>{packName(sel.id)}</b> · {L(sel.blurb[0], sel.blurb[1])}</p>{/key}
 
-          <h3 class="sh">{L('Raten pro Platz', 'Odds per slot')}</h3>
-          <ul class="odds">
-            {#each sel.odds as slot, i}
-              <li>
-                <span class="no mono">{i + 1}{i === 4 ? '★' : ''}</span>
-                <span class="ob" aria-hidden="true">{#each Object.entries(slot) as [r, v]}<i class="r-{r}" style:width="{v * 100}%"></i>{/each}</span>
-                <span class="ot">{#each Object.entries(slot) as [r, v]}<span><b class="dot r-{r}"></b>{L(RN[r][0], RN[r][1])} <span class="mono">{pct(v)}</span></span>{/each}</span>
-              </li>
-            {/each}
-          </ul>
-
+          <button class="btn primary buy" onclick={buy} disabled={busy || !account.user || wallet.balance < sel.price}>
+            {#if account.user}{L('Kaufen und öffnen', 'Buy and open')}<span class="cprice"><CardIcon name="credits" size={16} />{fmt(sel.price)}</span>{:else}{L('Anmeldung nötig', 'Sign-in needed')}{/if}
+          </button>
           {#if account.user}
             <div class="pity">
               <span class="pt">{left > 0
@@ -133,10 +127,20 @@
             </div>
           {/if}
 
-          <button class="btn primary buy" onclick={buy} disabled={busy || !account.user || wallet.balance < sel.price}>
-            {#if account.user}{L('Kaufen und öffnen', 'Buy and open')}<span class="cprice"><CardIcon name="credits" size={16} />{fmt(sel.price)}</span>{:else}{L('Anmeldung nötig', 'Sign-in needed')}{/if}
-          </button>
           {#if account.user && wallet.balance < sel.price}<p class="hint">{L('Nicht genug Credits.', 'Not enough credits.')}</p>{/if}
+
+          <details class="oddsd">
+            <summary><CardIcon name="spark" size={15} />{L('Chancen pro Platz', 'Odds per slot')}<span class="chev" aria-hidden="true"></span></summary>
+            <ul class="odds">
+              {#each sel.odds as slot, i}
+                <li>
+                  <span class="no mono">{i + 1}{i === 4 ? '★' : ''}</span>
+                  <span class="ob" aria-hidden="true">{#each Object.entries(slot) as [r, v]}<i class="r-{r}" style:width="{v * 100}%"></i>{/each}</span>
+                  <span class="ot">{#each Object.entries(slot) as [r, v]}<span><b class="dot r-{r}"></b>{L(RN[r][0], RN[r][1])} <span class="mono">{pct(v)}</span></span>{/each}</span>
+                </li>
+              {/each}
+            </ul>
+          </details>
         </section>
 
         {#if account.user && quests.list.length}
@@ -228,13 +232,23 @@
   .pg { padding: 6px 0 0; }
   .hint { color: var(--muted); margin: 14px 0 0; max-width: 68ch; }
   .shop { display: grid; gap: 16px; margin-top: 16px; align-items: start; }
-  .qp { order: -1; }
-  @media (min-width: 960px) { .shop { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); } .shop.solo { grid-template-columns: minmax(0, 1fr); } .qp { order: 0; } }
+  @media (min-width: 960px) { .shop { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); } .shop.solo { grid-template-columns: minmax(0, 1fr); } }
   .store, .qp { --c-e: #f5c542; --c-t: #2dd4bf; }
   :global([data-theme='ivory']) .store, :global([data-theme='ivory']) .qp { --c-e: #b7791f; --c-t: #0f8f84; }
   .chead { margin-bottom: 16px; }
-  .sh { margin: 22px 0 10px; font-size: .78rem; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
-  .packs { display: flex; gap: 14px; flex-wrap: wrap; justify-content: center; }
+  .packs { display: flex; gap: 10px; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: thin; padding: 4px 4px 8px; margin-inline: -4px; }
+  .packs::before, .packs::after { content: ''; flex: 1 0 0; } /* centered while it fits, scrolls when it does not */
+  .pack { scroll-snap-align: center; flex: none; }
+  .blurb { margin: 6px 0 0; text-align: center; color: var(--muted); font-size: .88rem; animation: fadeup .3s var(--ease-snap) both; }
+  .blurb b { color: var(--text); }
+  @keyframes fadeup { from { opacity: 0; transform: translateY(4px); } }
+  .oddsd { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 4px; }
+  .oddsd summary { display: flex; align-items: center; gap: 8px; cursor: pointer; list-style: none; padding: 10px 2px; font-size: .84rem; font-weight: 600; color: var(--muted); }
+  .oddsd summary::-webkit-details-marker { display: none; }
+  .chev { margin-left: auto; width: 8px; height: 8px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(45deg); transition: transform .3s var(--spring-snappy); }
+  .oddsd[open] .chev { transform: rotate(-135deg); }
+  .oddsd[open] .odds { animation: fadeup .3s var(--ease-snap) both; }
+  @media (hover: hover) { .oddsd summary:hover { color: var(--text); } }
   .pack { background: none; border: 2px solid transparent; border-radius: 18px; padding: 16px 16px 12px; color: inherit; cursor: pointer; display: grid; justify-items: center; gap: 8px; font: inherit; transition: transform .35s var(--spring-snappy), box-shadow .35s var(--ease-snap), border-color .2s var(--ease-snap); }
   .pack.on { border-color: var(--accent); background: var(--surface-2); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 16%, transparent), 0 10px 32px -8px color-mix(in srgb, var(--accent) 45%, transparent); }
   .pack:active { transform: scale(.98); }
@@ -250,10 +264,10 @@
   .ob i { display: block; height: 100%; background: var(--rc); min-width: 3px; }
   .ot { grid-column: 2; display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: .78rem; color: var(--muted); }
   .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--rc); margin-right: 5px; }
-  .pity { margin-top: 20px; display: grid; gap: 6px; font-size: .84rem; color: var(--muted); }
+  .pity { margin-top: 12px; display: grid; gap: 6px; font-size: .84rem; color: var(--muted); }
   .bar { display: block; height: 6px; border-radius: 99px; background: var(--line); overflow: hidden; flex: 1; }
   .bar i { display: block; height: 100%; background: var(--accent); border-radius: inherit; }
-  .buy { margin-top: 20px; min-height: 52px; width: 100%; display: inline-flex; align-items: center; justify-content: center; gap: 12px; font-size: 1.02rem; }
+  .buy { margin-top: 14px; min-height: 52px; width: 100%; display: inline-flex; align-items: center; justify-content: center; gap: 12px; font-size: 1.02rem; }
   .buy .cprice { font-size: 1rem; }
 
   .ql { display: grid; gap: 8px; }

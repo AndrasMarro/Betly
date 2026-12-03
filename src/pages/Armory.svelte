@@ -4,61 +4,89 @@
   import { account } from '../lib/account.svelte';
   import { supplies } from '../lib/market.svelte';
   import { collection } from '../lib/cards.svelte';
-  import { WEAPONS, WCASES, WODDS, WPITY, RCOLOR, RNAME, wvalue, armory, loadArmory, openCase, disenchantWeapon, disenchantWeaponDupes, craftWeapon, type Weapon } from '../lib/weapons.svelte';
+  import { WEAPONS, WCASES, WODDS, WPITY, RCOLOR, RNAME, wvalue, armory, loadArmory, buyKey, openCase, disenchantWeapon, disenchantWeaponDupes, craftWeapon, type Weapon } from '../lib/weapons.svelte';
   import { sfx, reveal, sampler } from '../lib/sfx';
   import caseUrl from '../assets/case-open.mp3';
-  import SegTabs from '../components/SegTabs.svelte';
   import CardIcon from '../components/CardIcon.svelte';
 
-  const ART = Object.fromEntries(Object.entries(import.meta.glob('../assets/cases/*.webp', { eager: true, import: 'default' })).map(([k, v]) => [k.split('/').pop()!.replace('.webp', ''), v as string]));
+  let { page = 'armory' }: { page?: string } = $props();
+  const slug = (g: Record<string, unknown>) => Object.fromEntries(Object.entries(g).map(([k, v]) => [k.split('/').pop()!.replace('.webp', ''), v as string]));
+  const ART = slug(import.meta.glob('../assets/cases/*.webp', { eager: true, import: 'default' }));
+  const CRATE = slug(import.meta.glob('../assets/crates/*.webp', { eager: true, import: 'default' }));
   const rec = sampler(caseUrl, 0.9);
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
   const reduce = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, reduce() ? Math.min(ms, 150) : ms));
 
-  let tab = $state<'crates' | 'coll'>('crates');
   let ci = $state(0);
   const box = $derived(WCASES[ci]);
   const pool = $derived(WEAPONS.filter((w) => w.set === box.id));
   const own = (id: string) => armory.qty[id] ?? 0;
+  const keys = (id: string) => armory.keys[id] ?? 0;
   const dust = $derived(supplies.v?.dust ?? collection.dust);
 
   $effect(() => { if (account.user) loadArmory().catch(() => {}); });
-  $effect(() => { if (tab === 'crates') rec.preload(); });
+  $effect(() => { if (page === 'armory') rec.preload(); });
 
-  // ---- reel: the server picks, the strip only lands on it ----
+  // ---- flow: pick a crate -> buy a key -> unlock (shake, lid, reel, reveal) ----
+  let phase = $state<'idle' | 'unlock' | 'spin'>('idle');
+  let lid = $state(false);
+  let busy = $state(false);
   const ITEM = 132, GAP = 8, STEP = ITEM + GAP, WIN_AT = 44;
   const roll = (): Weapon => {
-    let u = Math.random(), acc = 0, t = 0;
+    const u = Math.random();
+    let acc = 0, t = 0;
     for (; t < 4; t++) if ((acc += WODDS[t]) > u) break;
     const p = pool.filter((w) => w.rarity === t);
     return p[Math.floor(Math.random() * p.length)];
   };
   let reel = $state<Weapon[]>([]);
   let offset = $state(0);
-  let spinning = $state(false);
   let quick = $state(false);
   let fast = $state(false);
   let win = $state<{ w: Weapon; isNew: boolean } | null>(null);
   let viewport = $state<HTMLDivElement>();
   let raf = 0, alive = true;
   onDestroy(() => { alive = false; cancelAnimationFrame(raf); });
-  $effect(() => { box; if (!spinning) { reel = Array.from({ length: 10 }, roll); offset = 0; } });
 
-  async function open() {
-    if (spinning || !account.user || wallet.balance < box.price) return;
-    spinning = true; win = null;
-    let r;
-    try { r = await openCase(box.id); } catch { spinning = false; return; }
+  function pick(i: number, el?: HTMLElement) {
+    const row = el?.parentElement; // scroll only the shelf, never the bench around it
+    if (row && row.scrollWidth > row.clientWidth) row.scrollTo({ left: el!.offsetLeft - (row.clientWidth - el!.offsetWidth) / 2, behavior: reduce() ? 'auto' : 'smooth' });
+    if (phase !== 'idle' || ci === i) return;
+    ci = i; lid = false; sfx('click');
+  }
+  // swiping the phone shelf picks the crate that lands in the middle
+  function snapPick(e: Event) {
+    const row = e.currentTarget as HTMLElement, mid = row.getBoundingClientRect().left + row.clientWidth / 2;
+    const kids = [...row.children] as HTMLElement[];
+    const i = kids.reduce((b, k, j) => (Math.abs(k.getBoundingClientRect().left + k.offsetWidth / 2 - mid) < Math.abs(kids[b].getBoundingClientRect().left + kids[b].offsetWidth / 2 - mid) ? j : b), 0);
+    if (row.scrollWidth > row.clientWidth + 4) pick(i);
+  }
+  async function getKey() {
+    if (busy || phase !== 'idle') return;
+    busy = true;
+    try { await buyKey(box.id); sfx('chip'); } catch { /* shown */ }
+    busy = false;
+  }
+  async function unlock() {
+    if (phase !== 'idle' || busy || !keys(box.id)) return;
+    win = null; phase = 'unlock'; lid = false;
+    rec.play(0.15, 1.35, 0.8);
+    const [res] = await Promise.allSettled([openCase(box.id), wait(650)]);
+    if (!alive) return;
+    if (res.status === 'rejected') { phase = 'idle'; return; }
+    const r = res.value;
+    lid = true; sfx('whoosh');
+    await wait(quick ? 250 : 650);
     const prize = WEAPONS.find((w) => w.id === r.weapon)!;
     reel = Array.from({ length: WIN_AT + 6 }, (_, i) => (i === WIN_AT ? prize : roll()));
-    offset = 0;
+    offset = 0; phase = 'spin';
     await tick();
     const center = (viewport?.clientWidth ?? 600) / 2;
     const target = WIN_AT * STEP + ITEM / 2 - center + (Math.random() - 0.5) * ITEM * 0.7;
-    const dur = reduce() ? 300 : quick ? 1800 : 5200;
+    const dur = reduce() ? 300 : quick ? 1600 : 4600;
     const t0 = performance.now();
     let last = -1;
-    rec.play(0.15, 1.35, 0.8);
     await new Promise<void>((done) => {
       const frame = (now: number) => {
         const k = Math.min(1, (now - t0) / dur);
@@ -71,17 +99,21 @@
       raf = requestAnimationFrame(frame);
     });
     if (!alive) return;
-    await new Promise((res) => setTimeout(res, quick ? 100 : 320));
+    await wait(quick ? 100 : 300);
     rec.play(7.58, undefined, prize.rarity >= 2 ? 0.8 : 0.55);
     if (prize.rarity >= 1) reveal(prize.rarity);
     win = { w: prize, isNew: r.isNew };
-    spinning = false;
   }
-  const again = () => { win = null; open(); };
+  function done() { win = null; phase = 'idle'; lid = false; }
+  async function again() {
+    done();
+    if (!keys(box.id)) await getKey();
+    if (keys(box.id)) unlock();
+  }
+  const step = $derived(phase !== 'idle' ? 3 : keys(box.id) ? 3 : 2);
 
-  // ---- collection ----
-  let pick = $state<Weapon | null>(null);
-  let busy = $state(false);
+  // ---- arsenal (collection) ----
+  let sel = $state<Weapon | null>(null);
   const dupes = $derived(WEAPONS.reduce((n, w) => n + Math.max(0, own(w.id) - 1), 0));
   const dupeDust = $derived(WEAPONS.reduce((n, w) => n + Math.max(0, own(w.id) - 1) * wvalue(w), 0));
   const have = $derived(WEAPONS.filter((w) => own(w.id) > 0).length);
@@ -92,7 +124,9 @@
     if (alive) busy = false;
   }
   function key(e: KeyboardEvent) {
-    if (e.key === 'Escape') { pick = null; if (!spinning) win = null; }
+    if (e.key !== 'Escape') return;
+    sel = null;
+    if (win) done();
   }
 </script>
 
@@ -101,60 +135,79 @@
 {#snippet art(w: Weapon)}<img src={ART[w.id]} alt="" draggable="false" />{/snippet}
 
 <section class="pg">
-  <SegTabs items={[{ id: 'crates', label: L('Kisten', 'Crates') }, { id: 'coll', label: L('Sammlung', 'Collection'), badge: account.user ? `${have}/${WEAPONS.length}` : '' }]} value={tab} onpick={(id) => (tab = id as 'crates' | 'coll')} />
-
   {#if !account.user}
     <div class="cpanel empty rise"><CardIcon name="lock" size={28} /><p>{L('Melde dich an, um Waffen-Kisten zu öffnen und zu sammeln.', 'Sign in to open and collect weapon crates.')}</p></div>
-  {:else if tab === 'crates'}
-    <div class="crates">
-      {#each WCASES as c, i (c.id)}
-        {@const top = WEAPONS.find((w) => w.set === c.id && w.rarity === 4)!}
-        {@const got = WEAPONS.filter((w) => w.set === c.id && own(w.id) > 0).length}
-        <button class="crate rise" style:--i={i} style:--c={c.color} class:on={ci === i} disabled={spinning} onclick={() => { ci = i; sfx('click'); }}>
-          <span class="thumb">{@render art(top)}</span>
-          <span class="cn">{L(c.name[0], c.name[1])}<small class="mono">{got}/12</small></span>
-          <span class="cprice"><CardIcon name="credits" size={15} /> {fmt(c.price)}</span>
-        </button>
-      {/each}
-    </div>
-
-    <div class="stage rise" style:--i={3}>
-      <div class="window" bind:this={viewport}>
-        <div class="strip" class:fast style="transform: translate3d({-offset}px, 0, 0)">
-          {#each reel as w, i}
-            <div class="item" class:won={win && i === WIN_AT} style:--c={RCOLOR[w.rarity]}>
-              <span class="pic">{@render art(w)}</span>
-              <span class="iname">{w.name}</span>
-            </div>
-          {/each}
-        </div>
-        <div class="marker" aria-hidden="true"></div>
-        <div class="fade l"></div><div class="fade r"></div>
-      </div>
-      <div class="bar">
-        <button class="btn primary go" disabled={spinning || wallet.balance < box.price} onclick={open}>
-          {spinning ? L('Öffnet …', 'Opening …') : L('Kiste öffnen', 'Open crate')} <span class="cprice"><CardIcon name="credits" size={15} /> {fmt(box.price)}</span>
-        </button>
-        <label class="switch"><span>{L('Schnell', 'Quick')}</span><input type="checkbox" bind:checked={quick} disabled={spinning} /></label>
-      </div>
-      <div class="odds">
-        {#each WODDS as p, t}
-          <span style:--c={RCOLOR[t]}><i></i>{L(...RNAME[t])} <b class="mono">{p * 100} %</b></span>
+  {:else if page === 'armory'}
+    <!-- the workbench: three crates, the chosen one in the light -->
+    <div class="bench rise" style:--c={box.color} class:busy={phase !== 'idle'}>
+      <div class="glow" aria-hidden="true"></div>
+      <div class="row" role="radiogroup" aria-label={L('Kiste wählen', 'Choose a crate')} onscrollend={snapPick}>
+        {#each WCASES as c, i (c.id)}
+          {@const got = WEAPONS.filter((w) => w.set === c.id && own(w.id) > 0).length}
+          <button class="crate" class:on={ci === i} class:shake={ci === i && phase === 'unlock' && !lid} style:--c={c.color} role="radio" aria-checked={ci === i} disabled={phase !== 'idle' && ci !== i} onclick={(e) => pick(i, e.currentTarget)}>
+            <span class="img">
+              <img class="cl" class:gone={ci === i && lid} src={CRATE[c.id + '-closed']} alt="" draggable="false" />
+              <img class="op" class:shown={ci === i && lid} src={CRATE[c.id + '-open']} alt="" draggable="false" />
+              {#if ci === i && lid}<i class="burst" aria-hidden="true"></i>{/if}
+            </span>
+            <span class="plate">
+              <b>{L(c.name[0], c.name[1])}</b>
+              <small class="mono">{got}/12 · {fmt(c.price)}{#if keys(c.id)} · <CardIcon name="key" size={12} />×{keys(c.id)}{/if}</small>
+            </span>
+          </button>
         {/each}
-        <span class="pity"><CardIcon name="spark" size={14} /> {L(`Spätestens jede ${WPITY + 1}. Kiste ist episch oder besser.`, `At least every ${WPITY + 1}th crate is epic or better.`)}</span>
+      </div>
+
+      {#if phase === 'spin'}
+        <div class="window" bind:this={viewport}>
+          <div class="strip" class:fast style="transform: translate3d({-offset}px, 0, 0)">
+            {#each reel as w, i}
+              <div class="item" class:won={win && i === WIN_AT} style:--c={RCOLOR[w.rarity]}>
+                <span class="pic">{@render art(w)}</span>
+                <span class="iname">{w.name}</span>
+              </div>
+            {/each}
+          </div>
+          <div class="marker" aria-hidden="true"></div>
+          <div class="fade l"></div><div class="fade r"></div>
+        </div>
+      {/if}
+
+      <div class="deck">
+        <ol class="steps" aria-label={L('Ablauf', 'Steps')}>
+          <li class="ok"><span>1</span>{L('Kiste', 'Crate')}</li>
+          <li class:now={step === 2} class:ok={step > 2}><span>2</span>{L('Schlüssel', 'Key')}</li>
+          <li class:now={step === 3}><span>3</span>{L('Aufschliessen', 'Unlock')}</li>
+        </ol>
+        <div class="acts">
+          {#if keys(box.id) || phase !== 'idle'}
+            <button class="btn primary go" disabled={phase !== 'idle'} onclick={unlock}><CardIcon name="key" size={18} />{phase === 'idle' ? L('Aufschliessen', 'Unlock') : L('Öffnet …', 'Opening …')}{#if phase === 'idle'} <span class="kc mono">×{keys(box.id)}</span>{/if}</button>
+            <button class="btn more" disabled={busy || phase !== 'idle' || wallet.balance < box.price} onclick={getKey} title={L('Weiteren Schlüssel kaufen', 'Buy another key')}>+<CardIcon name="key" size={16} /><span class="cprice">{fmt(box.price)}</span></button>
+          {:else}
+            <button class="btn primary go" disabled={busy || wallet.balance < box.price} onclick={getKey}><CardIcon name="key" size={18} />{L('Schlüssel kaufen', 'Buy key')} <span class="cprice"><CardIcon name="credits" size={15} />{fmt(box.price)}</span></button>
+          {/if}
+          <label class="switch"><span>{L('Schnell', 'Quick')}</span><input type="checkbox" bind:checked={quick} disabled={phase !== 'idle'} /></label>
+        </div>
+        {#if phase === 'idle' && !keys(box.id) && wallet.balance < box.price}<p class="hint">{L('Nicht genug Credits für einen Schlüssel.', 'Not enough credits for a key.')}</p>{/if}
       </div>
     </div>
 
-    <h3 class="chead"><span class="ico"><CardIcon name="weapon" size={18} /></span>{L('Inhalt', 'Contents')}<span class="sub">{L('Zerlegen bringt', 'Breaks down for')} <CardIcon name="shard" size={13} /></span></h3>
-    <div class="grid">
-      {#each [...pool].reverse() as w, i (w.id)}
-        <div class="tile rise" class:miss={!own(w.id)} style:--i={Math.min(i, 8)} style:--c={RCOLOR[w.rarity]}>
-          <span class="pic">{@render art(w)}</span>
-          <span class="iname">{w.name}</span>
-          <span class="mono meta">{(WODDS[w.rarity] / pool.filter((x) => x.rarity === w.rarity).length * 100).toFixed(w.rarity >= 3 ? 2 : 1)} % · {wvalue(w)}</span>
-        </div>
-      {/each}
-    </div>
+    <details class="oddsd">
+      <summary><CardIcon name="spark" size={15} />{L('Chancen und Inhalt', 'Odds and contents')}<span class="chev" aria-hidden="true"></span></summary>
+      <div class="odds">
+        {#each WODDS as p, t}<span style:--c={RCOLOR[t]}><i></i>{L(...RNAME[t])} <b class="mono">{p * 100} %</b></span>{/each}
+        <span class="pity"><CardIcon name="spark" size={14} /> {L(`Spätestens jede ${WPITY + 1}. Kiste derselben Art ist episch oder besser.`, `At least every ${WPITY + 1}th crate of a kind is epic or better.`)}</span>
+      </div>
+      <div class="grid">
+        {#each [...pool].reverse() as w (w.id)}
+          <div class="tile" class:miss={!own(w.id)} style:--c={RCOLOR[w.rarity]}>
+            <span class="pic">{@render art(w)}</span>
+            <span class="iname">{w.name}</span>
+            <span class="mono meta">{(WODDS[w.rarity] / pool.filter((x) => x.rarity === w.rarity).length * 100).toFixed(w.rarity >= 3 ? 2 : 1)} % · <CardIcon name="shard" size={11} />{wvalue(w)}</span>
+          </div>
+        {/each}
+      </div>
+    </details>
   {:else}
     <div class="cpanel head rise">
       <div class="prog">
@@ -171,10 +224,10 @@
     </div>
     {#each WCASES as c, s (c.id)}
       {@const list = WEAPONS.filter((w) => w.set === c.id)}
-      <h3 class="chead set" style:--c={c.color}><span class="ico"><CardIcon name="weapon" size={18} /></span>{L(c.name[0], c.name[1])}<span class="sub mono">{list.filter((w) => own(w.id)).length}/{list.length}</span></h3>
+      <h3 class="chead set" style:--c={c.color}><span class="ico"><img src={CRATE[c.id + '-closed']} alt="" /></span>{L(c.name[0], c.name[1])}<span class="sub mono">{list.filter((w) => own(w.id)).length}/{list.length}</span></h3>
       <div class="grid">
         {#each list as w, i (w.id)}
-          <button class="tile rise" class:miss={!own(w.id)} style:--i={Math.min(i + s * 2, 10)} style:--c={RCOLOR[w.rarity]} onclick={() => (pick = w)} aria-label={own(w.id) ? w.name : L('Fehlende Waffe', 'Missing weapon')}>
+          <button class="tile rise" class:miss={!own(w.id)} style:--i={Math.min(i + s * 2, 10)} style:--c={RCOLOR[w.rarity]} onclick={() => (sel = w)} aria-label={own(w.id) ? w.name : L('Fehlende Waffe', 'Missing weapon')}>
             <span class="pic">{@render art(w)}</span>
             <span class="iname">{own(w.id) ? w.name : '???'}</span>
             {#if own(w.id) > 1}<span class="qty">×{own(w.id)}</span>{/if}
@@ -188,7 +241,7 @@
 {#if win}
   {@const w = win.w}
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-  <div class="veil" style:--c={RCOLOR[w.rarity]} onclick={() => (win = null)}>
+  <div class="veil" style:--c={RCOLOR[w.rarity]} onclick={done}>
     <div class="show r{w.rarity}" onclick={(e) => e.stopPropagation()}>
       <div class="rays" aria-hidden="true"></div>
       <div class="hero">{@render art(w)}</div>
@@ -197,19 +250,22 @@
       <h2>{w.name}</h2>
       <p class="mono have">×{own(w.id)} · <CardIcon name="shard" size={13} /> {wvalue(w)}</p>
       <div class="acts">
-        <button class="btn primary" disabled={wallet.balance < box.price} onclick={again}>{L('Noch eine', 'One more')} <span class="cprice">{fmt(box.price)}</span></button>
-        <button class="btn" onclick={() => { win = null; tab = 'coll'; }}>{L('Zur Sammlung', 'To collection')}</button>
-        <button class="btn ghost" onclick={() => (win = null)}>{L('Fertig', 'Done')}</button>
+        <button class="btn primary" disabled={!keys(box.id) && wallet.balance < box.price} onclick={again}>
+          <CardIcon name="key" size={16} />{keys(box.id) ? L(`Nächste aufschliessen (×${keys(box.id)})`, `Unlock next (×${keys(box.id)})`) : L('Schlüssel kaufen und öffnen', 'Buy key and open')}
+          {#if !keys(box.id)}<span class="cprice">{fmt(box.price)}</span>{/if}
+        </button>
+        <a class="btn" href="#/arsenal" onclick={done}>{L('Zum Arsenal', 'To arsenal')}</a>
+        <button class="btn ghost" onclick={done}>{L('Fertig', 'Done')}</button>
       </div>
     </div>
   </div>
 {/if}
 
-{#if pick}
-  {@const w = pick}
+{#if sel}
+  {@const w = sel}
   {@const n = own(w.id)}
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-  <div class="veil" style:--c={RCOLOR[w.rarity]} onclick={() => (pick = null)}>
+  <div class="veil" style:--c={RCOLOR[w.rarity]} onclick={() => (sel = null)}>
     <div class="show" class:miss={!n} onclick={(e) => e.stopPropagation()}>
       <div class="hero">{@render art(w)}</div>
       <p class="eyebrow">{L(...RNAME[w.rarity])}</p>
@@ -218,7 +274,7 @@
       <div class="acts">
         {#if n > 1}<button class="btn" disabled={busy} onclick={() => run(() => disenchantWeapon(w.id, 1))}>{L('Zerlegen', 'Break down')} <span class="cprice dust">+{wvalue(w)} <CardIcon name="shard" size={14} /></span></button>{/if}
         <button class="btn primary" disabled={busy || dust < wvalue(w) * 8} onclick={() => run(() => craftWeapon(w.id))}>{L('Herstellen', 'Craft')} <span class="cprice">{wvalue(w) * 8} <CardIcon name="shard" size={14} /></span></button>
-        <button class="btn ghost" onclick={() => (pick = null)}>{L('Schliessen', 'Close')}</button>
+        <button class="btn ghost" onclick={() => (sel = null)}>{L('Schliessen', 'Close')}</button>
       </div>
     </div>
   </div>
@@ -230,44 +286,80 @@
   .empty { margin-top: 18px; display: grid; justify-items: center; gap: 8px; color: var(--muted); text-align: center; }
   .btn { display: inline-flex; align-items: center; gap: 8px; }
   .dust { color: var(--c-d); }
+  .hint { margin: 8px 0 0; color: rgba(255,255,255,.6); font-size: .82rem; }
 
-  .crates { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 18px; }
-  .crate { display: grid; gap: 6px; justify-items: start; padding: 10px 12px 12px; border-radius: 16px; border: 1px solid var(--line-2); background: var(--bg-2); color: var(--text); font: inherit; text-align: left; cursor: pointer; transition: transform .3s var(--spring-snappy), border-color .2s var(--ease-snap), background-color .2s var(--ease-snap); }
-  .crate.on { border-color: var(--c); background: color-mix(in srgb, var(--c) 14%, var(--bg-2)); }
-  .crate:active:not(:disabled) { transform: scale(.97); }
-  .crate:disabled:not(.on) { opacity: .5; }
-  .thumb { width: 100%; aspect-ratio: 8 / 3; border-radius: 10px; display: grid; place-items: center; background: linear-gradient(180deg, #1d1f2c, color-mix(in srgb, var(--c) 35%, #1d1f2c)); box-shadow: inset 0 -2px 0 var(--c); overflow: hidden; }
-  .thumb img { width: 92%; height: 92%; object-fit: contain; transition: transform .5s var(--spring-snappy); }
-  .cn { font-weight: 650; font-size: .9rem; display: flex; gap: 8px; align-items: baseline; }
-  .cn small { color: var(--muted); font-size: .72rem; }
-  @media (hover: hover) { .crate:hover:not(:disabled) { transform: translateY(-3px); } .crate:hover .thumb img { transform: scale(1.06) rotate(-2deg); } .tile:hover { transform: translateY(-4px); } }
+  /* workbench */
+  .bench { position: relative; margin-top: 18px; padding: clamp(14px, 2.4vw, 26px); border-radius: 24px; overflow: hidden; color: #f4f2ee;
+    background: linear-gradient(180deg, #11131c 0%, #181b26 58%, #20232f 58.2%, #13151d 100%); box-shadow: inset 0 0 0 1px rgba(255,255,255,.06), 0 30px 60px -34px rgba(0,0,0,.7); }
+  .glow { position: absolute; left: 50%; top: 0; width: 120%; height: 80%; translate: -50% -10%; pointer-events: none; background: radial-gradient(ellipse at 50% 50%, color-mix(in srgb, var(--c) 30%, transparent), transparent 60%); transition: background .6s var(--ease-snap); }
+  .row { position: relative; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; align-items: end; }
+  .crate { position: relative; display: grid; justify-items: center; gap: 4px; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; opacity: .5; filter: saturate(.55) brightness(.8); transform: scale(.86); transform-origin: 50% 90%; transition: transform .6s var(--spring-snappy), opacity .4s var(--ease-snap), filter .4s var(--ease-snap); }
+  .crate.on { opacity: 1; filter: none; transform: scale(1.06); z-index: 1; }
+  .crate:disabled { cursor: default; }
+  .img { position: relative; width: 100%; aspect-ratio: 3 / 2; }
+  .img img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; transition: opacity .35s var(--ease-snap), transform .5s var(--spring-snappy); }
+  .op { opacity: 0; }
+  .op.shown { opacity: 1; }
+  .cl.gone { opacity: 0; }
+  .crate.on .img { filter: drop-shadow(0 18px 30px color-mix(in srgb, var(--c) 35%, transparent)); }
+  .crate.shake .img { animation: shake .65s var(--ease-snap); }
+  @keyframes shake { 15% { transform: rotate(-2.5deg) translateY(-2px); } 30% { transform: rotate(2.5deg); } 45% { transform: rotate(-2deg) translateY(-3px); } 60% { transform: rotate(1.5deg); } 75% { transform: rotate(-1deg); } 90% { transform: scale(1.02); } }
+  .burst { position: absolute; left: 50%; top: 38%; width: 70%; aspect-ratio: 1; translate: -50% -50%; border-radius: 50%; pointer-events: none; background: radial-gradient(circle, color-mix(in srgb, var(--c) 85%, #fff) 0%, transparent 60%); mix-blend-mode: screen; animation: burst .9s var(--ease-snap) both; }
+  @keyframes burst { from { opacity: 0; transform: scale(.3); } 30% { opacity: 1; } to { opacity: 0; transform: scale(1.5); } }
+  .plate { display: grid; justify-items: center; gap: 1px; padding: 5px 12px 6px; border-radius: 10px; background: rgba(10,11,16,.6); border: 1px solid rgba(255,255,255,.08); text-align: center; }
+  .crate.on .plate { border-color: color-mix(in srgb, var(--c) 60%, transparent); }
+  .plate b { font-size: .92rem; letter-spacing: -.01em; }
+  .plate small { display: inline-flex; align-items: center; gap: 3px; font-size: .72rem; opacity: .75; }
+  @media (hover: hover) { .crate:not(.on):not(:disabled):hover { opacity: .8; filter: saturate(.85); transform: scale(.9) translateY(-4px); } .crate.on:not(:disabled):hover .cl { transform: translateY(-4px); } }
 
-  .stage { display: grid; gap: 14px; margin-top: 14px; padding: clamp(14px, 2.4vw, 24px); border-radius: 22px; background: radial-gradient(ellipse at 50% 0%, #22243a, #0e0f18 75%); color: #f4f2ee; }
-  .window { position: relative; overflow: hidden; border-radius: 16px; background: #0b0c12; box-shadow: inset 0 0 0 1px rgba(255,255,255,.08); padding: 12px 0; }
+  .window { position: relative; overflow: hidden; margin-top: 16px; border-radius: 16px; background: #0b0c12; box-shadow: inset 0 0 0 1px rgba(255,255,255,.08); padding: 12px 0; animation: drop .5s var(--spring-snappy) both; }
+  @keyframes drop { from { opacity: 0; transform: translateY(-10px) scale(.98); } }
   .strip { display: flex; gap: 8px; will-change: transform; transition: filter .4s var(--ease-snap); }
   .strip.fast { filter: blur(2px); }
   .item { flex: 0 0 132px; height: 132px; border-radius: 12px; display: grid; justify-items: center; align-content: center; gap: 6px; background: linear-gradient(180deg, #1d1f2c, color-mix(in srgb, var(--c) 28%, #1d1f2c)); box-shadow: inset 0 -4px 0 var(--c); }
   .item .pic { width: 100%; padding: 0 6px; aspect-ratio: 8 / 5; }
   .pic img { width: 100%; height: 100%; object-fit: contain; display: block; pointer-events: none; }
-  .iname { font-size: .74rem; color: inherit; opacity: .78; text-align: center; }
+  .iname { font-size: .74rem; opacity: .78; text-align: center; }
   .item.won { animation: glow 1.2s var(--ease-snap) both; }
   @keyframes glow { 40% { box-shadow: inset 0 -132px 0 color-mix(in srgb, var(--c) 30%, transparent), 0 0 40px 6px var(--c); } 100% { box-shadow: inset 0 -4px 0 var(--c), 0 0 24px 2px var(--c); } }
   .marker { position: absolute; left: 50%; top: 0; bottom: 0; width: 3px; margin-left: -1.5px; background: #f2c046; box-shadow: 0 0 14px #f2c046; }
   .fade { position: absolute; top: 0; bottom: 0; width: 16%; pointer-events: none; }
   .fade.l { left: 0; background: linear-gradient(90deg, #0b0c12, transparent); }
   .fade.r { right: 0; background: linear-gradient(-90deg, #0b0c12, transparent); }
-  .bar { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
-  .go { min-height: 52px; flex: 1 1 260px; justify-content: center; font-size: 1rem; }
+
+  .deck { position: relative; margin-top: 16px; display: grid; gap: 12px; }
+  .steps { display: flex; gap: 6px; margin: 0; padding: 0; list-style: none; font-size: .78rem; color: rgba(255,255,255,.5); }
+  .steps li { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px 4px 4px; border-radius: 999px; background: rgba(255,255,255,.04); transition: color .3s var(--ease-snap), background-color .3s var(--ease-snap); }
+  .steps li + li::before { content: ''; width: 14px; height: 1px; background: currentColor; opacity: .4; margin: 0 4px 0 -2px; order: -1; }
+  .steps span { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: .7rem; background: rgba(255,255,255,.08); }
+  .steps .ok { color: rgba(255,255,255,.75); }
+  .steps .ok span { background: #34c77b; color: #06150d; }
+  .steps .now { color: #fff; background: color-mix(in srgb, var(--c) 22%, transparent); }
+  .steps .now span { background: var(--c); color: #111; }
+  .acts { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .go { min-height: 54px; flex: 1 1 260px; justify-content: center; font-size: 1.02rem; }
+  .kc { padding: 2px 8px; border-radius: 999px; background: rgba(0,0,0,.2); font-size: .8rem; }
+  .more { min-height: 54px; }
   .switch { display: inline-flex; gap: 8px; align-items: center; font-size: .85rem; opacity: .8; }
-  .odds { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: .78rem; color: rgba(255,255,255,.7); }
+
+  .oddsd { margin-top: 14px; border: 1px solid var(--line); border-radius: 16px; padding: 0 14px; background: var(--surface); }
+  .oddsd summary { display: flex; align-items: center; gap: 8px; cursor: pointer; list-style: none; padding: 13px 2px; font-size: .86rem; font-weight: 600; color: var(--muted); }
+  .oddsd summary::-webkit-details-marker { display: none; }
+  .chev { margin-left: auto; width: 8px; height: 8px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(45deg); transition: transform .3s var(--spring-snappy); }
+  .oddsd[open] .chev { transform: rotate(-135deg); }
+  .oddsd[open] > :not(summary) { animation: fadeup .3s var(--ease-snap) both; }
+  .oddsd .grid { margin: 14px 0 16px; }
+  @keyframes fadeup { from { opacity: 0; transform: translateY(4px); } }
+  @media (hover: hover) { .oddsd summary:hover { color: var(--text); } }
+  .odds { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: .8rem; color: var(--muted); }
   .odds span { display: inline-flex; align-items: center; gap: 6px; }
   .odds i { width: 9px; height: 9px; border-radius: 3px; background: var(--c); }
-  .odds b { color: #fff; font-weight: 600; }
-  .pity { flex-basis: 100%; color: #f2c046; }
+  .odds b { color: var(--text); font-weight: 600; }
+  .pity { flex-basis: 100%; color: var(--accent); }
 
   .chead { margin-top: 26px; }
-  .chead.set > .ico { color: var(--c); }
-  .chead .sub { display: inline-flex; align-items: center; gap: 4px; }
+  .chead.set > .ico { overflow: hidden; padding: 2px; }
+  .chead.set > .ico img { width: 100%; height: 100%; object-fit: contain; }
   .grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; }
   @media (max-width: 760px) { .grid { grid-template-columns: repeat(4, 1fr); } }
   .tile { position: relative; display: grid; justify-items: center; gap: 4px; padding: 10px 8px; border-radius: 14px; border: 0; color: var(--text); font: inherit; background: var(--bg-2); box-shadow: inset 0 0 0 1px var(--line), inset 0 -3px 0 var(--c); transition: transform .3s var(--spring-snappy); }
@@ -276,8 +368,9 @@
   .tile .pic { width: 100%; aspect-ratio: 8 / 5; }
   .tile.miss .pic img { filter: brightness(0) contrast(.5); opacity: .28; }
   .tile.miss .iname { opacity: .45; }
-  .meta { font-size: .68rem; color: var(--muted); }
+  .meta { display: inline-flex; align-items: center; gap: 3px; font-size: .68rem; color: var(--muted); }
   .qty { position: absolute; top: -6px; right: -6px; background: var(--accent); color: var(--accent-ink); font-size: .74rem; font-weight: 700; padding: 2px 8px; border-radius: 999px; }
+  @media (hover: hover) { button.tile:hover { transform: translateY(-4px); } }
 
   .head { margin-top: 18px; display: flex; gap: 20px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
   .prog { flex: 1 1 240px; }
@@ -290,7 +383,7 @@
 
   .veil { position: fixed; inset: 0; z-index: 200; display: grid; place-items: center; padding: 16px; background: radial-gradient(circle at 50% 42%, color-mix(in srgb, var(--c) 26%, rgba(6,7,12,.9)), rgba(6,7,12,.94) 60%); backdrop-filter: blur(8px); animation: fade .25s var(--ease-snap) both; }
   @keyframes fade { from { opacity: 0; } }
-  .show { position: relative; display: grid; justify-items: center; gap: 6px; color: #f4f2ee; text-align: center; width: min(520px, 100%); }
+  .show { position: relative; display: grid; justify-items: center; gap: 6px; color: #f4f2ee; text-align: center; width: min(560px, 100%); }
   .hero { position: relative; width: min(420px, 86vw); aspect-ratio: 8 / 5; animation: land .7s var(--spring-snappy) both; filter: drop-shadow(0 18px 40px color-mix(in srgb, var(--c) 60%, transparent)); }
   .hero img { width: 100%; height: 100%; object-fit: contain; }
   .show.miss .hero img { filter: brightness(0); opacity: .35; }
@@ -305,21 +398,28 @@
   @keyframes up { from { opacity: 0; transform: translateY(10px); } }
   .new { position: absolute; top: 4px; right: 8%; padding: 4px 12px; border-radius: 999px; background: #f2c046; color: #1a1400; font-weight: 800; font-size: .8rem; letter-spacing: .06em; text-transform: uppercase; animation: pop .5s .35s var(--spring-snappy) both; }
   @keyframes pop { from { opacity: 0; transform: scale(.4); } }
-  .acts { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-top: 14px; animation: up .5s .34s var(--spring-snappy) both; }
+  .show .acts { justify-content: center; margin-top: 14px; animation: up .5s .34s var(--spring-snappy) both; }
+  .show .acts .btn { text-decoration: none; }
 
   @media (max-width: 560px) {
-    .crates { gap: 6px; }
-    .crate { padding: 7px; }
-    .cn { font-size: .76rem; flex-direction: column; gap: 0; }
-    .crate .cprice { font-size: .76rem; }
+    /* phones: a swipeable shelf, the chosen crate large in the middle */
+    .row { display: flex; gap: 0; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; margin-inline: -14px; padding-inline: 14%; }
+    .row::-webkit-scrollbar { display: none; }
+    .crate { flex: 0 0 72%; scroll-snap-align: center; }
+    .plate { padding: 4px 6px; }
+    .plate b { font-size: .74rem; }
+    .plate small { font-size: .64rem; }
+    .steps li { padding-right: 6px; font-size: .7rem; }
+    .steps li + li::before { width: 6px; }
     .item { flex-basis: 132px; }
     .grid { grid-template-columns: repeat(3, 1fr); gap: 8px; }
     .side { justify-items: stretch; width: 100%; }
-    .acts .btn { flex: 1 1 40%; justify-content: center; }
+    .show .acts .btn { flex: 1 1 40%; justify-content: center; }
   }
   @media (prefers-reduced-motion: reduce) {
-    .crate, .tile, .thumb img { transition: none; }
-    .hero, .show .eyebrow, .show h2, .show .have, .new, .acts { animation: fade .25s both; }
+    .crate, .tile, .img img { transition: opacity .2s; }
+    .crate.shake .img, .burst { animation: none; }
+    .hero, .show .eyebrow, .show h2, .show .have, .new, .show .acts, .window { animation: fade .25s both; }
     .rays { display: none; }
   }
 </style>

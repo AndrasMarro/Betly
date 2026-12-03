@@ -7,6 +7,7 @@
     market: () => import('./Market.svelte'),
     lucky: () => import('./Lucky.svelte'),
     armory: () => import('./Armory.svelte'),
+    arsenal: () => import('./Armory.svelte'),
     shop: () => import('./Shop.svelte'),
     'cards-guide': () => import('./CardGuide.svelte'),
   };
@@ -45,7 +46,8 @@
     trades: ['Karten mit Freunden tauschen', 'Trade cards with friends'],
     market: ['Täglich neue seltene Waren', 'New rare goods every day'],
     lucky: ['Eine von fünf Karten ziehen', 'Pick one of five cards'],
-    armory: ['Waffen-Kisten öffnen und sammeln', 'Open and collect weapon crates'],
+    armory: ['Kiste wählen, Schlüssel kaufen, aufschliessen', 'Pick a crate, buy a key, unlock it'],
+    arsenal: ['Deine Waffen, zerlegen und herstellen', 'Your weapons, break down and craft'],
     shop: ['Themes, Kartenrücken, Titel, Rahmen', 'Themes, card backs, titles, frames'],
     'cards-guide': ['So funktionieren Karten', 'How cards work'],
   };
@@ -65,7 +67,7 @@
 <section class="wrap shell">
   <header class="head" bind:this={headEl}>
     <div class="ttl">
-      <h1>{L('Karten', 'Cards')}<span class="beta">Beta</span></h1>
+      <h1>{L('Tresor', 'Vault')}<span class="beta">Beta</span></h1>
       {#key page + settings.lang}<p class="sub">{L(SUB[page]?.[0] ?? '', SUB[page]?.[1] ?? '')}</p>{/key}
     </div>
     <SupplyBar />
