@@ -1,13 +1,35 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import { settings } from '../lib/state.svelte';
   import { account } from '../lib/account.svelte';
-  import { achievements, claimable, loadAchievements } from '../lib/achievements.svelte';
+  import { achievements, claimable, claimAchievement, loadAchievements } from '../lib/achievements.svelte';
+  import { say } from '../lib/ranks.svelte';
   import { byId, gameName } from '../lib/games';
   import AchievementRow from '../components/AchievementRow.svelte';
+  import PackOpening from '../components/PackOpening.svelte';
+  import TankIcon from '../components/TankIcon.svelte';
 
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
   let filter = $state<'all' | 'claim' | 'open'>('all');
   $effect(() => { if (account.user) loadAchievements(); });
+
+  // claim all: one after another; cards queue up for the pack modal
+  let claiming = $state(false), alive = true, packs = $state<string[]>([]), fails = $state<string[]>([]);
+  onDestroy(() => (alive = false));
+  async function claimAll() {
+    if (claiming) return;
+    claiming = true; fails = [];
+    for (const a of achievements.list.filter((x) => x.done && !x.claimed)) {
+      if (!alive) break;
+      const err = await claimAchievement(a.id);
+      if (!alive) break;
+      if (err) { fails.push(`${settings.lang === 'de' ? a.name_de : a.name_en}: ${err}`); continue; }
+      const id = a.hidden_card ? achievements.list.find((x) => x.id === a.id)?.card_id : null;
+      if (id) packs.push(id);
+    }
+    claiming = false;
+    if (fails.length) say(fails[0] + (fails.length > 1 ? ` (+${fails.length - 1})` : ''));
+  }
 
   const total = $derived(achievements.list.length);
   const done = $derived(achievements.list.filter((a) => a.done).length);
@@ -17,8 +39,10 @@
     return [...m].map(([id, all]) => ({
       id, all, fresh: all.every((a) => a.progress === 0),
       shown: all.filter((a) => filter === 'all' || (filter === 'claim' ? a.done && !a.claimed : !a.claimed)).sort((x, y) => x.tier - y.tier),
+      doneN: all.filter((a) => a.done).length, hot: all.some((a) => a.done && !a.claimed),
     })).filter((g) => g.shown.length);
   });
+  const sections = $derived((['classic', 'arcade'] as const).map((cat) => ({ cat, items: groups.filter((g) => (byId(g.id)?.cat ?? 'arcade') === cat) })).filter((s) => s.items.length));
 </script>
 
 {#if !account.user}
@@ -35,25 +59,31 @@
       <b class="mono">{done} / {total}</b><small>{L('erledigt', 'done')}</small>
       <div class="bar" aria-hidden="true"><i style:transform="scaleX({done / total})"></i></div>
     </div>
+    {#if claimable()}<button class="btn primary" disabled={claiming} onclick={claimAll}>{claiming ? L('Hole ab …', 'Claiming …') : L(`Alle abholen (${claimable()})`, `Claim all (${claimable()})`)}</button>{/if}
     <div class="seg" role="group" aria-label={L('Filter', 'Filter')}>
       {#each [['all', 'Alle', 'All'], ['claim', 'Abholbar', 'Claimable'], ['open', 'Offen', 'Open']] as [id, de, en]}
         <button class:on={filter === id} aria-pressed={filter === id} onclick={() => (filter = id as typeof filter)}>{L(de, en)}{#if id === 'claim' && claimable()} <span class="mk">{claimable()}</span>{/if}</button>
       {/each}
     </div>
   </div>
-  {#each groups as g (g.id)}
-    {@const game = byId(g.id)}
-    <section class="grp">
-      <header>
-        <h2>{game ? gameName(game) : g.id}</h2>
-        {#if g.fresh}<span class="new">{L('Noch nicht gespielt – probier es aus', 'Not played yet – give it a try')}</span>{/if}
-        {#if game?.live}<a class="btn sm" href="#/{g.id}">{L('Spielen', 'Play')}</a>{/if}
-      </header>
-      <div class="list">{#each g.shown as a (a.id)}<AchievementRow {a} />{/each}</div>
-    </section>
+  {#if fails.length}<ul class="fails">{#each fails as f}<li>{f}</li>{/each}</ul>{/if}
+  {#each sections as sec (sec.cat)}
+    <h2 class="cat">{sec.cat === 'classic' ? 'Classic' : 'Arcade'}</h2>
+    {#each sec.items as g (g.id)}
+      {@const game = byId(g.id)}
+      <section class="grp">
+        <header>
+          <h3>{game ? gameName(game) : g.id}</h3>
+          <span class="new" class:hot={g.hot}>{L(`${g.doneN}/${g.all.length} geschafft`, `${g.doneN}/${g.all.length} done`)}</span>
+          {#if game?.live}<a class="go" href="#/{g.id}" title={L('Spielen', 'Play')} aria-label={L('Spielen', 'Play')}><TankIcon name="arrow-right" size={18} /></a>{/if}
+        </header>
+        <div class="list">{#each g.shown as a (a.id)}<AchievementRow {a} />{/each}</div>
+      </section>
+    {/each}
   {:else}
     <p class="empty">{L('Hier ist nichts.', 'Nothing here.')}</p>
   {/each}
+  {#if packs.length}{#key packs[0]}<PackOpening drawn={{ cards: [packs[0]], isNew: [true] }} variant="ach" onclose={() => packs.shift()} />{/key}{/if}
 {/if}
 
 <style>
@@ -72,9 +102,15 @@
   .mk { background: var(--accent); color: var(--accent-ink); font-size: .72rem; font-weight: 700; padding: 1px 7px; border-radius: 999px; }
   .grp { margin-bottom: 22px; }
   .grp header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 8px; }
-  .grp h2 { margin: 0; font-size: 1.15rem; margin-right: auto; }
+  .cat { margin: 22px 0 10px; font-size: 1.4rem; }
+  .fails { margin: 0 0 12px; padding-left: 18px; color: var(--danger, #ff6b6b); font-size: .85rem; }
+  .grp h3 { margin: 0; font-size: 1.15rem; margin-right: auto; }
+  .new.hot { background: color-mix(in srgb, var(--accent) 30%, transparent); border-color: var(--accent); font-weight: 600; }
+  .go { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--line-2); background: var(--surface-2); color: var(--text); transition: transform .3s var(--spring-snappy), border-color .2s var(--ease-snap); }
+  .go:active { transform: scale(.92); }
+  @media (hover: hover) { .go:hover { border-color: var(--accent); color: var(--accent); } }
   .new { font-size: .8rem; padding: 3px 10px; border-radius: 999px; color: var(--text); background: color-mix(in srgb, var(--accent) 16%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line)); }
   .list { display: grid; gap: 8px; }
-  @media (max-width: 560px) { .grp h2 { flex: 1 1 100%; } .seg { width: 100%; } .seg button { flex: 1; padding-inline: 6px; } }
+  @media (max-width: 560px) { .grp h3 { flex: 1 1 100%; } .seg { width: 100%; } .seg button { flex: 1; padding-inline: 6px; } }
   @media (prefers-reduced-motion: reduce) { .bar i, .seg button { transition: none; } }
 </style>

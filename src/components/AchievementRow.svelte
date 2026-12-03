@@ -53,7 +53,7 @@
 {#if drawn}<div use:portal style="display:contents"><PackOpening {drawn} variant="ach" onclose={() => (drawn = null)} /></div>{/if}
 
 <style>
-  .row { --m: #c0814a; display: grid; grid-template-columns: 34px 1fr auto auto 86px; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 14px; background: var(--surface-2); border: 1px solid var(--line); }
+  .row { --m: #c0814a; display: grid; grid-template-columns: 34px minmax(0, 1fr) 54px 96px 80px; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 14px; background: var(--surface-2); border: 1px solid var(--line); }
   .t2 { --m: #b8c2cc; } .t3 { --m: #e4ae39; }
   .row.done:not(.got) { border-color: color-mix(in srgb, var(--m) 55%, var(--line)); }
   .medal { color: var(--m); filter: grayscale(.85) opacity(.6); }
@@ -63,8 +63,8 @@
   small { color: var(--muted); font-size: .78rem; }
   .bar { height: 5px; border-radius: 3px; background: var(--line); overflow: hidden; margin-top: 3px; }
   .bar i { display: block; height: 100%; width: 100%; background: var(--m); transform-origin: 0 0; transition: transform .5s var(--ease-snap); }
-  .num { font-size: .78rem; color: var(--muted); }
-  .rw { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: end; }
+  .num { font-size: .78rem; color: var(--muted); text-align: right; white-space: nowrap; }
+  .rw { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
   .pz { display: inline-flex; align-items: center; gap: 4px; color: #a78bfa; }
   .pz.k-energy { color: #ffd24a; } .pz.k-tokens { color: #2fd3a6; }
   .hc { display: inline-grid; place-items: center; width: 18px; height: 24px; margin-left: 4px; border-radius: 4px; font: 800 .75rem/1 system-ui, sans-serif; font-style: normal; color: #ffc933; border: 1px dashed #ffc93399; background: repeating-linear-gradient(-45deg, #0000 0 4px, #ffffff10 4px 8px); }
@@ -73,7 +73,7 @@
   .act { display: flex; justify-content: flex-end; }
   .ok { color: var(--accent); display: grid; }
   @media (max-width: 560px) {
-    .row { grid-template-columns: 30px 1fr auto; gap: 8px 10px; }
+    .row { grid-template-columns: 30px minmax(0, 1fr) 96px; gap: 8px 10px; }
     .num { display: none; }
     .act { grid-column: 2 / 4; justify-content: flex-start; }
     .act:empty { display: none; }
