@@ -79,7 +79,7 @@ export function myRank(board: BoardId, period: Period | string): Promise<{ rank:
 }
 
 // ---- friends, week archive, reports, admin ----
-export type Friend = { id: string; uid: string; name: string; code?: string | null; guest: boolean; title: string | null; frame?: string | null; avatar?: string | null; photo?: string | null; state: 'friend' | 'incoming' | 'outgoing' };
+export type Friend = { id: string; uid: string; name: string; code?: string | null; guest: boolean; title: string | null; frame?: string | null; avatar?: string | null; photo?: string | null; upload?: string | null; online?: boolean; state: 'friend' | 'incoming' | 'outgoing' };
 export type Report = { id: string; created_at: string; reason: string; reporter_name: string; target: string; target_name: string; target_banned: boolean };
 
 /** One toast line for pages that have no place of their own for it; App.svelte shows it. */
@@ -110,7 +110,7 @@ export async function myFriends(): Promise<Friend[] | null> { const r = await ca
 /** The friend list shared by the account dialog (tab count) and Friends.svelte. */
 export const friendList = $state({ list: null as Friend[] | null });
 export async function loadFriends() { const l = await myFriends(); if (l) friendList.list = l; }
-export type FriendProfile = { uid: string; name: string; code: string; title: string | null; frame: string | null; avatar: string | null; photo: string | null; since: string; kinds: number; cards: number };
+export type FriendProfile = { uid: string; name: string; code: string; title: string | null; frame: string | null; avatar: string | null; photo: string | null; upload: string | null; online: boolean; since: string; kinds: number; cards: number; show_cards: string[]; show_weapons: string[] };
 /** A friend's profile head; null with the error code in `err` ('friend' = not (any more) a friend). */
 export async function friendProfile(uid: string): Promise<{ p: FriendProfile } | { err: string }> {
   const r = await call<FriendProfile[]>('friend_profile', { p_friend: uid }, true);

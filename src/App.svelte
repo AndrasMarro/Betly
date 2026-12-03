@@ -153,7 +153,7 @@
       </button>
       <button class="btn icon ghost acct" onclick={() => (ui.account = true)} aria-label={t('acc.title')} title={ui.signedIn ? account.user?.email : t('acc.google')}>
         {#if account.user && !account.user.guest}
-          <Avatar avatar={account.user.avatarCard} google={account.user.avatar} name={settings.name || account.user.name || '?'} size={30} />
+          <Avatar avatar={account.user.avatarCard} upload={account.user.upload} google={account.user.picReady ? account.user.avatar : null} name={settings.name || account.user.name || '?'} size={30} />
         {:else}
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="8" r="4" /><path d="M4 21a8 8 0 0 1 16 0" /></svg>
         {/if}

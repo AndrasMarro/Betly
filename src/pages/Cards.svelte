@@ -8,6 +8,7 @@
     lucky: () => import('./Lucky.svelte'),
     armory: () => import('./Armory.svelte'),
     arsenal: () => import('./Armory.svelte'),
+    showroom: () => import('./Showroom.svelte'),
     shop: () => import('./Shop.svelte'),
     'cards-guide': () => import('./CardGuide.svelte'),
   };
@@ -49,6 +50,7 @@
     lucky: ['Jeden Tag vier Angebote, je eine von fünf Karten ziehen', 'Four offers a day, pick one of five cards each'],
     armory: ['Kiste wählen, Schlüssel kaufen, aufschliessen', 'Pick a crate, buy a key, unlock it'],
     arsenal: ['Deine Waffen, zerlegen und herstellen', 'Your weapons, break down and craft'],
+    showroom: ['Deine Stücke gross ansehen', 'View your pieces up close'],
     shop: ['Themes, Kartenrücken, Titel, Rahmen', 'Themes, card backs, titles, frames'],
     'cards-guide': ['So funktionieren Karten', 'How cards work'],
   };

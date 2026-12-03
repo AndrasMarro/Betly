@@ -14,7 +14,15 @@ const META = 'betly-sync'; // { uid, keys: { key: { v: last synced value, t: ser
 const SKIP = new Set(['betly:id', 'betly:sealed']); // leftovers of the old wallet seal
 const NOSYNC = (k: string) => k === 'betly:wallet'; // the balance lives on the server (RPCs in state.svelte.ts), not in saves
 
-export const account = $state({ user: null as null | { id: string; guest: boolean; email?: string; name?: string; avatar?: string; avatarCard?: string | null; frame?: string | null }, busy: false, error: '' });
+export type Me = { id: string; guest: boolean; email?: string; name?: string; avatar?: string; avatarCard?: string | null; upload?: string | null; frame?: string | null; showCards?: string[]; showWeapons?: string[]; picReady?: boolean };
+export const account = $state({ user: null as null | Me, busy: false, error: '' });
+
+// the own picture choice (upload / card / Google) is cached so a reload renders it at once instead of flipping initial -> Google -> choice
+const PIC = 'betly-pic';
+const cachedPic = (id: string) => { try { const c = JSON.parse(localStorage.getItem(PIC) || ''); return c?.id === id ? c : null; } catch { return null; } };
+const cachePic = (u: Me) => { try { localStorage.setItem(PIC, JSON.stringify({ id: u.id, card: u.avatarCard ?? null, upload: u.upload ?? null, frame: u.frame ?? null, sc: u.showCards ?? [], sw: u.showWeapons ?? [] })); } catch {} };
+/** Public URL of an uploaded picture (bucket `avatars`). */
+export const uploadUrl = (path: string) => `${SB_URL}/storage/v1/object/public/avatars/${path}`;
 
 /** A stored session of a real account means this browser is (most likely) signed in, known before supabase-js has loaded. A guest session does not count. */
 export const hasSession = () => {
@@ -34,7 +42,9 @@ export const sb = () =>
       const md = s?.user.user_metadata ?? {};
       const guest = !!s?.user.is_anonymous;
       const keep = account.user?.id === id ? account.user : null; // the profile fields survive token refreshes
-      account.user = s ? { id: s.user.id, guest, email: s.user.email, name: md.full_name ?? md.name, avatar: md.avatar_url ?? md.picture, avatarCard: keep?.avatarCard ?? null, frame: keep?.frame ?? null } : null;
+      const c = s && !guest && !keep ? cachedPic(s.user.id) : null;
+      account.user = s ? { id: s.user.id, guest, email: s.user.email, name: md.full_name ?? md.name, avatar: md.avatar_url ?? md.picture, avatarCard: keep?.avatarCard ?? c?.card ?? null, upload: keep?.upload ?? c?.upload ?? null, frame: keep?.frame ?? c?.frame ?? null, showCards: keep?.showCards ?? c?.sc ?? [], showWeapons: keep?.showWeapons ?? c?.sw ?? [], picReady: !!(keep?.picReady || c) } : null;
+      if (s) setTimeout(ping, 0);
       ui.signedIn = !!s && !guest;
       // a fresh browser still has the random default name: take the first name from Google (the account's saved name wins in pull)
       if (s && !guest && /^Player-\d{4}$/.test(settings.name) && (md.given_name || md.full_name)) settings.name = String(md.given_name || md.full_name).slice(0, 20);
@@ -88,22 +98,75 @@ export async function renameTo(name: string, pay = false): Promise<string | null
     return null;
   } catch { return 'net'; }
 }
-/** The own profile picture (card id) and frame from `profiles`; shown as account.user.avatarCard. */
+/** The own picture choice, frame and showcase from `my_profile`. */
 export async function loadProfile() {
   const u = account.user;
   if (!u || u.guest) return;
-  const { data } = await (await sb()).from('profiles').select('avatar,frame').eq('id', u.id).maybeSingle();
-  if (data && account.user?.id === u.id) { account.user.avatarCard = data.avatar ?? null; account.user.frame = data.frame ?? null; }
+  const { data } = await (await sb()).rpc('my_profile');
+  const r = data?.[0];
+  if (account.user?.id !== u.id) return;
+  if (r) { u.avatarCard = r.avatar ?? null; u.upload = r.upload ?? null; u.frame = r.frame ?? null; u.showCards = r.show_cards ?? []; u.showWeapons = r.show_weapons ?? []; cachePic(u); }
+  u.picReady = true;
 }
+const NET = () => (settings.lang === 'de' ? 'Nicht erreichbar.' : 'Unreachable.');
+const PIC_ERR: Record<string, [string, string]> = {
+  card: ['Diese Karte besitzt du nicht.', 'You do not own this card.'], weapon: ['Diese Waffe besitzt du nicht.', 'You do not own this weapon.'],
+  size: ['Zu viele oder doppelte Einträge.', 'Too many or duplicate entries.'], login: ['Bitte zuerst anmelden.', 'Please sign in first.'],
+  guest: ['Nur mit Google-Konto.', 'Google account only.'], path: ['Bild nicht erlaubt.', 'Picture not allowed.'],
+};
+const picErr = (m: string) => { const e = PIC_ERR[m]; return e ? (settings.lang === 'de' ? e[0] : e[1]) : NET(); };
 /** Sets the profile picture to an owned card (null = Google picture / initial). Returns an error text or null. */
 export async function setAvatar(card: string | null): Promise<string | null> {
   try {
     const { error } = await (await sb()).rpc('set_avatar', { p_card: card });
-    if (error) return error.message === 'card' ? (settings.lang === 'de' ? 'Diese Karte besitzt du nicht.' : 'You do not own this card.') : error.message === 'login' ? (settings.lang === 'de' ? 'Bitte zuerst anmelden.' : 'Please sign in first.') : (settings.lang === 'de' ? 'Nicht erreichbar.' : 'Unreachable.');
-    if (account.user) account.user.avatarCard = card;
+    if (error) return picErr(error.message);
+    const u = account.user, old = u?.upload;
+    if (u) { u.avatarCard = card; u.upload = null; cachePic(u); }
+    if (old) (await sb()).storage.from('avatars').remove([old]).catch(() => {}); // the old own picture is no longer referenced
     return null;
-  } catch { return settings.lang === 'de' ? 'Nicht erreichbar.' : 'Unreachable.'; }
+  } catch { return NET(); }
 }
+/** Crops the picture to a centred square, 256x256 WebP. */
+async function square(file: File): Promise<Blob> {
+  const bmp = await createImageBitmap(file);
+  const n = Math.min(bmp.width, bmp.height), c = document.createElement('canvas');
+  c.width = c.height = 256;
+  c.getContext('2d')!.drawImage(bmp, (bmp.width - n) / 2, (bmp.height - n) / 2, n, n, 0, 0, 256, 256);
+  bmp.close();
+  const b = await new Promise<Blob | null>((ok) => c.toBlob(ok, 'image/webp', 0.85));
+  if (!b || b.type !== 'image/webp') throw new Error('webp');
+  return b;
+}
+/** Uploads an own picture (Google accounts only) and makes it the profile picture. Returns an error text or null. */
+export async function uploadAvatar(file: File): Promise<string | null> {
+  const u = account.user;
+  if (!u || u.guest) return picErr('guest');
+  try {
+    const blob = await square(file);
+    const c = await sb();
+    const path = `${u.id}/${Array.from(crypto.getRandomValues(new Uint8Array(8)), (x) => (x % 36).toString(36)).join('')}.webp`;
+    const up = await c.storage.from('avatars').upload(path, blob, { contentType: 'image/webp', upsert: true });
+    if (up.error) return NET();
+    const { error } = await c.rpc('set_upload', { p_path: path });
+    if (error) { c.storage.from('avatars').remove([path]).catch(() => {}); return picErr(error.message); }
+    const old = u.upload;
+    u.upload = path; u.avatarCard = null; cachePic(u);
+    if (old && old !== path) c.storage.from('avatars').remove([old]).catch(() => {});
+    return null;
+  } catch { return settings.lang === 'de' ? 'Bild konnte nicht verarbeitet werden.' : 'Could not process the picture.'; }
+}
+/** Saves the showcase (up to 4 cards, 3 weapons). Returns an error text or null. */
+export async function saveShowcase(cards: string[], weapons: string[]): Promise<string | null> {
+  try {
+    const { error } = await (await sb()).rpc('set_showcase', { p_cards: cards, p_weapons: weapons });
+    if (error) return picErr(error.message);
+    if (account.user) { account.user.showCards = cards; account.user.showWeapons = weapons; cachePic(account.user); }
+    return null;
+  } catch { return NET(); }
+}
+/** Lifesign for the "online" dot of friends: every 60 s while signed in (guests too) and the tab is visible. */
+function ping() { if (account.user && !document.hidden) sb().then((c) => c.rpc('ping')).catch(() => {}); }
+setInterval(ping, 60_000);
 let walletFor = '';
 
 const fail = (e: unknown) => { account.error = e instanceof Error ? e.message : String(e); };
@@ -173,6 +236,7 @@ export function initAccount() {
 setInterval(() => account.user && push().catch(fail), 5000);
 document.addEventListener('visibilitychange', () => {
   if (!account.user) return;
+  if (!document.hidden) ping();
   (document.hidden ? push() : pull()).catch(fail);
 });
 

@@ -1431,6 +1431,46 @@ async function best(db: PGlite, uid: string, score: number) {
   assert.deepEqual([fp.name, fp.kinds, fp.cards], ['Gamma', 2, 3]); assert.ok(fp.photo);
   await assert.rejects(call(c, `select * from public.friend_profile($1)`, [a]), /friend/); // strangers see nothing
   await assert.rejects(call(null, `select * from public.friend_profile($1)`, [a]), /permission denied/);
+
+  // 018: upload path only in the own folder, card and upload exclude each other, online for friends, showcase only owned
+  await db.exec(readFileSync(new URL('018_profile_plus.sql', dir), 'utf8'));
+  const up = `${a}/abcdef1234.webp`;
+  await assert.rejects(call(a, `select public.set_upload($1)`, [`${b}/abcdef1234.webp`]), /path/);
+  await assert.rejects(call(a, `select public.set_upload('../x.webp')`), /path/);
+  await call(a, `select public.set_avatar('arc-car')`);
+  await call(a, `select public.set_upload($1)`, [up]);
+  let me = (await call(a, `select * from public.my_profile()`)).rows[0] as { avatar: string | null; upload: string | null };
+  assert.deepEqual([me.avatar, me.upload], [null, up]);
+  await call(a, `select public.set_avatar('arc-car')`);
+  me = (await call(a, `select * from public.my_profile()`)).rows[0] as { avatar: string | null; upload: string | null };
+  assert.deepEqual([me.avatar, me.upload], ['arc-car', null]);
+  await call(a, `select public.set_upload($1)`, [up]);
+  const g = await user(db, { anon: true });
+  await assert.rejects(call(g, `select public.set_upload($1)`, [`${g}/abcdef1234.webp`]), /guest/);
+  type Fr = { online: boolean; upload: string | null };
+  assert.equal(((await call(b, `select * from public.my_friends()`)).rows[0] as Fr).online, false);
+  await call(a, `select public.ping()`);
+  const fa = (await call(b, `select * from public.my_friends()`)).rows[0] as Fr;
+  assert.deepEqual([fa.online, fa.upload], [true, up]);
+  await db.query(`update public.profiles set last_seen = now() - interval '5 minutes' where id = $1`, [a]);
+  assert.equal(((await call(b, `select * from public.my_friends()`)).rows[0] as Fr).online, false);
+  await db.query(`insert into public.friends (from_id, to_id, accepted) values ($1, $2, false)`, [c, a]);
+  await call(c, `select public.ping()`);
+  const req = ((await call(a, `select * from public.my_friends()`)).rows as (Fr & { state: string })[]).find((x) => x.state === 'incoming')!;
+  assert.equal(req.online, false); // requests do not reveal online state
+  await assert.rejects(call(a, `select public.set_showcase(array['arc-car','arc-tree','arc-car'], '{}')`), /size/);
+  await assert.rejects(call(a, `select public.set_showcase(array['a','b','c','d','e'], '{}')`), /size/);
+  await assert.rejects(call(a, `select public.set_showcase(array['arc-apple'], '{}')`), /card/);
+  await assert.rejects(call(a, `select public.set_showcase('{}', array['veteran'])`), /weapon/);
+  await db.query(`insert into public.weapon_inv (user_id, weapon_id, qty) values ($1, 'veteran', 1)`, [a]);
+  await call(a, `select public.set_showcase(array['arc-tree','arc-car'], array['veteran'])`);
+  let sh = (await call(b, `select * from public.friend_profile($1)`, [a])).rows[0] as { show_cards: string[]; show_weapons: string[]; online: boolean };
+  assert.deepEqual([sh.show_cards, sh.show_weapons], [['arc-tree', 'arc-car'], ['veteran']]);
+  await db.query(`update public.inventory set qty = 0 where user_id = $1 and card_id = 'arc-tree'`, [a]);
+  sh = (await call(b, `select * from public.friend_profile($1)`, [a])).rows[0] as typeof sh;
+  assert.deepEqual(sh.show_cards, ['arc-car']); // traded away: no longer shown
+  await assert.rejects(call(c, `select * from public.friend_profile($1)`, [a]), /friend/);
+  for (const f of [`ping()`, `set_showcase('{}', '{}')`, `set_upload(null)`, `my_profile()`]) await assert.rejects(call(null, `select * from public.${f}`), /permission denied/, f);
 }
 
 console.log('sql checks passed');

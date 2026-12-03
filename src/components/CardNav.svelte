@@ -27,6 +27,7 @@
     lucky: ['lucky', 'Wonder Pick', 'Wonder Pick', 'Wonder', 'Wonder'],
     armory: ['weapon', 'Kisten öffnen', 'Open crates', 'Kisten', 'Crates'],
     arsenal: ['album', 'Arsenal', 'Arsenal', 'Arsenal', 'Arsenal'],
+    showroom: ['showroom', 'Showroom', 'Showroom', 'Show', 'Show'],
     shop: ['gift', 'Laden', 'Shop', 'Laden', 'Shop'],
     'cards-guide': ['guide', 'Anleitung', 'Guide', 'Hilfe', 'Guide'],
   };
@@ -54,7 +55,7 @@
 <nav class="cn" aria-label={L('Tresor', 'Vault')}>
   <div class="tabs" use:slider={current + side + inbox + settings.lang}>
     <i class="ind" aria-hidden="true"></i>
-    {#each [...SIDES[side], 'shop', 'cards-guide'] as id (id)}
+    {#each [...SIDES[side], 'showroom', 'shop', 'cards-guide'] as id (id)}
       {@const [ico, de, en, sde, sen] = T[id]}
       <a href="#/{id}" class:on={current === id} class:aux={id === 'shop'} aria-current={current === id ? 'page' : undefined}>
         <CardIcon name={ico} size={18} />

@@ -6,7 +6,8 @@
   import Avatar from './Avatar.svelte';
   import CardIcon from './CardIcon.svelte';
   import FriendProfile from './FriendProfile.svelte';
-  import { tick } from 'svelte';
+  import PopMenu from './PopMenu.svelte';
+  import { tick, onMount } from 'svelte';
   let status = $state('');
   let tm: ReturnType<typeof setTimeout>;
   const flash = (m: string) => { status = m; clearTimeout(tm); tm = setTimeout(() => (status = ''), 4000); };
@@ -14,9 +15,10 @@
   let open = $state(false), field = $state<HTMLInputElement>();
   const openAdd = async () => { open = true; await tick(); field?.focus(); };
   const closeAdd = () => { open = false; input = ''; };
-  let input = $state(''), busy = $state(false), menu = $state(''), view = $state<Friend | null>(null);
+  let input = $state(''), busy = $state(false), view = $state<Friend | null>(null);
   const list = $derived(friendList.list);
   loadFriends();
+  onMount(() => { const id = setInterval(() => !document.hidden && loadFriends(), 60_000); return () => clearInterval(id); }); // the online dots
   const MSG: Record<string, [string, string]> = {
     code: ['Code unbekannt', 'Unknown code'], self: ['Das ist dein eigener Code', 'That is your own code'],
     limit: ['Freundesliste voll', 'Friend list full'], login: ['Bitte zuerst anmelden', 'Please sign in first'],
@@ -31,13 +33,11 @@
   }
   async function act(f: () => Promise<string | null>) { const e = await f(); if (e) flash(L('Nicht erreichbar', 'Unreachable')); loadFriends(); }
   const tag = (f: Friend) => (f.code ? `${f.name}#${f.code}` : f.name);
-  const part = (s: Friend['state']) => list?.filter((f) => f.state === s) ?? [];
-  async function copy(f: Friend) { menu = ''; try { await navigator.clipboard.writeText(tag(f)); flash(L('Kopiert', 'Copied')); } catch { flash(tag(f)); } }
-  function remove(f: Friend) { menu = ''; if (confirm(L(`${f.name} als Freund entfernen?`, `Remove ${f.name} as a friend?`))) { if (view?.id === f.id) view = null; act(() => removeFriend(f.id)); } }
+  const part = (s: Friend['state']) => (list?.filter((f) => f.state === s) ?? []).sort((a, b) => Number(!!b.online) - Number(!!a.online)); // online first (stable)
+  async function copy(f: Friend) { try { await navigator.clipboard.writeText(tag(f)); flash(L('Kopiert', 'Copied')); } catch { flash(tag(f)); } }
+  function remove(f: Friend) { if (confirm(L(`${f.name} als Freund entfernen?`, `Remove ${f.name} as a friend?`))) { if (view?.id === f.id) view = null; act(() => removeFriend(f.id)); } }
   const go = () => (ui.account = false);
 </script>
-
-<svelte:window onclick={(e) => { if (menu && !(e.target as Element).closest?.('.mw')) menu = ''; }} onkeydown={(e) => { if (e.key === 'Escape' && menu) { e.stopPropagation(); e.preventDefault(); menu = ''; } }} />
 
 {#if view}
   <FriendProfile friend={view} onback={() => (view = null)} />
@@ -61,9 +61,9 @@
     {#snippet row(f: Friend)}
       <li class:dim={f.state === 'outgoing'} class:req={f.state === 'incoming'}>
         {#snippet body()}
-          <Avatar avatar={f.avatar} google={f.photo} name={f.name} frame={f.frame} size={40} />
+          <Avatar avatar={f.avatar} upload={f.upload} google={f.photo} name={f.name} frame={f.frame} size={40} online={f.state === 'friend' ? !!f.online : null} />
           <span class="nm"><b>{tag(f)}{#if f.guest} 👤{/if}</b>
-            <small>{#if f.state === 'incoming'}{L('möchte dein Freund sein', 'wants to be friends')}{:else if f.state === 'outgoing'}{L('Anfrage gesendet', 'Request sent')}{:else if f.title}{itemName(f.title)}{:else}{L('Freund', 'Friend')}{/if}</small></span>
+            <small>{#if f.state === 'incoming'}{L('möchte dein Freund sein', 'wants to be friends')}{:else if f.state === 'outgoing'}{L('Anfrage gesendet', 'Request sent')}{:else}<span class:on={f.online}>{f.online ? 'Online' : 'Offline'}</span>{#if f.title} · {itemName(f.title)}{/if}{/if}</small></span>
         {/snippet}
         {#if f.state === 'friend'}
           <button class="who" onclick={() => (view = f)} aria-label={L('Profil ansehen', 'View profile')}>{@render body()}</button>
@@ -73,20 +73,15 @@
           <button class="btn icon sm ghost" onclick={() => act(() => removeFriend(f.id))} aria-label={L('Ablehnen', 'Decline')} title={L('Ablehnen', 'Decline')}>×</button>
         {:else if f.state === 'friend'}
           <a class="btn icon sm" href="#/trades?to={f.uid}" onclick={go} aria-label={L('Tauschen', 'Trade')} title={L('Tauschen', 'Trade')}><CardIcon name="trade" size={18} /></a>
-          <span class="mw">
-            <button class="btn icon sm ghost" onclick={() => (menu = menu === f.id ? '' : f.id)} aria-label={L('Mehr', 'More')} aria-expanded={menu === f.id} aria-haspopup="menu">
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" /></svg>
-            </button>
-            {#if menu === f.id}
-              <div class="dd" role="menu">
-                <button role="menuitem" onclick={() => { menu = ''; view = f; }}>{L('Profil ansehen', 'View profile')}</button>
-                <button role="menuitem" onclick={() => copy(f)}>{L('Tag kopieren', 'Copy tag')}</button>
-                <a role="menuitem" href="#/trades?to={f.uid}" onclick={go}>{L('Tauschen', 'Trade')}</a>
-                <hr />
-                <button role="menuitem" class="danger" onclick={() => remove(f)}>{L('Freund entfernen', 'Remove friend')}</button>
-              </div>
-            {/if}
-          </span>
+          <PopMenu label={L('Mehr', 'More')}>
+            {#snippet children(close)}
+              <button role="menuitem" onclick={() => { close(); view = f; }}>{L('Profil ansehen', 'View profile')}</button>
+              <button role="menuitem" onclick={() => { close(); copy(f); }}>{L('Tag kopieren', 'Copy tag')}</button>
+              <a role="menuitem" href="#/trades?to={f.uid}" onclick={() => { close(); go(); }}>{L('Tauschen', 'Trade')}</a>
+              <hr />
+              <button role="menuitem" class="danger" onclick={() => { close(); remove(f); }}>{L('Freund entfernen', 'Remove friend')}</button>
+            {/snippet}
+          </PopMenu>
         {:else}
           <button class="btn icon sm ghost" onclick={() => act(() => removeFriend(f.id))} aria-label={L('Zurücknehmen', 'Withdraw')} title={L('Zurücknehmen', 'Withdraw')}>×</button>
         {/if}
@@ -130,15 +125,13 @@
   .nm b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .nm small { color: var(--muted); font-size: 0.74rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   li.req .nm small { color: var(--accent); }
-  .mw { position: relative; }
-  .dd { position: absolute; right: 0; top: calc(100% + 6px); z-index: 5; min-width: 190px; display: grid; padding: 6px; border-radius: 14px; background: var(--surface); border: 1px solid var(--line-2); box-shadow: 0 18px 40px -12px rgba(0, 0, 0, 0.6); transform-origin: top right; animation: dd 0.22s var(--ease-snap) both; }
-  @keyframes dd { from { opacity: 0; transform: scale(0.96) translateY(-4px); } }
-  .dd button, .dd a { text-align: left; border: 0; background: none; color: var(--text); padding: 0 12px; min-height: 40px; display: flex; align-items: center; border-radius: 10px; font: inherit; font-size: 0.88rem; }
-  .dd hr { border: 0; border-top: 1px solid var(--line-2); margin: 4px 2px; }
-  .dd .danger { color: var(--accent); }
-  @media (hover: hover) { .dd button:hover, .dd a:hover { background: var(--bg-2); } }
+  .nm .on { color: #34d17b; }
+  [role=menuitem] { text-align: left; border: 0; background: none; color: var(--text); padding: 0 12px; min-height: 40px; display: flex; align-items: center; border-radius: 10px; font: inherit; font-size: 0.88rem; }
+  hr { border: 0; border-top: 1px solid var(--line-2); margin: 4px 2px; }
+  .danger { color: var(--accent); }
+  @media (hover: hover) { [role=menuitem]:hover { background: var(--bg-2); } }
   .empty { display: grid; justify-items: center; gap: 4px; text-align: center; padding: 18px 12px; border: 1px dashed var(--line-2); border-radius: 14px; }
   .empty span { font-size: 1.6rem; }
   .empty small { color: var(--muted); max-width: 30ch; }
-  @media (prefers-reduced-motion: reduce) { .fld, .dd { animation: none; } .go, .who { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { .fld { animation: none; } .go, .who { transition: none; } }
 </style>
