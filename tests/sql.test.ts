@@ -620,10 +620,10 @@ async function best(db: PGlite, uid: string, score: number) {
   const open = async (u: string, pack = 'basis', req: string = crypto.randomUUID()) => (await call(u, `select public.open_pack($1, $2) r`, [pack, req])).rows[0] as { r: Res };
   const rar = new Map((await q<{ id: string; rarity: number }>(db, `select id, rarity from public.cards`)).map((c) => [c.id, c.rarity]));
   await db.exec(readFileSync(new URL('009_cards.sql', dir), 'utf8')); // running it twice changes nothing
-  assert.equal(rar.size, 86);
-  assert.equal((await one<{ n: string }>(db, `select count(*)::text n from public.cards`)).n, '86');
+  assert.equal(rar.size, 97); // 86 in series 1 + 11 exclusive (024)
+  assert.equal((await one<{ n: string }>(db, `select count(*)::text n from public.cards where series = 1`)).n, '86');
   // catalogue and packs are public; odds of every slot add up to 1
-  assert.equal((await as(db, null, () => q(db, `select * from public.cards`))).length, 86);
+  assert.equal((await as(db, null, () => q(db, `select * from public.cards`))).length, 97);
   const packs = await as(db, null, () => q<{ id: string; odds: Record<string, number>[] }>(db, `select id, odds from public.packs`));
   assert.equal(packs.length, 2);
   for (const p of packs) { assert.equal(p.odds.length, 5); for (const s of p.odds) assert.ok(Math.abs(Object.values(s).reduce((x, y) => x + y, 0) - 1) < 1e-9); }
@@ -1670,6 +1670,26 @@ async function best(db: PGlite, uid: string, score: number) {
   await assert.rejects(call(b, `select public.craft($1)`, [common]), /dust/);
   await db.query(`update public.dust set amount = 100 where user_id = $1`, [b]);
   assert.equal((await call(b, `select public.craft($1) v`, [common])).rows[0].v, 0);
+}
+
+// ---------- 024 exclusive cards ----------
+{
+  const db = await fresh(true); const a = await user(db);
+  const call = (uid: string | null, sql: string, args: unknown[] = []) => as(db, uid, () => db.query(sql, args));
+  await db.exec(readFileSync(new URL('024_exclusive_cards.sql', dir), 'utf8')); // repeat safe
+  assert.equal((await db.query(`select count(*)::int n from public.cards where series = 2 and rarity = 3`)).rows[0].n, 11);
+  assert.equal((await db.query(`select count(*)::int n from public.achievements where card_id like 'ach-%'`)).rows[0].n, 11);
+  assert.equal((await db.query(`select card_id from public.achievements where id = 'blackjack-rounds-3'`)).rows[0].card_id, 'ach-blackjack');
+  // exclusives cannot be crafted, however many shards; series 1 still can
+  await db.query(`insert into public.dust (user_id, amount) values ($1, 1000000) on conflict (user_id) do update set amount = 1000000`, [a]);
+  await assert.rejects(call(a, `select public.craft('ach-blackjack')`), /card/);
+  assert.equal((await db.query(`select count(*)::int n from public.inventory where user_id = $1`, [a])).rows[0].n, 0);
+  await call(a, `select public.craft('tank-hunter')`);
+  // packs never contain them
+  for (let i = 0; i < 5; i++) {
+    const r = (await call(a, `select public.open_pack('basis', $1) r`, [crypto.randomUUID()]).catch(() => null))?.rows[0] as { r: { cards: string[] } } | undefined;
+    if (r) assert.ok(r.r.cards.every((c) => !c.startsWith('ach-')));
+  }
 }
 
 console.log('sql checks passed');

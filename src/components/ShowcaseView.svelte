@@ -2,7 +2,7 @@
   // Showcase display: cards fanned like a hand, weapons on lit pedestals, click opens a lightbox.
   import { settings } from '../lib/state.svelte';
   import { toCard } from '../lib/cards.svelte';
-  import { CARD_SET_1 } from '../lib/cardSet1';
+  import { ALL_CARDS } from '../lib/cardSet1';
   import { WEAPONS, RCOLOR, RNAME } from '../lib/weapons.svelte';
   import BetlyCard from './BetlyCard.svelte';
 
@@ -11,7 +11,7 @@
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
   const CCOL: Record<string, string> = { common: '#aab3bd', uncommon: '#27bf94', holo: '#5b7cf0', ultra: '#c04cf0', gold: '#e4ae39', variant: '#c04cf0' };
 
-  const cs = $derived(cards.map((id) => CARD_SET_1.find((c) => c.id === id)).filter((c) => !!c));
+  const cs = $derived(cards.map((id) => ALL_CARDS.find((c) => c.id === id)).filter((c) => !!c));
   const ws = $derived(weapons.map((id) => WEAPONS.find((w) => w.id === id)).filter((w) => !!w));
   // lightbox order: cards, then weapons
   const total = $derived(cs.length + ws.length);

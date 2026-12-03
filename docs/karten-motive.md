@@ -130,3 +130,28 @@ Für die Panzer gilt zusätzlich der Panzer-Zusatz. Danach wie immer der Stil-Sa
 | `slot-crown` | echte Juwelenkrone, kein Karton | A crown cut from gold cardboard with folded points, decorated with paper gems and foil scraps held by visible glue dots, sitting on a cushion made of folded red felt and cardboard. |
 | `place-lotto-draw` | Leimflasche mit markenähnlichem Etikett | Colored crumpled-paper balls rolling down a cardboard chute onto a small cardboard stage with a felt curtain. Craft table background with paper scraps and scissors only, no bottles, no packaging, no labels. |
 | `doodle-chain` | 149 KB (Ziel < 60 KB), Motiv zu unruhig | A single loose chain of five ink doodle creatures on a large sheet of paper, each one morphing into the next from left to right, lots of empty white paper around them, calm composition. Export: WebP quality 70, under 60 KB. |
+
+## Phase 10.2: Exklusive Karten pro Spiel (Erfolge)
+
+Je eine exklusive Belohnungskarte pro Spiel (`src/assets/cards/ach-<game>.webp`, 600 × 840 px WebP unter 60 KB). Nicht in Packs, Markt oder Herstellung – nur über die Erfolge des jeweiligen Spiels.
+
+### Top-Spiele (Runde 1)
+
+| id | Spiel | Status | Hinweis / Motiv |
+|---|---|---|---|
+| `ach-blackjack` | Blackjack | fertig (`46 KB`) | Pik-Ass & Bube aus Pappe mit Blechkrone und Blechchips auf grünem Filz (kleine Eck-Indizes `A` / `J`) |
+| `ach-holdem` | Texas Hold'em | fertig (`50.6 KB`) | Zwei gefächerte Königskarten, Blech-Dealer-Button und Chip-Stapel auf dunklem Pokertisch (kleine Eck-Indizes `K` / `Q`) |
+| `ach-roulette` | Roulette | fertig (`48.5 KB`) | Geschichteter Papp- und Messingblech-Roulettekessel mit Stahlkugel auf grünem Filz |
+| `ach-slots` | Slots | fertig (`57.4 KB`) | Vintage-Spielautomat aus Wellpappe und genietetem Blech mit drei Goldstern-Walzen |
+| `ach-rocket` | Rocket | fertig (`49.4 KB`) | Rote Papp-Rakete mit Goldfolien-Abgasstrahl durch Wattewolken vor Sternenpapier |
+| `ach-tanks` | Pappkameraden | fertig (`57.5 KB`) | Sieger-Papppanzer mit Bleistift-Rohren, Musterband und Goldlorbeerkranz *(Hinweis: Sockel trägt «CHAMPION», ggf. bei Bedarf nachbessern)* |
+| `ach-mines` | Minen | fertig (`50.1 KB`) | 5×5-Wellpapp-Raster mit drei aufgeklappten blauen Papier-Diamanten und einer Stachelmine mit roter Filzfahne |
+| `ach-plinko` | Plinko | fertig (`56.7 KB`) | Hochkant-Plinko-Brett aus Wellpappe mit Messingstiften, goldener Blechkugel und beleuchteten Fächern |
+| `ach-derby` | Pferderennen | fertig (`48.3 KB`) | Reiterloses Sieger-Papppferd mit Goldfolien-Kranz am Ziel *(Hinweis: Zielfähnchen tragen «FINISH» und «1», ggf. nachbessern)* |
+| `ach-jass` | Jass | nachbessern (FR-CH) | Vier französisch-schweizerische Papp-Jasskarten (Schaufel ♠, Herz ♥, Ecke ♦, Kreuz ♣, mit Puur/Bauer-Figur) neben Schiefertafel und Kreide auf Holztisch |
+| `ach-durak` | Durak | nachbessern (Motiv) | Verwitterter Papp-Kartenstapel mit aufrechter, bemalter Trumpfkarte (Papp-Narr / Trumpf-Wappen, nicht leer!) unter Blechkrone auf dunklem Holztisch |
+| `ach-tetris` | Tetris | offen (Quota 429) | Bunte geometrische Tetromino-Steine aus Wellpappe und lackiertem Blech in einem offenen Papp-Arcade-Rahmen |
+
+### Nächste Spiele (Runde 2, nach Quota-Reset)
+
+`ach-g2048` (2048), `ach-snake` (Snake), `ach-crossy` (Retro Crossy Run), `ach-minesweeper` (Minesweeper), `ach-memory` (Memory), `ach-words` (Wortjagd), `ach-baccarat` (Baccarat), `ach-threecard` (Three Card Poker), `ach-cases` (Kisten), `ach-dice` (Würfel), `ach-ships` (Schiffe versenken), `ach-slf` (Stadt Land Fluss), `ach-doodle` (Kritzelpost).

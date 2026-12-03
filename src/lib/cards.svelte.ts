@@ -27,6 +27,7 @@ export const toCard = (d: SetCardDef): CardData => ({
   type: d.type,
   rarity: d.rarity,
   no: d.no,
+  series: d.series,
   stats: d.stats && STAT_LABELS[d.group]
     ? STAT_LABELS[d.group]!.map((l, i) => [l[0], l[1], d.stats![i]] as [string, string, number])
     : [],

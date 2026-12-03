@@ -2,7 +2,7 @@
   import { untrack } from 'svelte';
   import { settings } from '../lib/state.svelte';
   import { account, saveShowcase } from '../lib/account.svelte';
-  import { CARD_SET_1, CARD_GROUPS } from '../lib/cardSet1';
+  import { ALL_CARDS, CARD_GROUPS } from '../lib/cardSet1';
   import { collection, loadCollection, toCard } from '../lib/cards.svelte';
   import { armory, loadArmory, WEAPONS, RCOLOR, RNAME, WCASES } from '../lib/weapons.svelte';
   import BetlyCard from '../components/BetlyCard.svelte';
@@ -32,7 +32,7 @@
 
   const items = $derived.by<Item[]>(() => {
     const l: Item[] = kind !== 'weapons'
-      ? CARD_SET_1.filter((d) => (collection.qty[d.id] ?? 0) > 0).map((d) => ({ id: d.id, rank: CRANK[d.rarity], qty: collection.qty[d.id], name: L(d.name[0], d.name[1]), sub: L(CARD_GROUPS[d.group][0], CARD_GROUPS[d.group][1]), rar: d.rarity, no: d.no }))
+      ? ALL_CARDS.filter((d) => (collection.qty[d.id] ?? 0) > 0).map((d) => ({ id: d.id, rank: CRANK[d.rarity], qty: collection.qty[d.id], name: L(d.name[0], d.name[1]), sub: L(CARD_GROUPS[d.group][0], CARD_GROUPS[d.group][1]), rar: d.rarity, no: d.no }))
       : WEAPONS.filter((w) => (armory.qty[w.id] ?? 0) > 0).map((w, i) => ({ id: w.id, rank: w.rarity, qty: armory.qty[w.id], name: w.name, sub: WCASES.find((c) => c.id === w.set)?.name?.[settings.lang === 'de' ? 0 : 1] ?? w.set, rar: '', no: i }));
     return l.sort((a, b) => b.rank - a.rank || a.no - b.no);
   });
@@ -42,7 +42,7 @@
   const names = $derived(kind !== 'weapons' ? CNAME : RNAME);
   const colors = $derived(kind !== 'weapons' ? CCOLOR : RCOLOR);
   const counts = $derived(names.map((_, r) => items.filter((i) => i.rank === r).length));
-  const cardDef = $derived(kind === 'cards' && cur ? CARD_SET_1.find((d) => d.id === cur.id) : undefined);
+  const cardDef = $derived(kind === 'cards' && cur ? ALL_CARDS.find((d) => d.id === cur.id) : undefined);
   const cw = $derived(Math.round(Math.min(340, innerWidth * 0.7)));
   const ww = $derived(Math.round(Math.min(360, innerWidth * 0.66))); // smaller than the 768 px source: stays sharp
 
@@ -69,7 +69,7 @@
   $effect(() => { const u = account.user; if (u?.picReady) { const k = skey(u.showCards ?? [], u.showWeapons ?? []); if (k !== untrack(() => saved)) { sc = [...(u.showCards ?? [])]; sw = [...(u.showWeapons ?? [])]; saved = k; } } });
   const dirty = $derived(skey(sc, sw) !== saved);
   const find = (name: string, s: string) => !s.trim() || name.toLowerCase().includes(s.trim().toLowerCase());
-  const myCards = $derived(CARD_SET_1.filter((c) => (collection.qty[c.id] ?? 0) > 0).sort((a, b) => CRANK[b.rarity] - CRANK[a.rarity] || a.no - b.no).filter((c) => find(c.name.join(' '), sq)));
+  const myCards = $derived(ALL_CARDS.filter((c) => (collection.qty[c.id] ?? 0) > 0).sort((a, b) => CRANK[b.rarity] - CRANK[a.rarity] || a.no - b.no).filter((c) => find(c.name.join(' '), sq)));
   const myWeapons = $derived(WEAPONS.filter((w) => (armory.qty[w.id] ?? 0) > 0).sort((a, b) => b.rarity - a.rarity).filter((w) => find(w.name, sq)));
   function toggle(list: string[], id: string, max: number) { const i = list.indexOf(id); if (i >= 0) list.splice(i, 1); else if (list.length < max) list.push(id); }
   async function saveSc() {
@@ -78,7 +78,7 @@
     sbusy = false;
     if (e) smsg = e; else okMsg = true;
   }
-  const cname = (id: string) => CARD_SET_1.find((c) => c.id === id)?.name[settings.lang === 'de' ? 0 : 1] ?? id;
+  const cname = (id: string) => ALL_CARDS.find((c) => c.id === id)?.name[settings.lang === 'de' ? 0 : 1] ?? id;
   const wname = (id: string) => WEAPONS.find((w) => w.id === id)?.name ?? id;
 </script>
 
@@ -182,7 +182,7 @@
       <div class="strip" bind:this={strip}>
         {#each shown as it (it.id)}
           <button class="th" class:on={cur?.id === it.id} style:--c={colors[it.rank]} data-id={it.id} onclick={() => (sel = it.id)} aria-label={it.name} aria-current={cur?.id === it.id}>
-            {#if kind === 'cards'}<BetlyCard card={toCard(CARD_SET_1.find((d) => d.id === it.id)!)} width={64} strength={0} />
+            {#if kind === 'cards'}<BetlyCard card={toCard(ALL_CARDS.find((d) => d.id === it.id)!)} width={64} strength={0} />
             {:else}<img src={ART[it.id]} alt="" loading="lazy" draggable="false" />{/if}
           </button>
         {/each}

@@ -3,7 +3,7 @@
   import { friendProfile, type Friend, type FriendProfile } from '../lib/ranks.svelte';
   import { friendAlbum, type AlbumRow } from '../lib/trades.svelte';
   import { toCard } from '../lib/cards.svelte';
-  import { CARD_SET_1 } from '../lib/cardSet1';
+  import { CARD_SET_1, ALL_CARDS } from '../lib/cardSet1';
   import { settings, ui } from '../lib/state.svelte';
   import { itemName } from '../lib/shop.svelte';
   import Avatar from './Avatar.svelte';
@@ -21,7 +21,7 @@
   })();
   const RANK = { gold: 0, ultra: 1, holo: 2, uncommon: 3, common: 4 };
   const qty = $derived(Object.fromEntries(album.map((r) => [r.card_id, r.qty])));
-  const cards = $derived(CARD_SET_1.filter((c) => (qty[c.id] ?? 0) > 0).sort((a, b) => RANK[a.rarity] - RANK[b.rarity] || a.no - b.no));
+  const cards = $derived(ALL_CARDS.filter((c) => (qty[c.id] ?? 0) > 0).sort((a, b) => RANK[a.rarity] - RANK[b.rarity] || a.no - b.no));
   const since = $derived(p?.since ? new Date(p.since).toLocaleDateString(settings.lang === 'de' ? 'de-CH' : 'en-GB') : '');
   const shown = $derived(p ?? { name: friend.name, code: friend.code, title: friend.title, frame: friend.frame, avatar: friend.avatar, photo: friend.photo, upload: friend.upload, online: friend.online });
 </script>

@@ -3,7 +3,7 @@
   import { settings } from '../lib/state.svelte';
   import { account, setAvatar, uploadAvatar } from '../lib/account.svelte';
   import { collection, loadCollection } from '../lib/cards.svelte';
-  import { CARD_SET_1 } from '../lib/cardSet1';
+  import { ALL_CARDS } from '../lib/cardSet1';
   import Avatar from './Avatar.svelte';
 
   let { onclose }: { onclose: () => void } = $props();
@@ -14,7 +14,7 @@
   let file = $state<HTMLInputElement>(), q = $state(''), busy = $state(false), pmsg = $state('');
   const ok = $derived(!!account.user && !account.user.guest);
   $effect(() => { if (ok) loadCollection(); });
-  const mine = $derived(CARD_SET_1.filter((c) => (collection.qty[c.id] ?? 0) > 0).sort((a, b) => RANK[a.rarity] - RANK[b.rarity] || a.no - b.no));
+  const mine = $derived(ALL_CARDS.filter((c) => (collection.qty[c.id] ?? 0) > 0).sort((a, b) => RANK[a.rarity] - RANK[b.rarity] || a.no - b.no));
   const shown = $derived(mine.filter((c) => !q.trim() || c.name.join(' ').toLowerCase().includes(q.trim().toLowerCase())));
   async function choose(card: string | null) { pmsg = ''; const e = await setAvatar(card); if (e) pmsg = e; else onclose(); }
   async function onFile(e: Event) {

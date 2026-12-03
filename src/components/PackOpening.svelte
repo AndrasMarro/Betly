@@ -30,7 +30,7 @@
   let tear = $state(0), tearing = $state(false), fall = $state(false), drop = $state(false), opened = $state(false);
   let cur = $state(0);
   let ups = $state<boolean[]>(Array(N).fill(false));
-  let pulse = $state(0), moving = $state(false);
+  let pulse = $state(0), moving = $state(false), building = $state(-1), turning = false;
   let world: HTMLElement | undefined;
   let btn = $state<HTMLButtonElement>();
 
@@ -87,7 +87,8 @@
     pid = null; cancelAnimationFrame(raf); raf = 0;
     const [sx, st] = samples[0], v = (px - sx) / Math.max(1, performance.now() - st); // px per ms
     tear = band((px - x0) / (pw * 0.9));
-    if (tear >= 0.5 || (v > 0.6 && tear > 0.08)) finish();
+    if (Math.abs(px - x0) < 6) { tearing = false; tear = 0; openByButton(); } // plain tap tears it too
+    else if (tear >= 0.5 || (v > 0.6 && tear > 0.08)) finish();
     else { tearing = false; tear = 0; } // springs back (CSS transition)
   }
   function finish() {
@@ -106,8 +107,15 @@
 
   // ---- revealing ----
   function flip() {
-    ups[cur] = true; move();
+    if (turning) return;
     const l = lvl(cur);
+    if (l >= 2 && !still && building < 0) { // rare: glow and shiver first, then turn
+      turning = true; building = cur; sfx('shuffle');
+      later(() => { building = -1; turning = false; flip(); }, 650);
+      return;
+    }
+    turning = true; later(() => (turning = false), still ? 0 : 450);
+    ups[cur] = true; move();
     if (l === 0) sfx('card'); else reveal(l);
     if (drawn.isNew[cur]) later(() => sfx('gem'), 380);
     if (l >= 3) {
@@ -116,14 +124,14 @@
     }
   }
   function advance() {
-    if (phase !== 'stack') return;
+    if (phase !== 'stack' || turning) return;
     if (!ups[cur]) return flip();
     if (cur >= N - 1) return end();
     cur++; move(); sfx('card');
   }
   function end() { ups.fill(true); cur = N; phase = 'end'; move(); }
   function revealAll() {
-    if (phase !== 'stack') return;
+    if (phase !== 'stack' || turning) return;
     const best = Math.max(...drawn.cards.map((_, i) => lvl(i)));
     if (best >= 2) reveal(best); else sfx('shuffle');
     end();
@@ -207,7 +215,7 @@
     {#each drawn.cards as id, i}
       {@const p = place(i)}
       {@const l = lvl(i)}
-      {@const charge = phase === 'stack' && i === 4 && cur === 4 && !ups[4] && l >= 2}
+      {@const charge = building === i || (phase === 'stack' && i === 4 && cur === 4 && !ups[4] && l >= 2)}
       <div class="card {p.k}" class:up={ups[i]} class:moving
         style="transform:{p.tf};z-index:{p.z};opacity:{p.o};--rc:{RC[DEF[id].rarity]};transition-delay:{phase === 'deal' ? i * 70 : 0}ms">
         <div class="flip" class:charge>
@@ -287,14 +295,15 @@
   .card.in { pointer-events: none; }
   .card { perspective: 1200px; }
   .flip { position: relative; width: 100%; height: 100%; transform-style: preserve-3d; }
-  .card.stack.up .flip { animation: lift .8s var(--spring-smooth); }
-  @keyframes lift { 50% { transform: translateZ(70px) scale(1.06) } }
+  .flip { will-change: transform; }
+  .card.stack.up .flip { animation: lift .9s var(--ease-snap); }
+  @keyframes lift { 45% { transform: translateZ(90px) scale(1.08) } }
   /* BetlyCard has its own 3D context: the hidden side is also switched off halfway through the turn */
-  .face { position: absolute; inset: 0; backface-visibility: hidden; transition: transform .8s var(--spring-smooth), visibility 0s .3s; display: block; }
+  .face { position: absolute; inset: 0; backface-visibility: hidden; transition: transform .9s var(--spring-smooth), visibility 0s .35s; display: block; }
   .face.front { transform: rotateY(180deg); visibility: hidden; }
   .card.up .back { transform: rotateY(-180deg); visibility: hidden; }
   .card.up .front { transform: rotateY(0); visibility: visible; }
-  .flip.charge { animation: shiver .15s linear infinite alternate; }
+  .flip.charge { animation: shiver .09s linear infinite alternate; }
   .flip.charge::after { content: ''; position: absolute; inset: 0; border-radius: 4.5% / 3.2%; pointer-events: none; box-shadow: 0 0 36px 8px var(--rc), inset 0 0 30px 2px color-mix(in srgb, var(--rc) 55%, transparent); animation: charge .7s linear infinite alternate; }
   @keyframes shiver { from { transform: translate(-2px, 0) rotate(-.7deg) } to { transform: translate(2px, -1px) rotate(.7deg) } }
   @keyframes charge { from { opacity: .25 } to { opacity: 1 } }

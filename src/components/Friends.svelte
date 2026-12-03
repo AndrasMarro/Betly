@@ -62,7 +62,7 @@
       <li class:dim={f.state === 'outgoing'} class:req={f.state === 'incoming'}>
         {#snippet body()}
           <Avatar avatar={f.avatar} upload={f.upload} google={f.photo} name={f.name} frame={f.frame} size={40} online={f.state === 'friend' ? !!f.online : null} />
-          <span class="nm"><b>{tag(f)}{#if f.guest} 👤{/if}</b>
+          <span class="nm"><b>{f.name}{#if f.code}<span class="cd">#{f.code}</span>{/if}{#if f.guest} 👤{/if}</b>
             <small>{#if f.state === 'incoming'}{L('möchte dein Freund sein', 'wants to be friends')}{:else if f.state === 'outgoing'}{L('Anfrage gesendet', 'Request sent')}{:else}<span class:on={f.online}>{f.online ? 'Online' : 'Offline'}</span>{#if f.title} · {itemName(f.title)}{/if}{/if}</small></span>
         {/snippet}
         {#if f.state === 'friend'}
@@ -123,6 +123,9 @@
   button.who:active { transform: scale(0.98); }
   .nm { flex: 1; min-width: 0; display: grid; line-height: 1.25; }
   .nm b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .nm .cd { color: var(--muted); font-weight: 500; opacity: 0; transition: opacity 0.2s; }
+  li:focus-within .nm .cd { opacity: 1; }
+  @media (hover: hover) { li:hover .nm .cd { opacity: 1; } }
   .nm small { color: var(--muted); font-size: 0.74rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   li.req .nm small { color: var(--accent); }
   .nm .on { color: #34d17b; }

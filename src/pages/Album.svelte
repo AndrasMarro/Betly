@@ -3,7 +3,7 @@
   import { onDestroy } from 'svelte';
   import { settings } from '../lib/state.svelte';
   import { account } from '../lib/account.svelte';
-  import { CARD_SET_1, CARD_GROUPS, type CardGroup, type SetCardDef } from '../lib/cardSet1';
+  import { CARD_SET_1, CARD_ACH, ALL_CARDS, CARD_GROUPS, type CardGroup, type SetCardDef } from '../lib/cardSet1';
   import { collection, loadCollection, toCard, disenchant, disenchantDupes, craft, DUST } from '../lib/cards.svelte';
   import { trades, loadTrades } from '../lib/trades.svelte';
   import BetlyCard from '../components/BetlyCard.svelte';
@@ -24,13 +24,13 @@
   let open = $state<SetCardDef | null>(null);
   let busy = $state(false);
   // secrets (081-086) only show once found; they live in their own group page
-  const page = $derived(CARD_SET_1.filter((d) => d.group === grp && (d.rarity !== 'gold' || own(d.id) > 0)));
+  const page = $derived(ALL_CARDS.filter((d) => d.group === grp && (d.rarity !== 'gold' || own(d.id) > 0)));
   const dupes = $derived(CARD_SET_1.reduce((n, d) => n + Math.max(0, own(d.id) - 1), 0));
   const cw = $derived(Math.max(96, Math.min(160, Math.floor((innerWidth - 110) / 2))));
   const dupeDust = $derived(CARD_SET_1.reduce((n, d) => n + Math.max(0, own(d.id) - 1) * DUST[d.rarity][0], 0));
   const pct = $derived(Math.round((have(main) / main.length) * 100));
-  const tabs = $derived(groups.filter((g) => main.some((d) => d.group === g) || secrets.some((d) => d.group === g)).map((g) => {
-    const l = main.filter((d) => d.group === g);
+  const tabs = $derived(groups.filter((g) => g === 'ach' || main.some((d) => d.group === g) || secrets.some((d) => d.group === g)).map((g) => {
+    const l = g === 'ach' ? CARD_ACH : main.filter((d) => d.group === g);
     return { id: g, label: L(CARD_GROUPS[g][0], CARD_GROUPS[g][1]), h: have(l), n: l.length };
   }));
 
@@ -115,7 +115,8 @@
       {#if n > 0}
         <button class="btn" disabled={busy || n < 1} onclick={() => run(() => disenchant(d.id, 1))}>{L('Zerlegen', 'Disenchant')} <span class="cprice dust">+{gain} <CardIcon name="shard" size={15} /></span></button>
       {/if}
-      <button class="btn primary" disabled={busy || collection.dust < cost} onclick={() => run(() => craft(d.id))}>{L('Herstellen', 'Craft')} <span class="cprice">{cost} <CardIcon name="shard" size={15} /></span></button>
+      {#if d.series === 2}<span class="only">{L('Nur über Erfolge', 'Achievements only')}</span>
+      {:else}<button class="btn primary" disabled={busy || collection.dust < cost} onclick={() => run(() => craft(d.id))}>{L('Herstellen', 'Craft')} <span class="cprice">{cost} <CardIcon name="shard" size={15} /></span></button>{/if}
       <button class="btn ghost" onclick={() => (open = null)}>{L('Schliessen', 'Close')}</button>
     </div>
   </div>
@@ -137,6 +138,7 @@
   .side { display: grid; gap: 10px; justify-items: end; }
   .btn { display: inline-flex; align-items: center; gap: 8px; }
   .dust { color: var(--c-d); }
+  .only { color: var(--muted); font-size: .85rem; }
   .groups { display: flex; gap: 8px; margin: 16px 0 0; overflow-x: auto; scrollbar-width: none; padding: 2px; }
   .groups::-webkit-scrollbar { display: none; }
   .g { flex: none; min-width: 96px; text-align: left; padding: 9px 12px 10px; border-radius: 14px; border: 1px solid var(--line); background: var(--bg-2); color: var(--muted); font: inherit; cursor: pointer; transition: transform .2s var(--ease-snap), opacity .2s var(--ease-snap); }

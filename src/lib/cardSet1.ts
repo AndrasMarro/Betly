@@ -1,6 +1,6 @@
 export type Rarity = 'common' | 'uncommon' | 'holo' | 'ultra' | 'gold' | 'variant';
 export type CardType = 'tank' | 'arcade' | 'slot' | 'derby' | 'cards' | 'doodle' | 'place';
-export type CardGroup = 'tank' | 'arcade' | 'slot' | 'derby' | 'cards' | 'doodle' | 'place' | 'rank';
+export type CardGroup = 'tank' | 'arcade' | 'slot' | 'derby' | 'cards' | 'doodle' | 'place' | 'rank' | 'ach';
 
 export interface SetCardDef {
   id: string;
@@ -13,6 +13,8 @@ export interface SetCardDef {
   /** Zwei gruppenspezifische Werte 1..99 (Labels: STAT_LABELS); null bei Orten und Ranglisten. */
   stats: [number, number] | null;
   flavor: [string, string];
+  /** 2 = exklusive Erfolgs-Karte (sonst Serie 1). */
+  series?: 2;
 }
 
 export const CARD_GROUPS: Record<CardGroup, [string, string]> = {
@@ -24,6 +26,7 @@ export const CARD_GROUPS: Record<CardGroup, [string, string]> = {
   doodle: ['Kritzelpost & Memory', 'Doodle & Memory'],
   place: ['Orte', 'Places'],
   rank: ['Ranglisten-Spezial', 'Leaderboard Specials'],
+  ach: ['Exklusiv', 'Exclusive'],
 };
 
 export const STAT_LABELS: Record<CardGroup, [[string, string], [string, string]] | null> = {
@@ -35,6 +38,7 @@ export const STAT_LABELS: Record<CardGroup, [[string, string], [string, string]]
   doodle: [['Fantasie', 'Imagination'], ['Chaos', 'Chaos']],
   place: null,
   rank: null,
+  ach: null,
 };
 
 const c = (
@@ -413,3 +417,22 @@ export const CARD_SET_1: readonly SetCardDef[] = [
     'The tin drum overflows with golden balls and confetti. Once drawn, the entire pot belongs to a single name.',
   ]),
 ];
+
+/** Serie 2 «Exklusiv»: je eine Ultra-Karte pro Spiel, nur über den höchsten Runden-Erfolg (024_exclusive_cards.sql). */
+const x = (no: number, game: string, name: [string, string], type: CardType, power: number, flavor: [string, string]): SetCardDef =>
+  ({ ...c(no, 'ach-' + game, name, 'ach', type, 'ultra', power, null, flavor), series: 2 });
+export const CARD_ACH: readonly SetCardDef[] = [
+  x(1, 'blackjack', ['Einundzwanzig', 'Twenty-One'], 'cards', 90, ['Tausend Hände gespielt, und die Karten zählen jetzt für dich.', 'A thousand hands played, and now the cards count for you.']),
+  x(2, 'holdem', ['Königspaar', 'Royal Pair'], 'cards', 91, ['Zwei Kronen auf der Hand, und der ganze Tisch wird still.', 'Two crowns in hand, and the whole table goes quiet.']),
+  x(3, 'jass', ['Stöckmeister', 'Stöck Master'], 'cards', 90, ['Wer tausend Runden gejasst hat, ruft Stöck schon im Schlaf.', 'After a thousand rounds of Jass you call Stöck in your sleep.']),
+  x(4, 'durak', ['Trumpfkrone', 'Trump Crown'], 'cards', 90, ['Nie mehr der Narr am Tisch: der Trumpf gehorcht dir.', 'Never the fool at the table again: trumps obey you.']),
+  x(5, 'roulette', ['Messingkessel', 'Brass Wheel'], 'slot', 91, ['Der Kessel dreht sich, die Kugel kennt deinen Namen.', 'The wheel spins, and the ball knows your name.']),
+  x(6, 'slots', ['Sternenautomat', 'Star Machine'], 'slot', 92, ['Tausend Hebel gezogen, und jede Walze leuchtet wie ein Stern.', 'A thousand pulls, and every reel shines like a star.']),
+  x(7, 'rocket', ['Goldschweif', 'Gold Trail'], 'arcade', 91, ['Zieht einen goldenen Schweif bis ganz nach oben.', 'Leaves a golden trail all the way to the top.']),
+  x(8, 'mines', ['Diamantfeld', 'Diamond Field'], 'arcade', 90, ['Unter jedem Feld ein Diamant, wenn man weiss, wo man tritt.', 'A diamond under every tile, if you know where to step.']),
+  x(9, 'plinko', ['Messingregen', 'Brass Rain'], 'arcade', 90, ['Tausend Kugeln gefallen, und alle klingen nach Gewinn.', 'A thousand balls dropped, and every one rings like a win.']),
+  x(10, 'tanks', ['Lorbeerpanzer', 'Laurel Tank'], 'tank', 93, ['Ein Papp-Veteran mit Lorbeer am Rohr.', 'A cardboard veteran with laurels on its barrel.']),
+  x(11, 'derby', ['Siegerpferd', 'Winning Horse'], 'derby', 91, ['Tausend Rennen gelaufen, immer eine Nasenlänge vorn.', 'A thousand races run, always a nose ahead.']),
+];
+/** Alles, was im Inventar liegen kann (Besitz auflösen, anzeigen). Packs, Markt und Wonder Pick bleiben bei CARD_SET_1. */
+export const ALL_CARDS: readonly SetCardDef[] = [...CARD_SET_1, ...CARD_ACH];

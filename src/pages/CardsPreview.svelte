@@ -85,7 +85,7 @@
 
     <select class="grp" bind:value={groupFilter} aria-label={L('Gruppe', 'Group')}>
       <option value="all">{L('Alle Gruppen', 'All groups')}</option>
-      {#each Object.entries(CARD_GROUPS) as [key, label]}
+      {#each Object.entries(CARD_GROUPS).filter(([k]) => k !== 'ach') as [key, label]}
         <option value={key}>{L(label[0], label[1])}</option>
       {/each}
     </select>

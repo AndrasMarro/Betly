@@ -152,7 +152,7 @@
         {#each RAR as r}<button class="fl" class:on={rf === r} onclick={() => (rf = r)}>{L(RN[r][0], RN[r][1])}</button>{/each}
         <select bind:value={gf} aria-label={L('Gruppe', 'Group')}>
           <option value="">{L('Alle Gruppen', 'All groups')}</option>
-          {#each Object.entries(CARD_GROUPS) as [g, n]}<option value={g}>{L(n[0], n[1])}</option>{/each}
+          {#each Object.entries(CARD_GROUPS).filter(([g]) => g !== 'ach') as [g, n]}<option value={g}>{L(n[0], n[1])}</option>{/each}
         </select>
       </div>
       <p class="hint">{account.user ? L(`Besitz: ${ownedN} von ${CARD_SET_1.length}`, `Owned: ${ownedN} of ${CARD_SET_1.length}`) : L('Anmelden, um deinen Besitz zu sehen.', 'Sign in to see what you own.')} · {shownAll.length} {L('angezeigt', 'shown')}</p>
@@ -172,7 +172,8 @@
 </section>
 
 {#if drawn}
-  <PackOpening {drawn} variant={pack as 'basis' | 'sammler'} price={sel.price} canAgain={wallet.balance >= sel.price} {busy} onagain={more} onclose={() => (drawn = null)} />
+  <!-- keyed: every new draw mounts a fresh, closed pack that must be torn open -->
+  {#key drawn}<PackOpening {drawn} variant={pack as 'basis' | 'sammler'} price={sel.price} canAgain={wallet.balance >= sel.price} {busy} onagain={more} onclose={() => (drawn = null)} />{/key}
 {/if}
 
 {#if big}
@@ -225,7 +226,7 @@
   .pity { margin-top: 12px; display: grid; gap: 6px; font-size: .84rem; color: var(--muted); }
   .bar { display: block; height: 6px; border-radius: 99px; background: var(--line); overflow: hidden; flex: 1; }
   .bar i { display: block; height: 100%; background: var(--accent); border-radius: inherit; }
-  .buy { margin-top: 14px; min-height: 52px; width: 100%; display: inline-flex; align-items: center; justify-content: center; gap: 12px; font-size: 1.02rem; }
+  .buy { margin: 14px auto 0; min-height: 52px; width: 100%; max-width: 320px; display: flex; align-items: center; justify-content: center; gap: 12px; font-size: 1.02rem; }
   .buy .cprice { font-size: 1rem; }
 
   .fls { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 18px; align-items: center; }

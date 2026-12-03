@@ -44,6 +44,7 @@
   let offset = $state(0);
   let quick = $state(false);
   let fast = $state(false);
+  let glow = $state('#888');
   let win = $state<{ w: Weapon; isNew: boolean } | null>(null);
   let viewport = $state<HTMLDivElement>();
   let raf = 0, alive = true;
@@ -91,22 +92,40 @@
     await tick();
     const center = (viewport?.clientWidth ?? 600) / 2;
     const target = WIN_AT * STEP + ITEM / 2 - center + (Math.random() - 0.5) * ITEM * 0.7;
-    const dur = reduce() ? 300 : quick ? 1600 : 4600;
+    const still = reduce();
+    const dur = still ? 300 : quick ? 1600 : 6500;
+    // near miss: glide a bit past the prize, hang there, then creep back onto it (result unchanged)
+    const over = still || quick ? 0 : ITEM * (0.5 + Math.random() * 0.15);
     const t0 = performance.now();
     let last = -1;
     await new Promise<void>((done) => {
       const frame = (now: number) => {
         const k = Math.min(1, (now - t0) / dur);
-        offset = target * (1 - Math.pow(1 - k, 3.2));
+        offset = (target + over) * (1 - Math.pow(1 - k, still ? 3 : 4.6)); // long, soft run-out
         fast = k < 0.2;
         const idx = Math.floor((offset + center) / STEP);
-        if (idx !== last) { last = idx; rec.play(6.195, 0.07, 1.3); }
+        if (idx !== last) { last = idx; rec.play(6.195, 0.07, 1.3); glow = RCOLOR[reel[Math.min(idx, reel.length - 1)]?.rarity ?? 0]; }
         if (k < 1 && alive) raf = requestAnimationFrame(frame); else done();
       };
       raf = requestAnimationFrame(frame);
     });
     if (!alive) return;
-    await wait(quick ? 100 : 300);
+    if (over) {
+      await wait(450);
+      if (!alive) return;
+      const b0 = performance.now();
+      await new Promise<void>((done) => {
+        const back = (now: number) => {
+          const k = Math.min(1, (now - b0) / 650);
+          offset = target + over * (1 - k * k * (3 - 2 * k));
+          if (k < 1 && alive) raf = requestAnimationFrame(back); else done();
+        };
+        raf = requestAnimationFrame(back);
+      });
+      if (!alive) return;
+      glow = RCOLOR[prize.rarity];
+    }
+    await wait(quick ? 100 : 700);
     rec.play(7.58, undefined, prize.rarity >= 2 ? 0.8 : 0.55);
     if (prize.rarity >= 1) reveal(prize.rarity);
     win = { w: prize, isNew: r.isNew };
@@ -174,7 +193,7 @@
             <button class="btn primary go" disabled={phase !== 'idle'} onclick={unlock}><CardIcon name="key" size={18} />{phase === 'idle' ? L('Aufschliessen', 'Unlock') : L('Öffnet …', 'Opening …')}{#if phase === 'idle'} <span class="kc mono">×{keys(box.id)}</span>{/if}</button>
             <button class="btn more" disabled={busy || phase !== 'idle' || wallet.balance < box.price} onclick={getKey} title={L('Weiteren Schlüssel kaufen', 'Buy another key')}>+<CardIcon name="key" size={16} /><span class="cprice">{fmt(box.price)}</span></button>
           {:else}
-            <button class="btn primary go" disabled={busy || wallet.balance < box.price} onclick={getKey}><CardIcon name="key" size={18} />{L('Schlüssel kaufen', 'Buy key')} <span class="cprice"><CardIcon name="credits" size={15} />{fmt(box.price)}</span></button>
+            <button class="btn primary go buy" disabled={busy || wallet.balance < box.price} onclick={getKey}><CardIcon name="key" size={18} />{L('Schlüssel kaufen', 'Buy key')} <span class="cprice mono"><span class="chip" data-v="1000" style="--size:16px"></span>{fmt(box.price)}</span></button>
           {/if}
           <label class="switch"><span>{L('Schnell', 'Quick')}</span><input type="checkbox" bind:checked={quick} disabled={phase !== 'idle'} /></label>
         </div>
@@ -248,7 +267,8 @@
       </div>
     </div>
   {:else if phase === 'spin'}
-    <div class="window" bind:this={viewport}>
+    <div class="window" bind:this={viewport} style:--g={glow}>
+      <div class="spot" aria-hidden="true"></div>
       <div class="strip" class:fast style="transform: translate3d({-offset}px, 0, 0)">
         {#each reel as w}
           <div class="item" style:--c={RCOLOR[w.rarity]}>
@@ -304,7 +324,7 @@
   .crate:disabled { cursor: default; }
   .img { position: relative; width: 100%; aspect-ratio: 3 / 2; }
   .img img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; transition: opacity .35s var(--ease-snap), transform .5s var(--spring-snappy); }
-  .crate.on .img { filter: drop-shadow(0 18px 30px color-mix(in srgb, var(--c) 35%, transparent)); }
+  .img::before { content: ''; position: absolute; left: 50%; top: 80%; width: 70%; height: 13%; translate: -50% 0; border-radius: 50%; background: radial-gradient(closest-side, rgba(0,0,0,.6), rgba(0,0,0,.25) 60%, transparent); filter: blur(5px); pointer-events: none; }
   .plate { display: grid; justify-items: center; gap: 1px; padding: 5px 12px 6px; border-radius: 10px; background: rgba(10,11,16,.6); border: 1px solid rgba(255,255,255,.08); text-align: center; }
   .crate.on .plate { border-color: color-mix(in srgb, var(--c) 60%, transparent); }
   .plate b { font-size: .92rem; letter-spacing: -.01em; }
@@ -320,12 +340,13 @@
   .pic img { width: 100%; height: 100%; object-fit: contain; display: block; pointer-events: none; }
   .iname { font-size: .74rem; opacity: .78; text-align: center; }
   .marker { position: absolute; left: 50%; top: 0; bottom: 0; width: 3px; margin-left: -1.5px; background: #f2c046; box-shadow: 0 0 14px #f2c046; }
+  .spot { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse 28% 90% at 50% 50%, color-mix(in srgb, var(--g) 38%, transparent), transparent 75%); transition: background .3s linear; }
   .fade { position: absolute; top: 0; bottom: 0; width: 16%; pointer-events: none; }
   .fade.l { left: 0; background: linear-gradient(90deg, #0b0c12, transparent); }
   .fade.r { right: 0; background: linear-gradient(-90deg, #0b0c12, transparent); }
 
   .deck { position: relative; margin-top: 16px; display: grid; gap: 12px; }
-  .steps { display: flex; gap: 6px; margin: 0; padding: 0; list-style: none; font-size: .78rem; color: rgba(255,255,255,.5); }
+  .steps { display: flex; justify-content: center; gap: 6px; margin: 0; padding: 0; list-style: none; font-size: .78rem; color: rgba(255,255,255,.5); }
   .steps li { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px 4px 4px; border-radius: 999px; background: rgba(255,255,255,.04); transition: color .3s var(--ease-snap), background-color .3s var(--ease-snap); }
   .steps li + li::before { content: ''; width: 14px; height: 1px; background: currentColor; opacity: .4; margin: 0 4px 0 -2px; order: -1; }
   .steps span { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: .7rem; background: rgba(255,255,255,.08); }
@@ -334,9 +355,12 @@
   .steps .now { color: #fff; background: color-mix(in srgb, var(--c) 22%, transparent); }
   .steps .now span { background: var(--c); color: #111; }
   .acts { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-  .go { min-height: 54px; flex: 1 1 260px; justify-content: center; font-size: 1.02rem; }
+  .go { min-height: 48px; flex: 0 1 auto; justify-content: center; font-size: .98rem; padding-inline: 20px; border-radius: 999px; }
+  .buy { gap: 10px; }
+  .buy .cprice { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px 3px 6px; border-radius: 999px; background: rgba(0,0,0,.2); font-size: .86rem; }
+  .acts { justify-content: center; }
   .kc { padding: 2px 8px; border-radius: 999px; background: rgba(0,0,0,.2); font-size: .8rem; }
-  .more { min-height: 54px; }
+  .more { min-height: 48px; border-radius: 999px; }
   .switch { display: inline-flex; gap: 8px; align-items: center; font-size: .85rem; opacity: .8; }
 
   .oddsd { margin-top: 14px; border: 1px solid var(--line); border-radius: 16px; padding: 0 14px; background: var(--surface); }

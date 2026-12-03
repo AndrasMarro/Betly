@@ -6,7 +6,7 @@
     id?: string; img?: string; art?: CardArt;
     name: string; power: number; type: CardType; rarity: Rarity;
     stats: [string, string, number][]; // [de, en, value 1-99]; leer = nur Text
-    flavor: [string, string]; no: number;
+    flavor: [string, string]; no: number; series?: number;
   }
 </script>
 
@@ -97,7 +97,7 @@
       {/if}
     </svg>
   {:else}
-    <div class="miss" aria-hidden="true"><span>?</span><small>{no}/080</small></div>
+    <div class="miss" aria-hidden="true"><span>?</span><small>{no}/{card.series === 2 ? '011' : '080'}</small></div>
   {/if}
 {/snippet}
 
@@ -150,7 +150,7 @@
             </div>
           {/if}
           <p class="flavor" class:solo={!card.stats.length}>{L(card.flavor[0], card.flavor[1])}</p>
-          <div class="foot"><span>{no}/080</span><span>S1</span><span class="sym" title={card.rarity}><RarityMark rarity={card.rarity} size="7cqw"/></span></div>
+          <div class="foot"><span>{no}/{card.series === 2 ? '011' : '080'}</span><span>{card.series === 2 ? 'EX' : 'S1'}</span><span class="sym" title={card.rarity}><RarityMark rarity={card.rarity} size="7cqw"/></span></div>
         </div>
       </div>
       {#if card.rarity === 'ultra' || card.rarity === 'variant'}<div class="foil"></div><div class="relief"></div>{/if}

@@ -6,7 +6,7 @@
   import { settings } from '../lib/state.svelte';
   import { account, signIn } from '../lib/account.svelte';
   import { myFriends, type Friend } from '../lib/ranks.svelte';
-  import { CARD_SET_1 } from '../lib/cardSet1';
+  import { CARD_SET_1, ALL_CARDS } from '../lib/cardSet1';
   import { loadCollection, toCard } from '../lib/cards.svelte';
   import { trades, loadTrades, offerTrade, acceptTrade, declineTrade, cancelTrade, friendAlbum, myFree, type Item, type Trade } from '../lib/trades.svelte';
   import BetlyCard from '../components/BetlyCard.svelte';
@@ -14,7 +14,7 @@
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
   let alive = true;
   onDestroy(() => (alive = false));
-  const byId = new Map(CARD_SET_1.map((d) => [d.id, d]));
+  const byId = new Map(ALL_CARDS.map((d) => [d.id, d]));
   const MAX = 5;
 
   let tab = $state<'in' | 'out'>('in');
