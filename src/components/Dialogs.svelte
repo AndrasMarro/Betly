@@ -45,16 +45,10 @@
     try {
       localStorage.setItem('betly:settings', JSON.stringify(settings));
       sessionStorage.setItem('betly:hi', '1');
-      sessionStorage.setItem('betly:google', '1');
     } catch {}
     signIn();
   }
-  let hi: HTMLDialogElement, hiOpen = $state(false), pick = $state(false), invMsg = $state('');
-  $effect(() => {
-    if (hiOpen || !account.user || account.user.guest) return;
-    try { if (sessionStorage.getItem('betly:google')) { sessionStorage.removeItem('betly:google'); hiOpen = true; } } catch {}
-  });
-  $effect(() => { if (hiOpen) hi.showModal(); else if (hi?.open) hi.close(); });
+  let pick = $state(false), invMsg = $state('');
   $effect(() => { if (!ui.settings) { pick = false; invMsg = ''; } });
   async function toggleInv(on: boolean) { invMsg = (await setInvisible(on)) ?? ''; }
   function place(e: Event) {
@@ -258,17 +252,6 @@
   </div>
 </dialog>
 
-<dialog bind:this={hi} onclose={() => (hiOpen = false)}>
-  <div class="dlg hi">
-    {#if account.user}
-      <Avatar avatar={account.user.avatarCard} upload={account.user.upload} google={account.user.avatar} name={settings.name} frame={account.user.frame} size={72} />
-    {/if}
-    <h2>{L('Mit Google angemeldet', 'Signed in with Google')}</h2>
-    <p class="pname">{settings.name}</p>
-    <button class="btn primary big" onclick={() => (hiOpen = false)}>{L("Alles klar, los geht's", "Got it, let's play")}</button>
-  </div>
-</dialog>
-
 <dialog bind:this={gate} oncancel={(e) => { e.preventDefault(); if (!ui.welcome) ui.nameAsk?.(false); }}>
   <form class="dlg" onsubmit={confirmName}>
     {#if ui.welcome}
@@ -345,7 +328,6 @@
   @media (hover: hover) { .dsel:hover, .drow:hover { transform: translateY(-1px); } }
   .view { display: grid; gap: 16px; animation: vin 0.28s var(--spring-snappy, var(--ease-snap)) both; }
   @keyframes vin { from { opacity: 0; transform: translateY(6px); } }
-  .hi { justify-items: center; text-align: center; min-width: min(320px, 80vw); }
   @media (max-width: 560px) { .two { grid-template-columns: 1fr; } .dlg { padding: 18px; } }
   @media (prefers-reduced-motion: reduce) { .dsel, .drow, .th.more .sw { transition: none; } .dpop:popover-open, .view { animation: none; } }
   .th.on { outline: 2px solid var(--accent); outline-offset: 1px; }

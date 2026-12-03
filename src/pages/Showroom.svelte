@@ -203,7 +203,7 @@
   .fchip:active { transform: scale(.96); }
   @media (hover: hover) { .fchip:hover { color: var(--text); } }
 
-  .room { --low: calc(var(--ref, 60px) * .5 + 40px); position: relative; width: 100%; height: calc(var(--ref, 60px) * 2 + var(--low) + 40px); box-sizing: border-box; display: grid; place-items: center; padding: 40px 0 var(--low); border-radius: 20px; overflow: hidden; background: #07080b; isolation: isolate; }
+  .room { --low: 56px; position: relative; width: 100%; height: calc(var(--ref, 60px) * 2 + 112px); box-sizing: border-box; display: grid; place-items: center; padding: 56px 0; border-radius: 20px; overflow: hidden; background: #07080b; isolation: isolate; }
   .spot { position: absolute; inset: 0; z-index: -1; background: radial-gradient(ellipse 55% 60% at 50% 42%, color-mix(in srgb, var(--c) 38%, transparent), transparent 70%), radial-gradient(ellipse 80% 30% at 50% 100%, color-mix(in srgb, var(--c) 18%, transparent), transparent 70%); transition: background .4s var(--ease-snap); }
   .piece { position: relative; display: grid; justify-items: center; animation: pin .5s var(--spring-snappy) backwards; }
   .piece::after { content: ''; position: absolute; left: 8%; right: 8%; bottom: -10px; height: 18px; border-radius: 50%; background: radial-gradient(ellipse, rgba(0, 0, 0, .75), transparent 70%); filter: blur(3px); pointer-events: none; }

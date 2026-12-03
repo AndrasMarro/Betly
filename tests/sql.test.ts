@@ -720,11 +720,11 @@ async function best(db: PGlite, uid: string, score: number) {
   assert.equal((await call(dz, `select public.disenchant_dupes(1) v`)).rows[0].v, 2410); // second call changes nothing
   assert.deepEqual((await q(db, `select card_id, qty, locked from public.inventory where user_id = $1 order by card_id`, [dz])), [
     { card_id: 'place-jackpot', qty: 1, locked: 0 }, { card_id: 'rank-hall', qty: 0, locked: 0 }, { card_id: 'tank-hunter', qty: 1, locked: 1 }]);
-  // craft: card unknown -> card, without dust -> dust, too little -> dust, then 8x the value
+  // craft: card unknown -> card, without dust -> dust, too little -> dust, then 8x the value (009)
   await assert.rejects(call(dz, `select public.craft('nope')`), /card/);
   await assert.rejects(call(b, `select public.craft('tank-hunter')`), /dust/);
   await assert.rejects(call(dz, `select public.craft('rank-hall')`), /dust/);
-  assert.equal((await call(dz, `select public.craft('tank-dash') v`)).rows[0].v, 2410 - 40);
+  assert.equal((await call(dz, `select public.craft('tank-dash') v`)).rows[0].v, 2410 - 40); // this block runs 009 alone: 8x; 023 raises it to 20x (checked below)
 }
 
 // ---------- trades (010) ----------
@@ -1526,7 +1526,7 @@ async function best(db: PGlite, uid: string, score: number) {
 
   // claim pays once, shards rise by the reward
   const r1 = (await call(a, `select public.claim_achievement('coinflip-streak-3') r`)).rows[0] as { r: { id: string; reward: number; shards: number } };
-  assert.deepEqual(r1.r, { id: 'coinflip-streak-3', reward: 30, shards: 30 });
+  assert.deepEqual([r1.r.id, r1.r.reward, r1.r.shards], ['coinflip-streak-3', 30, 30]);
   await assert.rejects(call(a, `select public.claim_achievement('coinflip-streak-3')`), /claimed/);
   assert.equal(await shards(a), 30);
   assert.equal((await get(a, 'coinflip-streak-3')).claimed, true);
@@ -1567,6 +1567,7 @@ async function best(db: PGlite, uid: string, score: number) {
   assert.equal(await shards(b), 0);
   // re-running the migration changes nothing
   const before = (await one<{ n: number }>(db, `select count(*)::int n from public.achievements`)).n;
+  await db.exec(`drop function public.my_achievements()`); // 023 changed its return type
   await db.exec(readFileSync(new URL('020_achievements.sql', dir), 'utf8'));
   assert.equal((await one<{ n: number }>(db, `select count(*)::int n from public.achievements`)).n, before);
   assert.equal((await get(a, 'coinflip-streak-3')).claimed, true);
@@ -1623,6 +1624,52 @@ async function best(db: PGlite, uid: string, score: number) {
   const r3 = await pick(a, gold.id); assert.deepEqual([r3.cost, r3.energy], [3, 0]);
   // the cost helper is internal
   await assert.rejects(call(b, `select public.lucky_cost('{}')`), /permission denied/);
+}
+
+// ---------- 023 achievement rewards ----------
+{
+  const db = await fresh(true); const a = await user(db), b = await user(db);
+  const call = (uid: string | null, sql: string, args: unknown[] = []) => as(db, uid, () => db.query(sql, args));
+  const led = (uid: string, game: string, rows: [string, number][]) => db.query(
+    `insert into public.ledger (user_id, delta, reason, game) select $1, d, r, $2 from unnest($3::text[], $4::numeric[]) with ordinality t (r, d, o) order by o`,
+    [uid, game, rows.map((r) => r[0]), rows.map((r) => r[1])]);
+  const claim = async (uid: string, id: string) => (await call(uid, `select public.claim_achievement($1) r`, [id])).rows[0].r as Record<string, number | string | null>;
+  const bal = async (uid: string) => Number((await db.query(`select balance from public.wallets where user_id = $1`, [uid])).rows[0].balance);
+  const sup = async (uid: string) => (await db.query(`select energy, tokens, amount from public.dust where user_id = $1`, [uid])).rows[0] as { energy: number; tokens: number; amount: number };
+  // 100 rounds: 5 000 credits, booked as reward
+  await led(a, 'dice', Array.from({ length: 100 }, () => ['stake', -1] as [string, number]));
+  const before = await bal(a);
+  const r = await claim(a, 'dice-rounds-2');
+  assert.equal(r.kind, 'credits'); assert.equal(await bal(a), before + 5000); assert.equal(Number(r.balance), before + 5000);
+  assert.equal((await db.query(`select count(*)::int n from public.ledger where user_id = $1 and reason = 'reward' and delta = 5000`, [a])).rows[0].n, 1);
+  // jass: 5 wins give a trade token; with 3 tokens it is refused and stays claimable
+  await led(a, 'jass', Array.from({ length: 5 }, () => [['stake', -100], ['payout', 190]] as [string, number][]).flat());
+  await call(a, `select * from public.my_supplies()`);
+  await db.query(`update public.dust set tokens = 3 where user_id = $1`, [a]);
+  await assert.rejects(claim(a, 'jass-wins-5'), /full/);
+  await db.query(`update public.dust set tokens = 1 where user_id = $1`, [a]);
+  const t = await claim(a, 'jass-wins-5'); assert.equal(t.kind, 'tokens'); assert.equal((await sup(a)).tokens, 2);
+  await assert.rejects(claim(a, 'jass-wins-5'), /claimed/);
+  // 5 coinflip wins in a row give 1 energy
+  await led(a, 'coinflip', Array.from({ length: 5 }, () => [['stake', -10], ['payout', 20]] as [string, number][]).flat());
+  await db.query(`update public.dust set energy = 0 where user_id = $1`, [a]);
+  assert.equal((await claim(a, 'coinflip-streak-5')).kind, 'energy'); assert.equal((await sup(a)).energy, 1);
+  // a hidden card: unknown before the claim, in the inventory after it
+  const card = (await db.query(`select id from public.cards where rarity = 4 order by id limit 1`)).rows[0].id as string;
+  await db.query(`update public.achievements set card_id = $1 where id = 'coinflip-streak-3'`, [card]);
+  type Row = { id: string; hidden_card: boolean; card_id: string | null; reward_kind: string };
+  const row = async (uid: string) => ((await call(uid, `select * from public.my_achievements()`)).rows as Row[]).find((x) => x.id === 'coinflip-streak-3')!;
+  assert.deepEqual([(await row(a)).hidden_card, (await row(a)).card_id], [true, null]);
+  await assert.rejects(call(b, `select card_id from public.achievements`), /permission denied/);
+  assert.equal((await claim(a, 'coinflip-streak-3')).card, card);
+  assert.equal((await row(a)).card_id, card);
+  assert.equal((await db.query(`select qty from public.inventory where user_id = $1 and card_id = $2`, [a, card])).rows[0].qty, 1);
+  // crafting costs 20x the disenchant value
+  await db.query(`insert into public.dust (user_id, amount) values ($1, 99) on conflict (user_id) do update set amount = 99`, [b]);
+  const common = (await db.query(`select id from public.cards where rarity = 0 order by id limit 1`)).rows[0].id as string;
+  await assert.rejects(call(b, `select public.craft($1)`, [common]), /dust/);
+  await db.query(`update public.dust set amount = 100 where user_id = $1`, [b]);
+  assert.equal((await call(b, `select public.craft($1) v`, [common])).rows[0].v, 0);
 }
 
 console.log('sql checks passed');

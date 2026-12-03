@@ -1,10 +1,12 @@
 import { sb, account } from './account.svelte';
-import { settings } from './state.svelte';
+import { settings, syncWallet } from './state.svelte';
+import { loadCollection } from './cards.svelte';
 import { supplies, loadSupplies } from './market.svelte';
 
 export type Achievement = {
   id: string; game: string; kind: 'rounds' | 'streak' | 'wins' | 'score'; board: string | null; tier: 1 | 2 | 3;
   goal: number; progress: number; done: boolean; claimed: boolean; reward: number; name_de: string; name_en: string;
+  reward_kind: 'shards' | 'credits' | 'tokens' | 'energy'; hidden_card: boolean; card_id: string | null;
 };
 
 export const achievements = $state({ list: [] as Achievement[], loaded: false, failed: false });
@@ -17,6 +19,7 @@ const WHY: Record<string, [string, string]> = {
   id: ['Diesen Erfolg gibt es nicht.', 'That achievement does not exist.'],
   notyet: ['Ziel noch nicht erreicht.', 'Goal not reached yet.'],
   claimed: ['Schon abgeholt.', 'Already claimed.'],
+  full: ['Schon 3 von 3: erst etwas verbrauchen, dann abholen.', 'Already 3 of 3: use some first, then claim.'],
 };
 export const achError = (m: string) => (WHY[m] ? L(...WHY[m]) : L('Verbindung zum Server fehlgeschlagen.', 'Could not reach the server.'));
 
@@ -37,7 +40,9 @@ export async function claimAchievement(id: string): Promise<string | null> {
     const { data, error } = await (await sb()).rpc('claim_achievement', { p_id: id });
     if (error) throw error;
     const r = Array.isArray(data) ? data[0] : data;
-    if (supplies.v && r?.shards != null) supplies.v = { ...supplies.v, dust: Number(r.shards) }; else loadSupplies();
+    if (supplies.v && r) supplies.v = { ...supplies.v, dust: Number(r.shards ?? supplies.v.dust), energy: Number(r.energy ?? supplies.v.energy), tokens: Number(r.tokens ?? supplies.v.tokens) }; else loadSupplies();
+    if (r?.kind === 'credits') syncWallet();
+    if (r?.card) loadCollection();
     await loadAchievements();
     return null;
   } catch (e) {

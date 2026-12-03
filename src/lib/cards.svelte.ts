@@ -10,7 +10,7 @@ export const collection = $state({ qty: {} as Record<string, number>, dust: 0, p
 
 /** Rarity -> [dust when disenchanting, dust to craft] (same as the server). */
 export const DUST: Record<SetCardDef['rarity'], [number, number]> = {
-  common: [5, 40], uncommon: [20, 160], holo: [80, 640], ultra: [400, 3200], gold: [2000, 16000],
+  common: [5, 100], uncommon: [20, 400], holo: [80, 1600], ultra: [400, 8000], gold: [2000, 40000],
 };
 export const PITY_AT = 25;
 
