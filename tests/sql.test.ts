@@ -1225,6 +1225,20 @@ async function best(db: PGlite, uid: string, score: number) {
   await call(a, `select public.set_cosmetic('frame', 'frame-gold')`);
   await db.query(`insert into public.friends (from_id, to_id, accepted) values ($1, $2, true)`, [a, b]);
   assert.equal(((await call(b, `select * from public.my_friends()`)).rows[0] as { frame: string }).frame, 'frame-gold');
+
+  // profile picture (016): only an owned card, friends see it, null resets
+  await db.exec(readFileSync(new URL('016_avatar.sql', dir), 'utf8')); // 012 above replaced my_friends again
+  await assert.rejects(call(null, `select public.set_avatar('arc-car')`), /permission denied/);
+  await assert.rejects(call(a, `select public.set_avatar('arc-car')`), /card/); // not owned
+  await assert.rejects(call(a, `select public.set_avatar('nope')`), /card/);
+  await assert.rejects(call(a, `update public.profiles set avatar = 'arc-car' where id = $1`, [a])); // no direct write
+  await db.query(`insert into public.inventory (user_id, card_id, qty) values ($1, 'arc-car', 1) on conflict (user_id, card_id) do update set qty = 1`, [a]);
+  await call(a, `select public.set_avatar('arc-car')`);
+  assert.equal(((await call(b, `select * from public.my_friends()`)).rows[0] as { avatar: string }).avatar, 'arc-car');
+  await db.query(`update public.inventory set qty = 0 where user_id = $1 and card_id = 'arc-car'`, [a]);
+  await assert.rejects(call(a, `select public.set_avatar('arc-car')`), /card/); // traded away: cannot set again
+  await call(a, `select public.set_avatar(null)`);
+  assert.equal((await one<{ avatar: string | null }>(db, `select avatar from public.profiles where id = $1`, [a])).avatar, null);
   const run = await one<{ id: string }>(db, `insert into public.runs (user_id, board, seed, version, status, score, finished_at) values ($1, 'g2048', 1, 'x', 'verified', 5, now()) returning id`, [a]);
   await db.query(`insert into public.best_scores (board, period, user_id, score, run_id, achieved_at) values ('g2048', 'all', $1, 5, $2, now())`, [a, run.id]);
   assert.equal(((await call(null, `select * from public.top_scores('g2048', 'all')`)).rows[0] as { frame: string }).frame, 'frame-gold');

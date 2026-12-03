@@ -5,9 +5,10 @@
   import CardIcon, { type IconName } from '../components/CardIcon.svelte';
   import { CARD_SET_1 } from '../lib/cardSet1';
   import { toCard, DUST, PITY_AT, PACKS } from '../lib/cards.svelte';
+  import { tick } from 'svelte';
   import { settings } from '../lib/state.svelte';
 
-  let {}: { id?: string; page?: string } = $props(); // supplied by the card shell, unused
+  let { id }: { id?: string; page?: string } = $props(); // id = chapter to open, from #/cards-guide/<id>
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
   const fmt = (n: number) => n.toLocaleString(settings.lang === 'de' ? 'de-CH' : 'en-US').replace(/[’']/g, ' ');
 
@@ -15,23 +16,23 @@
   const K = $derived({ c: by('common'), u: by('uncommon'), h: by('holo'), x: by('ultra'), g: by('gold') });
   const at = <T,>(a: T[], i: number): T => a[i % a.length];
 
-  const chapters: { icon: IconName; h: [string, string]; p: [string, string]; href: string; link: [string, string] }[] = [
-    { icon: 'pack', h: ['Packs öffnen', 'Opening packs'], href: '#/packs', link: ['Zu den Packs', 'Go to packs'],
+  const chapters: { id: string; icon: IconName; h: [string, string]; p: [string, string]; href: string; link: [string, string] }[] = [
+    { id: 'packs', icon: 'pack', h: ['Packs öffnen', 'Opening packs'], href: '#/packs', link: ['Zu den Packs', 'Go to packs'],
       p: [`Ein Pack kostet ${fmt(PACKS[0].price)} Credits (Basis) oder ${fmt(PACKS[1].price)} (Sammler) und enthält 5 Karten. Platz 5 ist der Trefferplatz mit den besten Chancen. Mitleid: Spätestens nach ${PITY_AT} Packs ohne Full-Art oder besser kommt eine.`,
           `A pack costs ${fmt(PACKS[0].price)} credits (Basic) or ${fmt(PACKS[1].price)} (Collector) and holds 5 cards. Slot 5 is the hit slot with the best odds. Pity: after at most ${PITY_AT} packs without a Full-Art or better, you get one.`] },
-    { icon: 'album', h: ['Album & Splitter', 'Album & shards'], href: '#/album', link: ['Zum Album', 'Go to album'],
+    { id: 'album', icon: 'album', h: ['Album & Splitter', 'Album & shards'], href: '#/album', link: ['Zum Album', 'Go to album'],
       p: [`Neue Karten landen im Album. Doppelte zerlegst du in Splitter (◈): ${DUST.common[0]} / ${DUST.uncommon[0]} / ${DUST.holo[0]} / ${DUST.ultra[0]} / ${fmt(DUST.gold[0])} je nach Seltenheit. Damit stellst du eine fehlende Karte her; das kostet das 8-Fache.`,
           `New cards land in your album. Duplicates break down into shards (◈): ${DUST.common[0]} / ${DUST.uncommon[0]} / ${DUST.holo[0]} / ${DUST.ultra[0]} / ${fmt(DUST.gold[0])} by rarity. Spend them to craft a missing card; crafting costs 8 times that.`] },
-    { icon: 'quest', h: ['Tagesaufgaben', 'Daily quests'], href: '#/packs', link: ['Zu den Aufgaben', 'To the quests'],
+    { id: 'quests', icon: 'quest', h: ['Tagesaufgaben', 'Daily quests'], href: '#/packs', link: ['Zu den Packs', 'Go to packs'],
       p: ['Jeden Tag warten 3 Aufgaben. Ist der Balken voll, holst du die Belohnung ab: Energie oder eine Tauschmarke landet in deiner Vorratsleiste. Neue Aufgaben gibt es um Mitternacht (Zürich).',
           'Every day brings 3 quests. When the bar is full, claim the reward: energy or a trade token lands in your supply bar. New quests arrive at midnight (Zurich time).'] },
-    { icon: 'lucky', h: ['Wonder Pick', 'Wonder Pick'], href: '#/lucky', link: ['Zum Wonder Pick', 'Go to Wonder Pick'],
+    { id: 'lucky', icon: 'lucky', h: ['Wonder Pick', 'Wonder Pick'], href: '#/lucky', link: ['Zum Wonder Pick', 'Go to Wonder Pick'],
       p: ['Jeden Tag gibt es 4 Angebote zu je 5 Karten, in jedem 1 bis 2 gute (Holo oder besser), der Rest normal. Die Karten liegen offen, dann mischen sie sich verdeckt und du tippst eine an. Ein Griff kostet 1 Energie. Die Wahl ist nur Show: Der Server zieht zufällig. Gegriffene Angebote bleiben bis Mitternacht sichtbar. Du bekommst +1 Energie pro Tag (höchstens 3), dazu Energie aus Aufgaben.',
           'Every day brings 4 offers of 5 cards, each with 1 to 2 good ones (holo or better), the rest average. The cards lie face up, then shuffle face down and you tap one. A pick costs 1 energy. Your choice is just show: the server draws at random. Picked offers stay visible until midnight. You get +1 energy per day (3 at most), plus energy from quests.'] },
-    { icon: 'market', h: ['Schwarzmarkt', 'Black market'], href: '#/market', link: ['Zum Schwarzmarkt', 'Go to black market'],
+    { id: 'market', icon: 'market', h: ['Schwarzmarkt', 'Black market'], href: '#/market', link: ['Zum Schwarzmarkt', 'Go to black market'],
       p: ['Täglich 5 Waren, für alle gleich, jede nur 1× pro Tag; an jedem 3. Tag ist Gold dabei. Kaufen geht mit Credits oder Splittern. Im Tauschhandel werden 3 Holo-Dubletten zu 1 Full-Art. Der Countdown zeigt, wann alles neu ist.',
           '5 wares per day, the same for everyone, each only once a day; every 3rd day includes gold. Pay with credits or shards. In barter, 3 Holo duplicates become 1 Full-Art. The countdown shows when everything refreshes.'] },
-    { icon: 'trade', h: ['Tauschen', 'Trading'], href: '#/trades', link: ['Zu den Tauschangeboten', 'Go to trades'],
+    { id: 'trades', icon: 'trade', h: ['Tauschen', 'Trading'], href: '#/trades', link: ['Zu den Tauschangeboten', 'Go to trades'],
       p: ['Tauschen startet am 3. Dezember um 16:00. Getauscht wird nur mit Freunden und mit Google-Konto; Konten, die nach dem Start entstehen, dürfen nach 7 Tagen. Je Seite höchstens 5 Karten-Arten und 10 Karten; ein Angebot läuft nach 3 Tagen ab. Jeder Tausch kostet beide 1 Tauschmarke (+1 pro Tag, höchstens 3).',
           'Trading opens on 3 December at 16:00. Trades are friends only and need a Google account; accounts created after the start can trade after 7 days. Each side offers at most 5 kinds and 10 cards; an offer expires after 3 days. Every trade costs both of you 1 trade token (+1 per day, 3 at most).'] },
   ];
@@ -53,6 +54,21 @@
   };
   const pick = (i: number) => { cur = i; paused = false; };
   const idx = [0, 1, 2, 3, 4];
+  // open + scroll to the chapter named by the route id, flash it briefly
+  let flash = $state(false);
+  let panelEl: HTMLElement | undefined;
+  $effect(() => {
+    const i = chapters.findIndex((c) => c.id === id);
+    if (i < 0) return;
+    cur = i; paused = false;
+    let t: ReturnType<typeof setTimeout>;
+    tick().then(() => {
+      panelEl?.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+      flash = false; requestAnimationFrame(() => (flash = true));
+      t = setTimeout(() => (flash = false), 1600);
+    });
+    return () => clearTimeout(t);
+  });
 </script>
 
 <div class="guide">
@@ -64,7 +80,7 @@
     {/each}
   </nav>
 
-  <section class="panel cpanel">
+  <section class="panel cpanel" class:flash id="guide-{chapters[cur].id}" bind:this={panelEl}>
     <div class="clip" class:run use:watch bind:clientWidth={sw} style="--z:{sw / 560}">
       {#key cur}
         {#if cur === 0}
@@ -197,7 +213,9 @@
   .on .num { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
   .t { min-width: 0; }
 
-  .panel { min-width: 0; }
+  .panel { min-width: 0; scroll-margin-top: calc(var(--nav-h, 68px) + 80px); }
+  .panel.flash { animation: flash 1.4s var(--ease-snap); }
+  @keyframes flash { 0%, 100% { box-shadow: 0 0 0 0 transparent; } 20% { box-shadow: 0 0 0 3px var(--accent); } }
   .panel h3 { margin: 14px 0 6px; display: flex; align-items: center; gap: 10px; color: var(--text); font-size: 18px; }
   .panel p { margin: 0 0 12px; color: var(--muted); line-height: 1.55; max-width: 62ch; }
   .go { display: inline-flex; gap: 6px; padding: 9px 14px; border-radius: 10px; background: var(--accent); color: var(--accent-ink); font-weight: 800; text-decoration: none; transition: transform .2s var(--ease-snap); }
@@ -366,6 +384,7 @@
   @media (max-width: 560px) { .panel, .list { padding: 10px; } }
 
   @media (prefers-reduced-motion: reduce) {
+    .panel.flash { animation: none; }
     .clip :global(*), .clip, .scn, .list button, .go { animation: none !important; transition: none !important; }
     .pp { display: none; }
   }

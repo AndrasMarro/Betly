@@ -99,10 +99,10 @@
         <div class="soldbar">{L('Verkauft', 'Sold')}</div>
       {:else}
         <div class="pay">
-          <button class="btn buy" disabled={busy || noC} title={noC ? L('Nicht genug Credits', 'Not enough credits') : ''} onclick={() => buy(w, 'credits')}>
-            <CardIcon name="credits" size={16} /><span class="amt mono">{fmt(w.credits)}</span>
+          <button class="btn buy" disabled={busy || noC} title={noC ? L('Nicht genug Credits', 'Not enough credits') : `${fmt(w.credits)} Credits`} aria-label={`${fmt(w.credits)} Credits`} onclick={() => buy(w, 'credits')}>
+            <span class="chip" data-v="1000" style="--size:16px"></span><span class="amt mono">{fmt(w.credits)}</span>
           </button>
-          <button class="btn buy dust" disabled={busy || noD} title={noD ? L('Nicht genug Splitter', 'Not enough shards') : ''} onclick={() => buy(w, 'dust')}>
+          <button class="btn buy dust" disabled={busy || noD} title={noD ? L('Nicht genug Splitter', 'Not enough shards') : `${fmt(w.dust)} ${L('Splitter', 'Shards')}`} aria-label={`${fmt(w.dust)} ${L('Splitter', 'Shards')}`} onclick={() => buy(w, 'dust')}>
             <CardIcon name="shard" size={16} /><span class="amt mono">{fmt(w.dust)}</span>
           </button>
         </div>

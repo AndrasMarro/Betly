@@ -7,13 +7,33 @@
   import { JASS, FULL } from '../lib/decks';
   import CardIcon from './CardIcon.svelte';
   import { shop, owns, loadShop } from '../lib/shop.svelte';
-  import { account, signIn, signOut, deleteAccount, exportData } from '../lib/account.svelte';
+  import { account, signIn, signOut, deleteAccount, exportData, setAvatar } from '../lib/account.svelte';
+  import { myFriendCode } from '../lib/ranks.svelte';
+  import { collection, loadCollection } from '../lib/cards.svelte';
+  import { CARD_SET_1 } from '../lib/cardSet1';
+  import Avatar from './Avatar.svelte';
 
   let credits: HTMLDialogElement, prefs: HTMLDialogElement, gate: HTMLDialogElement, acct: HTMLDialogElement;
   let draft = $state('');
   let now = $state(Date.now());
   let menu = $state(false), showMail = $state(false), myCode = $state('');
-  $effect(() => { if (!ui.account) { menu = false; showMail = false; } });
+  $effect(() => { if (!ui.account) { menu = false; showMail = false; pick = false; } });
+  const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
+  let pick = $state(false), q = $state(''), flash = $state(''), ft: ReturnType<typeof setTimeout>;
+  const say = (m: string) => { flash = m; clearTimeout(ft); ft = setTimeout(() => (flash = ''), 3000); };
+  $effect(() => { if (ui.account && account.user && !account.user.guest) { myFriendCode().then((c) => (myCode = c ?? '')); loadCollection(); } });
+  const RANK = { gold: 0, ultra: 1, holo: 2, uncommon: 3, common: 4 };
+  const mine = $derived(CARD_SET_1.filter((c) => (collection.qty[c.id] ?? 0) > 0).sort((a, b) => RANK[a.rarity] - RANK[b.rarity] || a.no - b.no));
+  const shown = $derived(mine.filter((c) => !q.trim() || c.name.join(' ').toLowerCase().includes(q.trim().toLowerCase())));
+  async function choose(card: string | null) { const e = await setAvatar(card); if (e) say(e); else pick = false; }
+  async function copyTag() {
+    const v = `${settings.name}#${myCode}`;
+    try { await navigator.clipboard.writeText(v); say(L('Tag kopiert', 'Tag copied')); } catch { say(v); }
+  }
+  async function share() {
+    const v = `${location.origin}${location.pathname}#/friend/${myCode}`;
+    try { await navigator.clipboard.writeText(v); say(L('Link kopiert', 'Link copied')); } catch { say(myCode); }
+  }
 
   $effect(() => { if (ui.credits) credits.showModal(); else credits.close(); });
   $effect(() => { if (ui.settings) prefs.showModal(); else prefs.close(); });
@@ -71,9 +91,45 @@
         <button class="btn icon sm ghost" onclick={() => (ui.account = false)} aria-label={t('close')}>×</button></span></header>
     {#if account.user && !account.user.guest}
       <div class="who">
-        {#if account.user.avatar}<img src={account.user.avatar} alt="" referrerpolicy="no-referrer" />{:else}<i class="ph">{(settings.name[0] ?? '?').toUpperCase()}</i>{/if}
-        <strong class="tag">{settings.name}<span class="muted">#{myCode || '…'}</span></strong>
+        <button class="avb" onclick={() => (pick = !pick)} aria-label={L('Bild ändern', 'Change picture')} aria-expanded={pick}>
+          <Avatar avatar={account.user.avatarCard} google={account.user.avatar} name={settings.name} frame={account.user.frame} size={64} />
+          <span class="edit" aria-hidden="true"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z" /></svg></span>
+        </button>
+        <div class="id">
+          <strong class="tag">{settings.name}<span class="muted">#{myCode || '…'}</span></strong>
+          <span class="acts">
+            <button class="btn icon sm ghost" disabled={!myCode} onclick={copyTag} aria-label={L('Tag kopieren', 'Copy tag')} title={L('Tag kopieren', 'Copy tag')}>
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V6a2 2 0 0 1 2-2h8" /></svg>
+            </button>
+            <button class="btn icon sm ghost" disabled={!myCode} onclick={share} aria-label={L('Link teilen', 'Share link')} title={L('Link teilen', 'Share link')}>
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" /><path d="M14 10a4 4 0 0 0-5.7 0l-3 3A4 4 0 0 0 10 18.7l1-1" /></svg>
+            </button>
+            {#if flash}<span class="flash" role="status">{flash}</span>{/if}
+          </span>
+        </div>
       </div>
+      {#if pick}
+        <div class="picker">
+          <div class="prow">
+            <button class="opt" class:on={!account.user.avatarCard} onclick={() => choose(null)}>
+              <Avatar google={account.user.avatar} name={settings.name} size={44} />
+              <span>{account.user.avatar ? L('Google-Bild', 'Google picture') : L('Initiale', 'Initial')}</span>
+            </button>
+            {#if mine.length > 8}<input class="q" bind:value={q} placeholder={L('Karte suchen', 'Search cards')} aria-label={L('Karte suchen', 'Search cards')} />{/if}
+          </div>
+          {#if !collection.loaded}<p class="small muted">…</p>
+          {:else if !mine.length}<p class="small muted">{L('Du besitzt noch keine Karten. Öffne ein Pack im Tresor.', 'You have no cards yet. Open a pack in the vault.')}</p>
+          {:else}
+            <div class="grid">
+              {#each shown as c (c.id)}
+                <button class="opt c" class:on={account.user.avatarCard === c.id} onclick={() => choose(c.id)} aria-label={c.name[settings.lang === 'de' ? 0 : 1]} title={c.name[settings.lang === 'de' ? 0 : 1]}>
+                  <Avatar avatar={c.id} name={c.name[0]} size={52} />
+                </button>
+              {/each}
+            </div>
+          {/if}
+        </div>
+      {/if}
       {#if menu}
         <div class="menu" role="menu">
           <button class="mi" role="menuitem" onclick={() => (showMail = !showMail)}>
@@ -85,11 +141,12 @@
         </div>
       {/if}
       <p class="small muted">{t('acc.synced')}</p>
-      <label class="field">{t('settings.name')}<input bind:value={settings.name} maxlength="20" /></label>
-      <p class="small muted">{settings.lang === 'de' ? 'Freunde finden dich über deinen Tag (Name#Code).' : 'Friends find you through your tag (Name#Code).'}</p>
-      {#if ui.account}<Friends bind:code={myCode} />{/if}
+      <label class="nameF"><span class="small muted">{t('settings.name')}</span><input bind:value={settings.name} maxlength="20" /></label>
+      <p class="small muted">{L('Freunde finden dich über deinen Tag (Name#Code).', 'Friends find you through your tag (Name#Code).')}</p>
+      {#if ui.account}<Friends />{/if}
     {:else}
       {@render google(signIn)}
+      <p class="small muted">{L('Profilbild und Freunde gibt es nur mit Konto: Mit Google anmelden.', 'Profile picture and friends need an account: sign in with Google.')}</p>
       <p class="small muted">{t('acc.why')}</p>
     {/if}
     {#if account.error}<p class="small accent">{t('acc.error')} ({account.error})</p>{/if}
@@ -218,12 +275,31 @@
   .mi:last-child { border-bottom: 0; }
   .mi:hover:not(:disabled) { background: var(--bg); }
   .mi.danger { color: var(--accent); }
-  .ph { width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; font-style: normal; font-weight: 600; background: var(--text); color: var(--bg); }
-  .tag { font-size: 1.1rem; overflow-wrap: anywhere; }
+  .tag { font-size: 1.25rem; letter-spacing: -0.02em; overflow-wrap: anywhere; line-height: 1.15; }
   .google { display: inline-flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 44px; }
   .danger { color: var(--accent); }
-  .who { display: flex; align-items: center; gap: 12px; }
-  .who img { width: 48px; height: 48px; border-radius: 50%; }
+  .who { display: flex; align-items: center; gap: 14px; }
+  .id { display: grid; gap: 4px; min-width: 0; }
+  .acts { display: flex; align-items: center; gap: 2px; margin-left: -8px; min-height: 36px; }
+  .flash { font-size: 0.78rem; color: var(--muted); margin-left: 6px; }
+  .avb { position: relative; flex: none; padding: 4px; border: 0; background: none; border-radius: 50%; line-height: 0; transition: transform 0.25s var(--spring-snappy); }
+  .avb:active { transform: scale(0.95); }
+  @media (hover: hover) { .avb:hover { transform: scale(1.04); } }
+  .edit { position: absolute; right: 2px; bottom: 2px; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: #fff; border: 2px solid var(--bg); }
+  .nameF { display: grid; gap: 4px; }
+  .nameF input { min-height: 40px; }
+  .picker { display: grid; gap: 10px; padding: 12px; border-radius: 16px; background: var(--bg-2); animation: pk 0.3s var(--ease-snap) both; }
+  @keyframes pk { from { opacity: 0; transform: translateY(-6px); } }
+  .prow { display: flex; align-items: center; gap: 10px; }
+  .q { flex: 1; min-width: 0; min-height: 40px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(56px, 1fr)); gap: 8px; max-height: 220px; overflow-y: auto; padding: 4px; justify-items: center; }
+  .opt { display: inline-flex; align-items: center; gap: 8px; border: 2px solid transparent; background: none; color: var(--text); border-radius: 999px; padding: 3px; line-height: 0; font: inherit; font-size: 0.85rem; transition: transform 0.2s var(--ease-snap); }
+  .opt span { line-height: 1.2; padding-right: 8px; }
+  .opt.c { border-radius: 50%; }
+  .opt.on { border-color: var(--accent); }
+  .opt:active { transform: scale(0.94); }
+  @media (hover: hover) { .opt:hover { transform: scale(1.06); } }
+  @media (prefers-reduced-motion: reduce) { .picker, .avb, .opt { animation: none; transition: none; } }
   .or { display: flex; align-items: center; gap: 10px; }
   .or::before, .or::after { content: ''; flex: 1; border-top: 1px solid var(--line-2); }
 </style>

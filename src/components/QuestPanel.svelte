@@ -5,8 +5,6 @@
   import { account } from '../lib/account.svelte';
   import { quests, loadQuests, claimQuest } from '../lib/market.svelte';
 
-  // wide: side panel; otherwise a collapsible bar
-  let { wide = false }: { wide?: boolean } = $props();
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
   let alive = true;
   onDestroy(() => (alive = false));
@@ -35,6 +33,10 @@
     if (alive) qbusy = false;
   }
   const done = $derived(quests.list.filter((q) => q.claimed).length);
+  let open = $state(false);
+  let root = $state<HTMLElement>();
+  let btn = $state<HTMLButtonElement>();
+  const close = (focus = true) => { open = false; if (focus) btn?.focus(); };
   const anyReady = $derived(quests.list.some((q) => !q.claimed && q.progress >= q.goal));
 </script>
 
@@ -54,53 +56,54 @@
       </div>
     {/each}
   </div>
-  <a class="guide" href="#/cards-guide"><CardIcon name="guide" size={14} />{L('Wofür sind Energie und Marken?', 'What are energy and tokens for?')}</a>
+  <a class="guide" href="#/cards-guide/quests" onclick={() => close(false)}><CardIcon name="guide" size={14} />{L('Wofür sind Energie und Marken?', 'What are energy and tokens for?')}</a>
 {/snippet}
 
+<svelte:window onpointerdown={(e) => { if (open && root && !root.contains(e.target as Node)) close(false); }} onkeydown={(e) => { if (open && e.key === 'Escape') close(); }} />
+
 {#if account.user && quests.list.length}
-  {#if wide}
-    <aside class="cpanel qp side">
-      <h2 class="chead"><span class="ico"><CardIcon name="quest" size={18} /></span>{L('Tagesaufgaben', 'Daily quests')}</h2>
-      <p class="rs">{L('neu in', 'new in')} {reset}</p>
-      {@render list()}
-    </aside>
-  {:else}
-    <details class="qp bar-d">
-      <summary>
-        <CardIcon name="quest" size={16} />{L('Aufgaben', 'Quests')} {done}/{quests.list.length}
-        {#if anyReady}<i class="dot" aria-label={L('Etwas ist abholbar', 'Something to claim')}></i>{/if}
-        <span class="chev" aria-hidden="true"></span>
-      </summary>
-      <p class="rs">{L('neu in', 'new in')} {reset}</p>
-      {@render list()}
-    </details>
-  {/if}
+  <div class="qp" bind:this={root}>
+    <button type="button" class="qbtn" bind:this={btn} aria-expanded={open} aria-haspopup="dialog" onclick={() => (open ? close(false) : (open = true))}>
+      <CardIcon name="quest" size={16} />{L('Aufgaben', 'Quests')} {done}/{quests.list.length}
+      {#if anyReady}<i class="dot" aria-label={L('Etwas ist abholbar', 'Something to claim')}></i>{/if}
+    </button>
+    {#if open}
+      <button type="button" class="scrim" tabindex="-1" aria-hidden="true" onclick={() => close()}></button>
+      <div class="pop cpanel" role="dialog" aria-label={L('Tagesaufgaben', 'Daily quests')}>
+        <div class="ph">
+          <h2 class="chead"><span class="ico"><CardIcon name="quest" size={18} /></span>{L('Tagesaufgaben', 'Daily quests')}</h2>
+          <button type="button" class="x" onclick={() => close()} aria-label={L('Schliessen', 'Close')}>×</button>
+        </div>
+        <p class="rs">{L('neu in', 'new in')} {reset}</p>
+        {@render list()}
+      </div>
+    {/if}
+  </div>
 {/if}
 
 <style>
   .qp { --c-e: #f5c542; --c-t: #2dd4bf; }
   :global([data-theme='ivory']) .qp { --c-e: #b7791f; --c-t: #0f8f84; }
-  .side { position: sticky; top: calc(var(--nav-h, 68px) + 64px); padding: 14px; }
-  .side .chead { margin-bottom: 4px; font-size: .95rem; }
+  .qp { position: relative; }
+  .qbtn { display: inline-flex; align-items: center; gap: 7px; padding: 7px 12px; border: 1px solid var(--line-2); border-radius: 999px; background: var(--bg-2); color: var(--text); font: inherit; font-size: .84rem; font-weight: 600; cursor: pointer; transition: transform .2s var(--ease-snap), border-color .2s var(--ease-snap); }
+  .qbtn:active { transform: scale(.96); }
+  .qbtn:focus-visible, .x:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .dot { position: relative; width: 8px; height: 8px; border-radius: 50%; background: #34c77b; }
+  .dot::after { content: ''; position: absolute; inset: 0; border-radius: 50%; background: #34c77b; animation: ping 1.6s var(--ease-snap) infinite; }
+  @keyframes ping { from { opacity: .7; transform: scale(1); } to { opacity: 0; transform: scale(2.8); } }
+  .scrim { display: none; }
+  .pop { position: absolute; right: 0; top: calc(100% + 8px); z-index: 40; width: min(380px, 92vw); max-height: min(70vh, 560px); overflow-y: auto; padding: 14px; box-shadow: 0 16px 40px #0007; transform-origin: top right; animation: popin .25s var(--spring-snappy) backwards; }
+  @keyframes popin { from { opacity: 0; transform: translateY(-6px) scale(.97); } }
+  .ph { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .ph .chead { margin: 0 0 4px; font-size: .95rem; }
+  .x { width: 30px; height: 30px; border: 0; border-radius: 50%; background: var(--surface-2); color: var(--muted); font-size: 1.2rem; line-height: 1; cursor: pointer; }
   .rs { margin: 0 0 10px; color: var(--muted); font-size: .76rem; }
-  .bar-d { margin-top: 10px; border: 1px solid var(--line-2); border-radius: 12px; background: var(--bg-2); padding: 0 12px; }
-  .bar-d[open] { padding-bottom: 12px; }
-  summary { display: flex; align-items: center; gap: 8px; cursor: pointer; list-style: none; padding: 11px 0; font-size: .88rem; font-weight: 600; }
-  summary::-webkit-details-marker { display: none; }
-  .dot { width: 8px; height: 8px; border-radius: 50%; background: #34c77b; }
-  .chev { margin-left: auto; width: 8px; height: 8px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(45deg); transition: transform .3s var(--spring-snappy); color: var(--muted); }
-  .bar-d[open] .chev { transform: rotate(-135deg); }
-  .bar-d[open] .ql { animation: fadeup .3s var(--ease-snap) both; }
-  @keyframes fadeup { from { opacity: 0; transform: translateY(4px); } }
 
   .ql { display: grid; gap: 8px; }
   .q { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto auto; gap: 6px 12px; align-items: center; padding: 10px 12px; border: 1px solid var(--line-2); border-radius: 12px; background: var(--bg-2); }
-  .side .q { grid-template-columns: 28px minmax(0, 1fr) auto; padding: 9px 10px; }
-  .side .q .btn { grid-column: 2 / -1; justify-self: stretch; }
   .q.ready { border-color: color-mix(in srgb, #34c77b 55%, var(--line-2)); }
   .q.fin { opacity: .6; }
   .qi { width: 32px; height: 32px; border-radius: 10px; display: grid; place-items: center; background: var(--surface-2); color: var(--accent); }
-  .side .qi { width: 28px; height: 28px; }
   .q.ready .qi, .q.fin .qi { color: #34c77b; }
   .qt { display: grid; gap: 5px; min-width: 0; }
   .qn { font-size: .86rem; line-height: 1.25; }
@@ -113,11 +116,15 @@
   .re { --c: var(--c-e); } .rt { --c: var(--c-t); }
   .q .btn { padding: 6px 12px; font-size: .82rem; }
   .guide { display: inline-flex; align-items: center; gap: 6px; margin-top: 12px; font-size: .8rem; color: var(--muted); text-decoration: none; }
-  @media (hover: hover) { .guide:hover { color: var(--text); } summary:hover { color: var(--accent); } }
+  @media (hover: hover) { .guide:hover { color: var(--text); } .qbtn:hover { border-color: var(--accent); } }
   @media (max-width: 560px) {
     .q { grid-template-columns: 28px minmax(0, 1fr) auto; padding: 9px 10px; }
     .q .btn { grid-column: 2 / -1; justify-self: stretch; }
     .qi { width: 28px; height: 28px; }
+    .scrim { display: block; position: fixed; inset: 0; z-index: 39; border: 0; padding: 0; background: #0008; animation: fade .2s var(--ease-snap) backwards; }
+    .pop { position: fixed; left: 0; right: 0; bottom: 0; top: auto; width: auto; max-height: 80vh; border-radius: 18px 18px 0 0; padding-bottom: calc(14px + env(safe-area-inset-bottom)); transform-origin: bottom; animation: sheet .3s var(--spring-snappy) backwards; }
+    @keyframes sheet { from { transform: translateY(100%); } }
+    @keyframes fade { from { opacity: 0; } }
   }
-  @media (prefers-reduced-motion: reduce) { .chev { transition: none; } .bar-d[open] .ql { animation: none; } }
+  @media (prefers-reduced-motion: reduce) { .qbtn { transition: none; } .dot::after { animation: none; } .pop, .scrim { animation: fade .2s linear backwards; } @keyframes fade { from { opacity: 0; } } }
 </style>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Avatar from './components/Avatar.svelte';
   import { fade } from 'svelte/transition';
   import Dialogs from './components/Dialogs.svelte';
   import Search from './components/Search.svelte';
@@ -10,7 +11,8 @@
   import { menuMusic, setVolumes } from './lib/sfx';
   import { note } from './lib/ranks.svelte';
   import { account, hasSession } from './lib/account.svelte';
-  let avatarOk = $state(true);
+  // höchster Jeton-Stil, den das Guthaben erreicht (über 5000 gibt es keinen höheren Stil)
+  const chipV = $derived([5000, 1000, 500, 100, 25, 5].find((v) => wallet.balance >= v) ?? 1);
 
   let hash = $state(location.hash);
   visit(location.hash.slice(2).split(/[?/]/)[0]);
@@ -139,7 +141,7 @@
     </div>
     <div class="tools">
       <button class="balance" onclick={() => (ui.credits = true)} aria-label={t('nav.credits')} title={fmt(wallet.balance, true)}>
-        <span class="chip" data-v="1000" style="--size:22px"></span>
+        {#key chipV}<span class="chip snap" data-v={chipV} style="--size:22px"></span>{/key}
         <span class="mono">{fmt(wallet.balance)}</span>
         <span class="plus" class:ready={bonusReady}>+</span>
       </button>
@@ -150,10 +152,8 @@
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M9 18V5l11-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="17" cy="16" r="3" /></svg>
       </button>
       <button class="btn icon ghost acct" onclick={() => (ui.account = true)} aria-label={t('acc.title')} title={ui.signedIn ? account.user?.email : t('acc.google')}>
-        {#if account.user && !account.user.guest && account.user.avatar && avatarOk}
-          <img src={account.user.avatar} alt="" referrerpolicy="no-referrer" onerror={() => (avatarOk = false)} />
-        {:else if account.user && !account.user.guest}
-          <span class="initial">{(account.user.name || account.user.email || '?')[0].toUpperCase()}</span>
+        {#if account.user && !account.user.guest}
+          <Avatar avatar={account.user.avatarCard} google={account.user.avatar} name={settings.name || account.user.name || '?'} size={30} />
         {:else}
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="8" r="4" /><path d="M4 21a8 8 0 0 1 16 0" /></svg>
         {/if}
@@ -228,14 +228,15 @@
   .tools { display: flex; gap: 6px; align-items: center; }
   .music.off { opacity: 0.4; }
   .acct { overflow: hidden; padding: 0; }
-  .acct img { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
-  .initial { font-weight: 600; font-size: 0.95rem; }
   .music.off svg { stroke-dasharray: 2 2; }
   .balance {
     display: inline-flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 6px 0 10px; border-radius: 999px; border: 1px solid var(--line-2);
     background: var(--surface); font-size: 0.9rem; font-weight: 600;
   }
   .balance { position: relative; }
+  .snap { animation: chip-snap 0.5s var(--spring-snappy) backwards; }
+  @keyframes chip-snap { from { transform: scale(0.6); opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) { .snap { animation: none; } }
   .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 100; max-width: calc(100vw - 32px); padding: 10px 16px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line-2); font-size: 0.9rem; text-align: center; pointer-events: none; }
   .plus { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: var(--surface-2); font-size: 1.1rem; position: relative; }
   .plus.ready { background: var(--accent); color: var(--accent-ink); }

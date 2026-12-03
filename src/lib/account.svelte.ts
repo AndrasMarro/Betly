@@ -14,7 +14,7 @@ const META = 'betly-sync'; // { uid, keys: { key: { v: last synced value, t: ser
 const SKIP = new Set(['betly:id', 'betly:sealed']); // leftovers of the old wallet seal
 const NOSYNC = (k: string) => k === 'betly:wallet'; // the balance lives on the server (RPCs in state.svelte.ts), not in saves
 
-export const account = $state({ user: null as null | { id: string; guest: boolean; email?: string; name?: string; avatar?: string }, busy: false, error: '' });
+export const account = $state({ user: null as null | { id: string; guest: boolean; email?: string; name?: string; avatar?: string; avatarCard?: string | null; frame?: string | null }, busy: false, error: '' });
 
 /** A stored session of a real account means this browser is (most likely) signed in, known before supabase-js has loaded. A guest session does not count. */
 export const hasSession = () => {
@@ -33,7 +33,8 @@ export const sb = () =>
       const id = s?.user.id;
       const md = s?.user.user_metadata ?? {};
       const guest = !!s?.user.is_anonymous;
-      account.user = s ? { id: s.user.id, guest, email: s.user.email, name: md.full_name ?? md.name, avatar: md.avatar_url ?? md.picture } : null;
+      const keep = account.user?.id === id ? account.user : null; // the profile fields survive token refreshes
+      account.user = s ? { id: s.user.id, guest, email: s.user.email, name: md.full_name ?? md.name, avatar: md.avatar_url ?? md.picture, avatarCard: keep?.avatarCard ?? null, frame: keep?.frame ?? null } : null;
       ui.signedIn = !!s && !guest;
       // a fresh browser still has the random default name: take the first name from Google (the account's saved name wins in pull)
       if (s && !guest && /^Player-\d{4}$/.test(settings.name) && (md.given_name || md.full_name)) settings.name = String(md.given_name || md.full_name).slice(0, 20);
@@ -41,11 +42,27 @@ export const sb = () =>
       // wallet: once per user (guests too); syncWallet defers its calls itself
       if (id && id !== walletFor) { walletFor = id; syncWallet(); }
       // never await other auth calls inside this callback (supabase-js deadlocks), so run the sync afterwards
-      if (id && !guest && id !== synced) { synced = id; setTimeout(() => pull().catch(fail), 0); }
+      if (id && !guest && id !== synced) { synced = id; setTimeout(() => { pull().catch(fail); loadProfile(); }, 0); }
     });
     return c;
   }));
 let synced = '';
+/** The own profile picture (card id) and frame from `profiles`; shown as account.user.avatarCard. */
+export async function loadProfile() {
+  const u = account.user;
+  if (!u || u.guest) return;
+  const { data } = await (await sb()).from('profiles').select('avatar,frame').eq('id', u.id).maybeSingle();
+  if (data && account.user?.id === u.id) { account.user.avatarCard = data.avatar ?? null; account.user.frame = data.frame ?? null; }
+}
+/** Sets the profile picture to an owned card (null = Google picture / initial). Returns an error text or null. */
+export async function setAvatar(card: string | null): Promise<string | null> {
+  try {
+    const { error } = await (await sb()).rpc('set_avatar', { p_card: card });
+    if (error) return error.message === 'card' ? (settings.lang === 'de' ? 'Diese Karte besitzt du nicht.' : 'You do not own this card.') : error.message === 'login' ? (settings.lang === 'de' ? 'Bitte zuerst anmelden.' : 'Please sign in first.') : (settings.lang === 'de' ? 'Nicht erreichbar.' : 'Unreachable.');
+    if (account.user) account.user.avatarCard = card;
+    return null;
+  } catch { return settings.lang === 'de' ? 'Nicht erreichbar.' : 'Unreachable.'; }
+}
 let walletFor = '';
 
 const fail = (e: unknown) => { account.error = e instanceof Error ? e.message : String(e); };

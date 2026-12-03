@@ -125,7 +125,7 @@
   <div class="cpanel empty rise">
     <CardIcon name="trade" size={30} />
     <p>{text}</p>
-    <a href="#/cards-guide" class="lnk"><CardIcon name="guide" size={15} /> {L('So funktioniert Tauschen', 'How trading works')}</a>
+    <a href="#/cards-guide/trades" class="lnk"><CardIcon name="guide" size={15} /> {L('So funktioniert Tauschen', 'How trading works')}</a>
   </div>
 {/snippet}
 
@@ -148,7 +148,7 @@
         {/if}
       </p>
       {#if st.reason === 'guest'}<button class="btn primary" onclick={() => signIn()}>{L('Mit Google anmelden', 'Sign in with Google')}</button>{/if}
-      <a href="#/cards-guide" class="lnk"><CardIcon name="guide" size={15} /> {L('So funktioniert Tauschen', 'How trading works')}</a>
+      <a href="#/cards-guide/trades" class="lnk"><CardIcon name="guide" size={15} /> {L('So funktioniert Tauschen', 'How trading works')}</a>
     </div>
     {#if trades.list.length}{@render history()}{/if}
   {:else}
@@ -172,7 +172,7 @@
           <div class="cpanel empty rise">
             <CardIcon name="trade" size={30} />
             <p>{L('Noch keine bestätigten Freunde. Freunde fügst du im Konto-Fenster hinzu (Menü oben rechts).', 'No confirmed friends yet. Add friends in the account dialog (menu, top right).')}</p>
-            <a href="#/cards-guide" class="lnk"><CardIcon name="guide" size={15} /> {L('So funktioniert Tauschen', 'How trading works')}</a>
+            <a href="#/cards-guide/trades" class="lnk"><CardIcon name="guide" size={15} /> {L('So funktioniert Tauschen', 'How trading works')}</a>
           </div>
         {/each}
       </div>
@@ -222,7 +222,7 @@
       <div class="cpanel empty rise">
         <CardIcon name="trade" size={30} />
         <p>{tab === 'in' ? L('Keine Angebote im Eingang. Sobald dir jemand etwas vorschlägt, erscheint es hier.', 'Your inbox is empty. Offers from friends show up here.') : L('Du hast noch nichts angeboten. Starte einen neuen Tausch mit einem Freund.', 'You have not offered anything yet. Start a new trade with a friend.')}</p>
-        <a href="#/cards-guide" class="lnk"><CardIcon name="guide" size={15} /> {L('So funktioniert Tauschen', 'How trading works')}</a>
+        <a href="#/cards-guide/trades" class="lnk"><CardIcon name="guide" size={15} /> {L('So funktioniert Tauschen', 'How trading works')}</a>
       </div>
     {:else}<p class="hint">…</p>{/if}
   {/each}

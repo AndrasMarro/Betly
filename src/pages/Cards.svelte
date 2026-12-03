@@ -52,8 +52,6 @@
     shop: ['Themes, Kartenrücken, Titel, Rahmen', 'Themes, card backs, titles, frames'],
     'cards-guide': ['So funktionieren Karten', 'How cards work'],
   };
-  let innerWidth = $state(1200);
-  const wide = $derived(innerWidth >= 1100);
   let headEl: HTMLElement | undefined;
   // on tab change: if scrolled far down (header out of view), glide back so the tab bar sits at the top
   let first = true;
@@ -67,26 +65,21 @@
   });
 </script>
 
-<svelte:window bind:innerWidth />
-
 <section class="wrap shell">
   <header class="head" bind:this={headEl}>
     <div class="ttl">
       <h1>{L('Tresor', 'Vault')}<span class="beta">Beta</span></h1>
       {#key page + settings.lang}<p class="sub">{L(SUB[page]?.[0] ?? '', SUB[page]?.[1] ?? '')}</p>{/key}
     </div>
-    <SupplyBar />
+    <div class="tools"><SupplyBar />{#if account.user}<QuestPanel />{/if}</div>
   </header>
   <CardNav current={page} />
-  <div class="body" class:wide={wide && account.user}>
-    {#if account.user}<QuestPanel {wide} />{/if}
-    <div class="stage">
-      {#key page}
-        {#if C}
-          <div class="pane" out:leave|global><C {id} {page} /></div>
-        {/if}
-      {/key}
-    </div>
+  <div class="stage">
+    {#key page}
+      {#if C}
+        <div class="pane" out:leave|global><C {id} {page} /></div>
+      {/if}
+    {/key}
   </div>
 </section>
 
@@ -98,8 +91,8 @@
   @keyframes subin { from { opacity: 0; transform: translateY(4px); } }
   h1 { margin: 0; font-size: 1.5rem; letter-spacing: -0.02em; display: flex; align-items: center; gap: 10px; }
   .beta { padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line-2); font-size: .62rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
-  .body.wide { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 20px; align-items: start; margin-top: 12px; }
-  .stage { position: relative; min-width: 0; }
+  .tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .stage { position: relative; min-width: 0; margin-top: 12px; }
   .pane { animation: in .35s var(--spring-snappy) backwards; }
   @keyframes in { from { opacity: 0; transform: translateY(8px); } }
   @media (max-width: 560px) { .shell { padding: 16px 12px 40px; } }
