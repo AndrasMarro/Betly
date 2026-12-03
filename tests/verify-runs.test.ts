@@ -1,7 +1,7 @@
 // Prüfer-Kern mit gemocktem Client: Fixture ok, manipuliert, fehlender Tag, kein Replay, Tagesbrett.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { verifyAll, loadEngine, type Client, type Engine, type Run } from '../scripts/verify-runs.ts';
+import { verifyAll, loadEngine, staleOk, type Client, type Engine, type Run } from '../scripts/verify-runs.ts';
 import { encode, decode } from '../src/games/replay.ts';
 import { playReplay } from '../src/games/replay/index.ts';
 
@@ -18,7 +18,7 @@ const mock = (runs: Run[]): Client => ({
   rpc: async (_f, a) => { calls.push(a); return { data: verdict(a.p_id), error: null }; },
 });
 const engine: Engine = { decode, playReplay };
-const load = async (v: string) => (v === 'gone' ? null : engine);
+const load = async (v: string) => (v === 'gone' || v === '9.5.0' ? null : engine);
 const run = async (id: string, f: ReturnType<typeof fx>, o: Partial<Run> = {}): Promise<Run> =>
   ({ id, board: f.replay.board, seed: f.replay.seed, version: f.replay.v, score: f.score, replay: await hex(f.replay), started_at: '2026-12-01T10:00:00Z', ...o });
 
@@ -29,6 +29,10 @@ const runs = [
   await run('bad', snake, { replay: (await run('x', bad)).replay }),
   await run('score', snake, { score: snake.score + 1 }),
   await run('seed', snake, { seed: 5 }),
+  await run('stale', { ...snake, replay: { ...snake.replay, v: '9.4.0' } }, { version: '9.5.1' }), // tab from before a release: the recording's own version is checked
+  await run('stalegone', { ...snake, replay: { ...snake.replay, v: '9.5.0' } }, { version: '9.5.1' }), // untagged older version
+  await run('picked', { ...snake, replay: { ...snake.replay, v: '9.1.0' } }, { version: '9.5.1' }), // too old: picking an old engine
+  await run('newer', { ...snake, replay: { ...snake.replay, v: '9.6.0' } }, { version: '9.5.1' }),
   await run('old', snake, { version: 'gone' }),
   await run('none', snake, { replay: null }),
   await run('junk', snake, { replay: '\\x0102' }),
@@ -42,10 +46,15 @@ assert.equal(by.score.p_ok, false);
 assert.equal(by.score.p_reason, 'score');
 assert.equal(by.seed.p_reason, 'mismatch');
 assert.equal(by.old.p_reason, 'old version');
+assert.deepEqual(by.stale, { p_id: 'stale', p_ok: true, p_score: snake.score, p_reason: null }, 'stale tab: checked with the version it was played on');
+assert.equal(by.stalegone.p_reason, 'old version', 'recording from an untagged version is not trusted');
+assert.equal(by.picked.p_reason, 'mismatch', 'a recording far older than the run cannot choose an old engine');
+assert.equal(by.newer.p_reason, 'mismatch', 'a recording newer than the run is not trusted');
+assert.ok(staleOk('3.24.2', '3.25.0') && !staleOk('3.25.0', '3.25.0') && !staleOk('2.99.0', '3.0.0') && !staleOk('x', '3.25.0'));
 assert.equal(by.none.p_reason, 'no replay');
 assert.equal(by.junk.p_reason, 'crash');
 assert.equal(by.daily.p_ok, true, 'Tagesbrett mit Zürcher Tag des Starts');
-assert.deepEqual(n, { verified: 2, rejected: 6, review: 0 });
+assert.deepEqual(n, { verified: 3, rejected: 9, review: 0 });
 assert.deepEqual(filter, [['status', 'pending'], ['reason', null]], 'only pending runs without a reason');
 
 // timed board: the server time is the score, the recording only has to be valid

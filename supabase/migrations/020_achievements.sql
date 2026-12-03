@@ -58,7 +58,7 @@ from (values
   ('tetris', 'tetris', 1, 2000), ('tetris', 'tetris', 2, 10000), ('tetris', 'tetris', 3, 40000),
   ('g2048', 'g2048', 1, 3000), ('g2048', 'g2048', 2, 10000), ('g2048', 'g2048', 3, 30000),
   ('snake', 'snake', 1, 100), ('snake', 'snake', 2, 300), ('snake', 'snake', 3, 700),
-  ('crossy', 'crossy', 1, 20), ('crossy', 'crossy', 2, 50), ('crossy', 'crossy', 3, 100),
+  ('crossy', 'crossy', 1, 20), ('crossy', 'crossy', 2, 50), ('crossy', 'crossy', 3, 125),
   ('ms-medium', 'minesweeper', 1, 240), ('ms-medium', 'minesweeper', 2, 150), ('ms-medium', 'minesweeper', 3, 90),
   ('memory-16-normal', 'memory', 1, 30), ('memory-16-normal', 'memory', 2, 20), ('memory-16-normal', 'memory', 3, 14),
   ('words-daily', 'words', 1, 5), ('words-daily', 'words', 2, 4), ('words-daily', 'words', 3, 3),

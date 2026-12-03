@@ -21,6 +21,16 @@ export type Client = {
 const root = fileURLToPath(new URL('..', import.meta.url));
 const URL_DEFAULT = 'https://wcztqzznlunixrdpschq.supabase.co'; // public, same as src/lib/account.svelte.ts
 
+/** A recording from an older tab counts only if its version is older than the one the server stamped, at most STALE_MINORS minor releases back in the same major. */
+export const STALE_MINORS = 3;
+export function staleOk(rec: string, run: string) {
+  const a = rec.split('.').map(Number), b = run.split('.').map(Number);
+  if (a.length !== 3 || b.length !== 3 || [...a, ...b].some((x) => !Number.isInteger(x) || x < 0)) return false;
+  if (a[0] !== b[0]) return false;
+  const older = a[1] < b[1] || (a[1] === b[1] && a[2] < b[2]);
+  return older && b[1] - a[1] <= STALE_MINORS;
+}
+
 /** PostgREST sends bytea as '\x…' hex. */
 const bytes = (s: string) => new Uint8Array(Buffer.from(s.replace(/^\\x/, ''), 'hex'));
 
@@ -64,6 +74,10 @@ export async function verifyAll(client: Client, load: (version: string) => Promi
     if (status === 'pending') { n.review++; log(`review ${id}`); return; } // outlier: waits for release_run
     if (ok) n.verified++; else { n.rejected++; log(`rejected ${id}: ${reason}`); }
   };
+  // A tab that was opened before a release still runs the old client: its recording carries that version, while the server stamped
+  // the run with the new one. Such a run is checked with the engine of the version it was played on (if that version is tagged).
+  const extra = new Map<string, Promise<Engine | null>>();
+  const engineOf = (v: string) => { if (!extra.has(v)) extra.set(v, load(v).catch(() => null)); return extra.get(v)!; };
   for (const [version, runs] of byVersion) {
     let engine: Engine | null;
     try { engine = await load(version); } catch (e) { log(`version ${version}: ${(e as Error).message}, ${runs.length} Läufe bleiben pending`); continue; }
@@ -73,8 +87,11 @@ export async function verifyAll(client: Client, load: (version: string) => Promi
         if (!run.replay) { await report(run.id, false, null, 'no replay'); continue; }
         try {
           const r = await engine.decode(bytes(run.replay));
-          if (r.board !== run.board || r.seed !== +run.seed || r.v !== run.version) { await report(run.id, false, null, 'mismatch'); continue; }
-          const res = engine.playReplay(r, run.board === 'snake-daily' ? dayOf(run.started_at) : undefined);
+          if (r.board !== run.board || r.seed !== +run.seed) { await report(run.id, false, null, 'mismatch'); continue; }
+          if (r.v !== run.version && !staleOk(r.v, run.version)) { await report(run.id, false, null, 'mismatch'); continue; } // no picking an engine version
+          const eng = r.v === run.version ? engine : await engineOf(r.v);
+          if (!eng) { await report(run.id, false, null, 'old version'); continue; }
+          const res = eng.playReplay(r, run.board === 'snake-daily' ? dayOf(run.started_at) : undefined);
           if (timed.has(run.board)) { // run.score is the server time; the recording only has to be valid and not much longer than that
             if (!res.ok) await report(run.id, false, run.score, res.reason ?? 'replay');
             else if (res.score > (run.score ?? 0) + 5) await report(run.id, false, run.score, 'too_long');
@@ -85,6 +102,7 @@ export async function verifyAll(client: Client, load: (version: string) => Promi
       }
     } finally { engine?.dispose?.(); }
   }
+  for (const e of extra.values()) (await e)?.dispose?.();
   log(`verified ${n.verified}, rejected ${n.rejected}, review ${n.review}`);
   return n;
 }
