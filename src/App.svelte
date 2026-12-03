@@ -151,11 +151,11 @@
       <button class="btn icon ghost music" class:off={!settings.music || !settings.sound} onclick={() => (settings.music = !(settings.music && settings.sound)) && (settings.sound = true)} aria-label={t('settings.music')} aria-pressed={settings.music && settings.sound}>
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M9 18V5l11-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="17" cy="16" r="3" /></svg>
       </button>
-      <button class="btn icon ghost acct" onclick={() => (ui.account = true)} aria-label={t('acc.title')} title={ui.signedIn ? account.user?.email : t('acc.google')}>
+      <button class="btn icon ghost acct" class:pic={(account.user && !account.user.guest) || (!account.user && !!bootPic)} onclick={() => (ui.account = true)} aria-label={t('acc.title')} title={ui.signedIn ? account.user?.email : t('acc.google')}>
         {#if account.user && !account.user.guest}
-          <Avatar avatar={account.user.avatarCard} upload={account.user.upload} google={account.user.picReady ? account.user.avatar : null} name={settings.name || account.user.name || '?'} size={30} />
+          <Avatar avatar={account.user.avatarCard} upload={account.user.upload} google={account.user.picReady ? account.user.avatar : null} name={settings.name || account.user.name || '?'} size={36} />
         {:else if !account.user && bootPic}
-          <Avatar avatar={bootPic.card} upload={bootPic.upload} google={bootPic.g} name={settings.name || '?'} size={30} />
+          <Avatar avatar={bootPic.card} upload={bootPic.upload} google={bootPic.g} name={settings.name || '?'} size={36} />
         {:else}
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="8" r="4" /><path d="M4 21a8 8 0 0 1 16 0" /></svg>
         {/if}
@@ -230,6 +230,10 @@
   .tools { display: flex; gap: 6px; align-items: center; }
   .music.off { opacity: 0.4; }
   .acct { overflow: hidden; padding: 0; }
+  /* own picture: the photo is the button, no second ring around it */
+  .acct.pic { border-color: transparent; background: none; }
+  .acct.pic :global(.av) { box-shadow: 0 0 0 1px var(--line-2); transition: box-shadow .2s var(--ease-snap); }
+  @media (hover: hover) { .acct.pic:hover :global(.av) { box-shadow: 0 0 0 2px var(--accent); } }
   .music.off svg { stroke-dasharray: 2 2; }
   .balance {
     display: inline-flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 6px 0 10px; border-radius: 999px; border: 1px solid var(--line-2);

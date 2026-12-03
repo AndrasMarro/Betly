@@ -14,7 +14,7 @@ const META = 'betly-sync'; // { uid, keys: { key: { v: last synced value, t: ser
 const SKIP = new Set(['betly:id', 'betly:sealed']); // leftovers of the old wallet seal
 const NOSYNC = (k: string) => k === 'betly:wallet'; // the balance lives on the server (RPCs in state.svelte.ts), not in saves
 
-export type Me = { id: string; guest: boolean; email?: string; name?: string; avatar?: string; avatarCard?: string | null; upload?: string | null; frame?: string | null; showCards?: string[]; showWeapons?: string[]; picReady?: boolean };
+export type Me = { id: string; guest: boolean; email?: string; name?: string; avatar?: string; avatarCard?: string | null; upload?: string | null; frame?: string | null; showCards?: string[]; showWeapons?: string[]; invisible?: boolean; picReady?: boolean };
 export const account = $state({ user: null as null | Me, busy: false, error: '' });
 
 // the own picture choice (upload / card / Google) is cached so a reload renders it at once instead of flipping initial -> Google -> choice
@@ -102,6 +102,15 @@ export async function renameTo(name: string, pay = false): Promise<string | null
     return null;
   } catch { return 'net'; }
 }
+/** Invisible: friends see you offline (no heartbeat). Returns an error text or null. */
+export async function setInvisible(on: boolean): Promise<string | null> {
+  const u = account.user;
+  if (!u || u.guest) return picErr('guest');
+  const prev = !!u.invisible;
+  u.invisible = on;
+  try { const { error } = await (await sb()).rpc('set_invisible', { p_on: on }); if (error) { u.invisible = prev; return picErr(error.message); } return null; }
+  catch { u.invisible = prev; return NET(); }
+}
 /** The own picture choice, frame and showcase from `my_profile`. */
 export async function loadProfile() {
   const u = account.user;
@@ -109,7 +118,7 @@ export async function loadProfile() {
   const { data } = await (await sb()).rpc('my_profile');
   const r = data?.[0];
   if (account.user?.id !== u.id) return;
-  if (r) { u.avatarCard = r.avatar ?? null; u.upload = r.upload ?? null; u.frame = r.frame ?? null; u.showCards = r.show_cards ?? []; u.showWeapons = r.show_weapons ?? []; cachePic(u); }
+  if (r) { u.avatarCard = r.avatar ?? null; u.upload = r.upload ?? null; u.frame = r.frame ?? null; u.showCards = r.show_cards ?? []; u.showWeapons = r.show_weapons ?? []; u.invisible = !!r.invisible; cachePic(u); }
   u.picReady = true;
 }
 const NET = () => (settings.lang === 'de' ? 'Nicht erreichbar.' : 'Unreachable.');

@@ -9,8 +9,7 @@
   import Avatar from './Avatar.svelte';
   import BetlyCard from './BetlyCard.svelte';
   import CardIcon from './CardIcon.svelte';
-  import { WEAPONS, RCOLOR, RNAME } from '../lib/weapons.svelte';
-  const SHOT = Object.fromEntries(Object.entries(import.meta.glob('../assets/cases/*.webp', { eager: true, import: 'default' })).map(([k, v]) => [k.split('/').pop()!.replace('.webp', ''), v as string]));
+  import ShowcaseView from './ShowcaseView.svelte';
   let { friend, onback }: { friend: Friend; onback: () => void } = $props();
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
   let p = $state<FriendProfile | null>(null), album = $state<AlbumRow[]>([]), err = $state(''), alive = true;
@@ -25,8 +24,6 @@
   const cards = $derived(CARD_SET_1.filter((c) => (qty[c.id] ?? 0) > 0).sort((a, b) => RANK[a.rarity] - RANK[b.rarity] || a.no - b.no));
   const since = $derived(p?.since ? new Date(p.since).toLocaleDateString(settings.lang === 'de' ? 'de-CH' : 'en-GB') : '');
   const shown = $derived(p ?? { name: friend.name, code: friend.code, title: friend.title, frame: friend.frame, avatar: friend.avatar, photo: friend.photo, upload: friend.upload, online: friend.online });
-  const showCards = $derived((p?.show_cards ?? []).map((id) => CARD_SET_1.find((c) => c.id === id)).filter((c) => !!c));
-  const showWeapons = $derived((p?.show_weapons ?? []).map((id) => WEAPONS.find((w) => w.id === id)).filter((w) => !!w));
 </script>
 
 <div class="fp">
@@ -42,15 +39,8 @@
   </div>
   {#if err}<p class="small muted">{err}</p>
   {:else if p}
-    {#if showCards.length || showWeapons.length}
-      <section class="show" aria-label="Showcase">
-        {#if showCards.length}<div class="sc">{#each showCards as c (c.id)}<BetlyCard card={toCard(c)} width={112} />{/each}</div>{/if}
-        {#if showWeapons.length}
-          <div class="sw">{#each showWeapons as w (w.id)}
-            <div class="wt" style:--rc={RCOLOR[w.rarity]}><img src={SHOT[w.id]} alt="" draggable="false" /><b>{w.name}</b><small>{RNAME[w.rarity][settings.lang === 'de' ? 0 : 1]}</small></div>
-          {/each}</div>
-        {/if}
-      </section>
+    {#if p.show_cards?.length || p.show_weapons?.length}
+      <section class="show" aria-label="Showcase"><ShowcaseView cards={p.show_cards ?? []} weapons={p.show_weapons ?? []} /></section>
     {/if}
     <div class="stat"><b class="mono">{p.kinds} / {CARD_SET_1.length}</b><span>{L('Karten gesammelt', 'cards collected')}</span></div>
     <a class="btn primary" href="#/trades?to={friend.uid}" onclick={() => (ui.account = false)}><CardIcon name="trade" size={18} />{L('Tauschen', 'Trade')}</a>
@@ -77,13 +67,7 @@
   .muted { color: var(--muted); }
   .onl { font-size: 0.74rem; }
   .onl.on { color: #34d17b; }
-  .show { display: grid; gap: 14px; padding: 14px 10px; border-radius: 18px; background: var(--bg-2); }
-  .sc { display: grid; grid-template-columns: repeat(auto-fit, minmax(112px, 1fr)); gap: 10px; justify-items: center; line-height: 0; }
-  .sw { display: grid; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); gap: 8px; }
-  .wt { display: grid; justify-items: center; gap: 2px; padding: 8px 6px; border-radius: 14px; background: color-mix(in srgb, var(--rc) 14%, var(--surface)); border: 1px solid color-mix(in srgb, var(--rc) 60%, transparent); text-align: center; min-width: 0; }
-  .wt img { width: 100%; max-width: 96px; aspect-ratio: 1; object-fit: contain; }
-  .wt b { font-size: 0.78rem; font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .wt small { font-size: 0.68rem; color: var(--rc); }
+  .show { padding: 6px 10px; border-radius: 18px; background: var(--bg-2); }
   .stat { display: flex; align-items: baseline; justify-content: center; gap: 8px; padding: 10px; border-radius: 14px; background: var(--bg-2); }
   .stat b { font-size: 1.2rem; }
   .stat span { color: var(--muted); font-size: 0.82rem; }

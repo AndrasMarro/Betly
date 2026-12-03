@@ -1433,6 +1433,7 @@ async function best(db: PGlite, uid: string, score: number) {
   await assert.rejects(call(null, `select * from public.friend_profile($1)`, [a]), /permission denied/);
 
   // 018: upload path only in the own folder, card and upload exclude each other, online for friends, showcase only owned
+  await db.exec(`drop function if exists public.my_profile()`); // 019 widened its return type
   await db.exec(readFileSync(new URL('018_profile_plus.sql', dir), 'utf8'));
   const up = `${a}/abcdef1234.webp`;
   await assert.rejects(call(a, `select public.set_upload($1)`, [`${b}/abcdef1234.webp`]), /path/);
@@ -1454,6 +1455,16 @@ async function best(db: PGlite, uid: string, score: number) {
   assert.deepEqual([fa.online, fa.upload], [true, up]);
   await db.query(`update public.profiles set last_seen = now() - interval '5 minutes' where id = $1`, [a]);
   assert.equal(((await call(b, `select * from public.my_friends()`)).rows[0] as Fr).online, false);
+  // 019: invisible stops the heartbeat, friends see offline; visible again is online at once
+  await db.exec(readFileSync(new URL('019_invisible.sql', dir), 'utf8'));
+  await call(a, `select public.set_invisible(true)`);
+  await call(a, `select public.ping()`);
+  assert.equal(((await call(b, `select * from public.my_friends()`)).rows[0] as Fr).online, false);
+  assert.equal(((await call(a, `select * from public.my_profile()`)).rows[0] as { invisible: boolean }).invisible, true);
+  await assert.rejects(call(b, `update public.profiles set invisible = false where id = $1`, [a])); // no direct writes
+  await call(a, `select public.set_invisible(false)`);
+  assert.equal(((await call(b, `select * from public.my_friends()`)).rows[0] as Fr).online, true);
+  await db.query(`update public.profiles set last_seen = now() - interval '5 minutes' where id = $1`, [a]);
   await db.query(`insert into public.friends (from_id, to_id, accepted) values ($1, $2, false)`, [c, a]);
   await call(c, `select public.ping()`);
   const req = ((await call(a, `select * from public.my_friends()`)).rows as (Fr & { state: string })[]).find((x) => x.state === 'incoming')!;

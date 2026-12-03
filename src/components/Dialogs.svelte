@@ -8,9 +8,11 @@
   import { JASS, FULL } from '../lib/decks';
   import CardIcon from './CardIcon.svelte';
   import { shop, owns, loadShop } from '../lib/shop.svelte';
-  import { account, signIn, renameTo, nameInfo, nameError } from '../lib/account.svelte';
+  import { account, signIn, renameTo, nameInfo, nameError, setInvisible } from '../lib/account.svelte';
   import { say } from '../lib/ranks.svelte';
   import AccountDialog from './AccountDialog.svelte';
+  import Avatar from './Avatar.svelte';
+  import AvatarPicker from './AvatarPicker.svelte';
 
   let credits: HTMLDialogElement, prefs: HTMLDialogElement, gate: HTMLDialogElement;
   let draft = $state('');
@@ -36,9 +38,34 @@
   $effect(() => { if (ui.credits) credits.showModal(); else credits.close(); });
   $effect(() => { if (ui.settings) prefs.showModal(); else prefs.close(); });
   // the welcome screen's Google button: the notice counts as read, then off to Google
+  // Cause of the repeated welcome: the settings are saved by an effect (a microtask) that never ran before the redirect, and
+  // 'betly:hi' was only set after the name dialog resolved. So both are written synchronously here, plus a flag for the greeting.
   function welcomeGoogle() {
     settings.accepted = true;
+    try {
+      localStorage.setItem('betly:settings', JSON.stringify(settings));
+      sessionStorage.setItem('betly:hi', '1');
+      sessionStorage.setItem('betly:google', '1');
+    } catch {}
     signIn();
+  }
+  let hi: HTMLDialogElement, hiOpen = $state(false), pick = $state(false), invMsg = $state('');
+  $effect(() => {
+    if (hiOpen || !account.user || account.user.guest) return;
+    try { if (sessionStorage.getItem('betly:google')) { sessionStorage.removeItem('betly:google'); hiOpen = true; } } catch {}
+  });
+  $effect(() => { if (hiOpen) hi.showModal(); else if (hi?.open) hi.close(); });
+  $effect(() => { if (!ui.settings) { pick = false; invMsg = ''; } });
+  async function toggleInv(on: boolean) { invMsg = (await setInvisible(on)) ?? ''; }
+  function place(e: Event) {
+    const pop = e.currentTarget as HTMLElement;
+    if ((e as ToggleEvent).newState !== 'open') return;
+    const btn = document.querySelector(`[popovertarget="${pop.id}"]`) as HTMLElement, r = btn.getBoundingClientRect();
+    const h = pop.offsetHeight, below = innerHeight - r.bottom - 12 >= h || r.top < h + 12;
+    pop.style.width = r.width + 'px';
+    pop.style.left = Math.max(8, Math.min(innerWidth - r.width - 8, r.left)) + 'px';
+    pop.style.top = Math.max(8, below ? r.bottom + 6 : r.top - h - 6) + 'px';
+    (pop.querySelector('.on') as HTMLElement | null)?.focus();
   }
   $effect(() => {
     if (ui.nameAsk) { draft = settings.name; gateErr = ''; if (!gate.open) gate.showModal(); }
@@ -137,11 +164,20 @@
 
 {#snippet decks(supported: Deck[], which: 'cards' | 'cards52')}
   {@const cur = pickDeck(settings[which], supported)}
-  <div class="decks" role="radiogroup">
-    {#each decksFor(supported) as d}
-      <button type="button" role="radio" aria-checked={cur === d.id} class="deck" class:on={cur === d.id} onclick={() => setDeck(which, d.id)}>
-        <JassCard icon card={{ s: 0, r: 6 }} deck={d.id === 'classic' ? 'fr' : d.id} />
-        <span>{d[settings.lang === 'en' ? 'en' : 'de']}</span>
+  {@const list = decksFor(supported)}
+  {@const now = list.find((d) => d.id === cur) ?? list[0]}
+  {@const pid = 'dk-' + which}
+  <button type="button" class="dsel" popovertarget={pid} aria-haspopup="listbox">
+    <span class="dprev"><JassCard icon card={{ s: 0, r: 6 }} deck={now.id === 'classic' ? 'fr' : now.id} /></span>
+    <span class="dname">{now[settings.lang === 'en' ? 'en' : 'de']}</span>
+    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+  </button>
+  <div id={pid} class="dpop" popover="auto" role="listbox" aria-label={L('Kartenblatt', 'Card deck')} ontoggle={place}>
+    {#each list as d}
+      <button type="button" role="option" aria-selected={cur === d.id} class="drow" class:on={cur === d.id} onclick={(e) => { setDeck(which, d.id); (e.currentTarget as HTMLElement).closest<HTMLElement>('[popover]')?.hidePopover(); }}>
+        <span class="dprev big"><JassCard icon card={{ s: 0, r: 6 }} deck={d.id === 'classic' ? 'fr' : d.id} /></span>
+        <span class="dname">{d[settings.lang === 'en' ? 'en' : 'de']}</span>
+        {#if cur === d.id}<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10" /></svg>{/if}
       </button>
     {/each}
   </div>
@@ -151,9 +187,23 @@
   <div class="dlg">
     <header><h2>{t('settings.title')}</h2><button class="btn icon sm ghost" onclick={() => (ui.settings = false)} aria-label={t('close')}>×</button></header>
 
+    {#if pick}
+      <div class="view"><AvatarPicker onclose={() => (pick = false)} /></div>
+    {:else}
+    <div class="view">
     <section class="sec">
       <h3>{L('Spieler', 'Player')}</h3>
       <div class="field">{t('settings.name')}<b class="pname">{settings.name}</b>{@render nameBox()}</div>
+      {#if account.user && !account.user.guest}
+        <div class="field">{L('Profilbild', 'Profile picture')}
+          <div class="nrow">
+            <Avatar avatar={account.user.avatarCard} upload={account.user.upload} google={account.user.avatar} name={settings.name} frame={account.user.frame} size={48} />
+            <button class="btn sm" onclick={() => (pick = true)}>{L('Ändern', 'Change')}</button>
+          </div>
+        </div>
+        <label class="switch"><span>{L('Unsichtbar (Freunde sehen dich offline)', 'Invisible (friends see you offline)')}</span><input type="checkbox" checked={!!account.user.invisible} onchange={(e) => toggleInv(e.currentTarget.checked)} /></label>
+        {#if invMsg}<p class="small accent" role="alert">{invMsg}</p>{/if}
+      {/if}
       <div class="field">{t('settings.lang')}
         <div class="seg">
           <button class:on={settings.lang === 'de'} onclick={() => (settings.lang = 'de')}>Deutsch</button>
@@ -203,6 +253,19 @@
       <h3>{L('Spiel', 'Game')}</h3>
       <label class="switch"><span>{t('settings.bots')}</span><input type="checkbox" bind:checked={settings.bots} /></label>
     </section>
+    </div>
+    {/if}
+  </div>
+</dialog>
+
+<dialog bind:this={hi} onclose={() => (hiOpen = false)}>
+  <div class="dlg hi">
+    {#if account.user}
+      <Avatar avatar={account.user.avatarCard} upload={account.user.upload} google={account.user.avatar} name={settings.name} frame={account.user.frame} size={72} />
+    {/if}
+    <h2>{L('Mit Google angemeldet', 'Signed in with Google')}</h2>
+    <p class="pname">{settings.name}</p>
+    <button class="btn primary big" onclick={() => (hiOpen = false)}>{L("Alles klar, los geht's", "Got it, let's play")}</button>
   </div>
 </dialog>
 
@@ -268,12 +331,23 @@
   .sec h3 { margin: 0; font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
   .two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
   .col { display: grid; gap: 12px; }
-  .decks { display: grid; grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); gap: 8px; }
-  .deck { display: grid; justify-items: center; gap: 6px; padding: 10px 6px; min-height: 44px; border-radius: 14px; border: 1px solid var(--line-2); background: var(--bg); color: var(--text); font-size: 0.74rem; line-height: 1.2; text-align: center; transition: transform 0.25s var(--spring-snappy, var(--ease-snap)); }
-  .deck.on { outline: 2px solid var(--accent); outline-offset: 1px; }
-  @media (hover: hover) { .deck:hover { transform: translateY(-2px); } }
+  .dsel, .drow { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 6px 12px; border-radius: 14px; border: 1px solid var(--line-2); background: var(--bg); color: var(--text); font-size: 0.9rem; text-align: left; transition: transform 0.25s var(--spring-snappy, var(--ease-snap)); }
+  .dsel svg { margin-left: auto; color: var(--muted); }
+  .dname { flex: 1; min-width: 0; }
+  .dprev { display: grid; width: 32px; flex: none; }
+  .dprev.big { width: 48px; }
+  .dpop { inset: auto; margin: 0; top: 0; left: 0; display: none; gap: 4px; padding: 6px; max-height: min(70vh, 480px); overflow: auto; border: 1px solid var(--line-2); border-radius: 16px; background: var(--surface); color: var(--text); box-shadow: 0 20px 44px -12px rgba(0, 0, 0, 0.65); }
+  .dpop:popover-open { display: grid; animation: dd 0.22s var(--spring-snappy, var(--ease-snap)) both; }
+  .drow { min-height: 76px; border-color: transparent; background: var(--bg-2); }
+  .drow.on { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .drow svg { color: var(--accent); }
+  .dsel:focus-visible, .drow:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  @media (hover: hover) { .dsel:hover, .drow:hover { transform: translateY(-1px); } }
+  .view { display: grid; gap: 16px; animation: vin 0.28s var(--spring-snappy, var(--ease-snap)) both; }
+  @keyframes vin { from { opacity: 0; transform: translateY(6px); } }
+  .hi { justify-items: center; text-align: center; min-width: min(320px, 80vw); }
   @media (max-width: 560px) { .two { grid-template-columns: 1fr; } .dlg { padding: 18px; } }
-  @media (prefers-reduced-motion: reduce) { .deck, .th.more .sw { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { .dsel, .drow, .th.more .sw { transition: none; } .dpop:popover-open, .view { animation: none; } }
   .th.on { outline: 2px solid var(--accent); outline-offset: 1px; }
   .sw { width: 100%; height: 34px; border-radius: 8px; background: linear-gradient(135deg, var(--bg) 0 50%, var(--felt) 50% 80%, var(--accent) 80%); border: 1px solid var(--line-2); }
   .links a { color: var(--muted); }
