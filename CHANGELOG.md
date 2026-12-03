@@ -9,7 +9,8 @@ Betly folgt [Semantic Versioning](https://semver.org/lang/de/): `MAJOR.MINOR.PAT
 
 Jede Version gehört zu einem Commit (Kurz-Hash in der Liste); `bash scripts/tag-versions.sh` setzt dafür die Git-Tags `vX.Y.Z` und pusht sie. Die Version steht auch in `package.json` und klein im Footer der Seite. Die drei Commits mit dem vorläufigen Präfix `v2.1.10a` sind nachträglich als 2.20.0, 2.20.1 und 2.21.0 eingeordnet.
 
-- **3.27.0** (2026-12-03) Erfolge-Seite: nach Classic und Arcade gegliedert, pro Spiel «2/6 geschafft» statt «Noch nicht gespielt», runder Pfeil-Knopf zum Spiel, alle Fortschrittsbalken gleich lang, «Alle abholen» holt alle abholbaren Erfolge nacheinander (Karten öffnen nacheinander)
+- **3.27.1** (2026-12-03) Erfolge: Belohnungen nebeneinander und rechtsbündig (Credits kurz als 15k), feste Spalte ganz rechts mit Platzhalter, Haken oder Abholen-Knopf; «Spielen ➜» als beschrifteter Knopf
+- **3.27.0** `4c735aa` (2026-12-03) Erfolge-Seite: nach Classic und Arcade gegliedert, pro Spiel «2/6 geschafft» statt «Noch nicht gespielt», runder Pfeil-Knopf zum Spiel, alle Fortschrittsbalken gleich lang, «Alle abholen» holt alle abholbaren Erfolge nacheinander (Karten öffnen nacheinander)
 - **3.26.3** `03d42c9` (2026-12-03) Retro Crossy Run: die Strecke wird schon geholt, wenn die Runde bereit ist, und steht bis zum ersten Sprung still; sie wechselt nicht mehr beim ersten Sprung, und die Aufzeichnung für die Prüfung beginnt genau dort
 - **3.26.2** `401445b` (2026-12-03) Erfolgs-Karte aufdecken: das Modal erscheint mittig statt an der Erfolgs-Liste (die Liste schliesst sich, das Modal hängt am Seitenkörper), «Aufdecken» funktioniert wieder, Esc schliesst immer; bei nur einer Karte kein «Alle aufdecken»
 - **3.26.1** `9e6e4a3` (2026-12-03) Doku: `AGENTS.md` für andere KI-Agenten, To-Dos nach «extern machbar» und «braucht Andras» markiert

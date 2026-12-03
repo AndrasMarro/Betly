@@ -75,7 +75,7 @@
         <header>
           <h3>{game ? gameName(game) : g.id}</h3>
           <span class="new" class:hot={g.hot}>{L(`${g.doneN}/${g.all.length} geschafft`, `${g.doneN}/${g.all.length} done`)}</span>
-          {#if game?.live}<a class="go" href="#/{g.id}" title={L('Spielen', 'Play')} aria-label={L('Spielen', 'Play')}><TankIcon name="arrow-right" size={18} /></a>{/if}
+          {#if game?.live}<a class="go" href="#/{g.id}" title={L('Spielen', 'Play')} aria-label={L('Spielen', 'Play')}><span>{L('Spielen', 'Play')}</span><TankIcon name="arrow-right" size={16} /></a>{/if}
         </header>
         <div class="list">{#each g.shown as a (a.id)}<AchievementRow {a} />{/each}</div>
       </section>
@@ -106,7 +106,7 @@
   .fails { margin: 0 0 12px; padding-left: 18px; color: var(--danger, #ff6b6b); font-size: .85rem; }
   .grp h3 { margin: 0; font-size: 1.15rem; margin-right: auto; }
   .new.hot { background: color-mix(in srgb, var(--accent) 30%, transparent); border-color: var(--accent); font-weight: 600; }
-  .go { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--line-2); background: var(--surface-2); color: var(--text); transition: transform .3s var(--spring-snappy), border-color .2s var(--ease-snap); }
+  .go { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 12px 0 14px; border-radius: 999px; font-size: .85rem; font-weight: 600; text-decoration: none; border: 1px solid var(--line-2); background: var(--surface-2); color: var(--text); transition: transform .3s var(--spring-snappy), border-color .2s var(--ease-snap); }
   .go:active { transform: scale(.92); }
   @media (hover: hover) { .go:hover { border-color: var(--accent); color: var(--accent); } }
   .new { font-size: .8rem; padding: 3px 10px; border-radius: 999px; color: var(--text); background: color-mix(in srgb, var(--accent) 16%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line)); }
