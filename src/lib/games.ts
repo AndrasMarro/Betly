@@ -3,7 +3,7 @@ import { settings } from './state.svelte';
 export type Cat = 'classic' | 'arcade';
 // group: the classics are shown as card games first, then table games, each alphabetical
 // party: can be played together (rooms or shared tables); tags: extra search words, German and English
-export type Game = { id: string; name: string | [de: string, en: string]; cat: Cat; live?: boolean; group?: 'cards' | 'table'; party?: boolean; tags?: string };
+export type Game = { id: string; name: string | [de: string, en: string]; cat: Cat; live?: boolean; group?: 'cards' | 'table' | 'luck' | 'play'; party?: boolean; tags?: string };
 
 export const GAMES: Game[] = [
   { id: 'roulette', group: 'table', name: 'Roulette', cat: 'classic', live: true, party: true, tags: 'kessel kugel wheel tisch table' },
@@ -49,6 +49,9 @@ export const GAMES: Game[] = [
   { id: 'tanks', live: true, name: ['Pappkameraden', 'Cardboard Tanks'], cat: 'arcade', party: true, tags: 'panzer tanks pappe karton cardboard blech tin schiessen shoot minen mines koop coop missionen missions action' },
   { id: 'tetris', live: true, name: 'Tetris', cat: 'arcade', party: true, tags: 'blöcke blocks steine puzzle versus' },
 ];
+// arcade: games of chance with a stake vs. games of skill and party games (stakes optional)
+const PLAY = new Set(['crossy', 'snake', 'minesweeper', 'g2048', 'words', 'memory', 'ships', 'slf', 'doodle', 'tanks', 'tetris']);
+for (const g of GAMES) if (g.cat === 'arcade') g.group = PLAY.has(g.id) ? 'play' : 'luck';
 
 export const gameName = (g: Game) => (typeof g.name === 'string' ? g.name : g.name[settings.lang === 'de' ? 0 : 1]);
 export const byId = (id: string) => GAMES.find((g) => g.id === id);

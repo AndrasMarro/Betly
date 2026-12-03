@@ -224,15 +224,19 @@
 
 <style>
   .art { position: relative; height: 100%; overflow: hidden; display: grid; place-items: center; background: radial-gradient(ellipse at 50% 20%, var(--felt), var(--felt-2)); }
+  /* bright full-bleed scenes are toned down to the same level as the dark stages */
+  .art.dice > :global(*), .art.snake > :global(*), .art.crossy > :global(*), .art.hop > :global(*) { filter: saturate(.82) brightness(.86); }
+  /* one stage light for every tile: soft vignette and a darker floor, so drawings and photos sit in the same room */
+  .art::after { content: ''; position: absolute; inset: 0; z-index: 3; pointer-events: none; background: radial-gradient(ellipse 80% 70% at 50% 40%, transparent 50%, rgba(0, 0, 0, .45)), linear-gradient(transparent 70%, rgba(0, 0, 0, .3)); }
   .art.slots { background: radial-gradient(ellipse at 50% 20%, #2a1b10, #120b07); }
   .art.rocket { background: radial-gradient(ellipse at 70% 10%, #24204a, #0a0918); }
   .art.mines { background: radial-gradient(ellipse at 50% 20%, #1c2a3a, #0b121b); }
-  .art.balloon { background: linear-gradient(180deg, #5aa9f0, #bfe3fb); }
+  .art.balloon { background: radial-gradient(ellipse at 50% 30%, #2f6aa8, #0e2342 80%); }
   .bln { position: absolute; inset: 0; display: grid; place-items: center; }
   .bb { height: 78%; transform-origin: 50% 90%; transition: transform 0.5s cubic-bezier(.3, 1.6, .5, 1); filter: drop-shadow(0 8px 12px rgba(20,40,80,.25)); }
   :global(.game:hover) .bb, :global(.dailycard:hover) .bb { transform: scale(1.12); }
   .bm { position: absolute; top: 34%; color: #fff; font-weight: 700; font-size: 1.2rem; text-shadow: 0 2px 4px rgba(0,0,0,.3); }
-  .cl { position: absolute; left: 12%; top: 18%; width: 70px; height: 22px; border-radius: 999px; background: rgba(255,255,255,.85); box-shadow: 150px 40px 0 -4px rgba(255,255,255,.7); }
+  .cl { position: absolute; left: 12%; top: 18%; width: 70px; height: 22px; border-radius: 999px; background: rgba(255,255,255,.85); box-shadow: 150px 40px 0 -4px rgba(255,255,255,.7); opacity: .3; }
   .art.durak { background: radial-gradient(ellipse at 50% 30%, #2d6a4a, #173a2a); }
   .dk { position: relative; display: flex; --cw: 64px; padding-top: 24px; }
   .dkc { margin-left: -22px; rotate: calc((var(--i) - 1) * 12deg); transform-origin: 50% 120%; transition: rotate 0.5s var(--ease-snap); }
@@ -289,8 +293,8 @@
   .art.tanks { background: radial-gradient(ellipse at 50% 30%, #2c3a5e, #141b2e 80%); }
   .tankimg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transition: transform 0.7s var(--spring-smooth); }
   :global(.game:hover) .tankimg, :global(.dailycard:hover) .tankimg { transform: scale(1.06); }
-  .art.doodle { background: radial-gradient(circle at 25% 20%, rgba(255,255,255,.16), transparent 45%), linear-gradient(160deg, #c79a62, #9c6c3a); }
-  .kp { position: relative; width: 250px; height: 170px; }
+  .art.doodle { background: radial-gradient(ellipse at 50% 30%, #4a3622, #160e07 80%); }
+  .kp { position: relative; width: 250px; height: 170px; transform: scale(.88); }
   .kp .card { position: absolute; width: 118px; height: 88px; border-radius: 4px; background: #fffdf6; box-shadow: 0 10px 18px -8px rgba(0,0,0,.55); display: grid; place-items: center; transition: transform 0.6s var(--spring-smooth); }
   .kp .card svg { width: 100%; height: 100%; }
   .kp .c1 { left: 0; top: 8px; rotate: -7deg; }
@@ -306,14 +310,14 @@
   @keyframes sketch { from { stroke-dashoffset: 200; } }
   .kp .pen { position: absolute; right: 18px; bottom: 6px; width: 74px; height: 10px; border-radius: 3px; rotate: -32deg; background: linear-gradient(90deg, #2b2a3a 0 14%, #f5d90a 14% 86%, #e5484d 86%); box-shadow: 0 4px 8px rgba(0,0,0,.35); }
   .kp .pen::before { content: ''; position: absolute; left: -12px; top: 0; border: 5px solid transparent; border-right: 12px solid #f3d6a4; border-left: 0; }
-  .art.slf { background: radial-gradient(ellipse at 50% 30%, #3a2a5a, #160e24 80%); }
-  .sheet { position: relative; width: 190px; padding: 18px 16px 14px; border-radius: 10px; transform: rotate(-3deg); color: #2b2a3a; display: grid; gap: 6px; box-shadow: 0 16px 30px rgba(0,0,0,.5); transition: transform 0.5s var(--spring-smooth);
-    background: linear-gradient(rgba(70,110,200,.16) 1px, transparent 1px) 0 0 / 14px 14px, linear-gradient(90deg, rgba(70,110,200,.16) 1px, transparent 1px) 0 0 / 14px 14px, #fbf8ef; }
+  .art.slf { background: radial-gradient(ellipse at 50% 30%, #23305a, #0b1022 80%); }
+  .sheet { position: relative; width: 150px; padding: 14px 14px 10px; border-radius: 8px; transform: rotate(-5deg); color: #2b2a3a; display: grid; gap: 6px; box-shadow: 0 16px 30px rgba(0,0,0,.5); transition: transform 0.5s var(--spring-smooth);
+    background: linear-gradient(rgba(70,110,200,.16) 1px, transparent 1px) 0 0 / 14px 14px, linear-gradient(90deg, rgba(70,110,200,.16) 1px, transparent 1px) 0 0 / 14px 14px, #efe9da; }
   :global(.game:hover) .sheet, :global(.dailycard:hover) .sheet { transform: rotate(0) scale(1.04); }
   .lt2 { position: absolute; top: -18px; right: -14px; width: 48px; height: 48px; border-radius: 12px; display: grid; place-items: center; font-size: 1.7rem; font-weight: 800; color: #3a2408; background: radial-gradient(circle at 40% 30%, #fff8e1, #f0d48c); box-shadow: inset 0 0 0 2px #c9973f, 0 6px 12px rgba(0,0,0,.4); }
   .ln { display: grid; border-bottom: 1.5px solid rgba(0,0,0,.12); }
   .ln small { font-size: 0.58rem; letter-spacing: 0.12em; text-transform: uppercase; color: #6b6a78; font-weight: 700; }
-  .ln b { font: italic 600 1.05rem 'Instrument Serif', Georgia, serif; }
+  .ln b { font: italic 600 .95rem 'Instrument Serif', Georgia, serif; }
   .art.cups { background: radial-gradient(ellipse at 50% 30%, #5a1830, #22070f 80%); }
   .cp { display: flex; gap: 6px; align-items: end; padding-top: 30px; }
   .cupa { position: relative; width: 74px; aspect-ratio: 100 / 110; }
@@ -343,8 +347,8 @@
   :global(.game:hover) .diceimg, :global(.dailycard:hover) .diceimg { transform: scale(1.08) rotate(-1.5deg); }
   .art.hop { background: #2c2f36; }
   .art.tower { background: linear-gradient(180deg, #1d1838, #0f1424); }
-  .art.coinflip { background: repeating-linear-gradient(90deg, #6b4126 0 54px, #5e3820 54px 56px, #744830 56px 110px, #5e3820 110px 112px); perspective: 700px; }
-  .cfelt { position: absolute; left: 50%; top: 56%; width: 92%; height: 74%; translate: -50% -50%; border-radius: 50%; background: radial-gradient(circle, #155c3e, #0a3423 70%); box-shadow: inset 0 0 0 10px #0a3423, inset 0 0 0 13px rgba(232,196,120,.6), 0 20px 40px rgba(0,0,0,.5); }
+  .art.coinflip { background: radial-gradient(ellipse at 50% 35%, #4a3612, #140e04 80%); perspective: 700px; }
+  .cfelt { position: absolute; left: 50%; top: 46%; width: 170px; height: 170px; translate: -50% -50%; border-radius: 50%; background: radial-gradient(closest-side, rgba(255, 200, 90, .35), transparent); }
   .coin3 { position: relative; width: 120px; height: 120px; transform-style: preserve-3d; transform: rotateX(28deg); transition: transform 0.9s var(--spring-smooth); z-index: 1; margin-top: 6px; }
   .cf { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 50%; backface-visibility: hidden; box-shadow: 0 0 0 4px #b77a18, 0 6px 0 #8a5a10; }
   .cf.back { transform: rotateY(180deg); }

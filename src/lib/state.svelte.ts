@@ -27,6 +27,8 @@ export const settings = $state(
     musicVol: 0.5,
     name: 'Player-' + Math.floor(1000 + Math.random() * 9000),
     accepted: false,
+    // order of the game tiles inside each group
+    gameSort: 'az' as 'az' | 'za',
     // compact numbers (10k, 1.25M) instead of full ones
     short: false,
     // card deck for Jass and Durak (older saves: the Jass choice)

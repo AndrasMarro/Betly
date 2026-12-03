@@ -5,16 +5,18 @@
   import { dailyGame, dailyClassic } from '../lib/daily';
   import { t, type Key } from '../lib/i18n';
   import FavButton from './FavButton.svelte';
+  import { settings } from '../lib/state.svelte';
   // q: search text; daily: show this category's game of the day on top (the home page shows both together instead)
   // party: only the games to play together, from both categories
-  let { cat, title = true, q = '', daily = true, party = false }: { cat: Cat; title?: boolean; q?: string; daily?: boolean; party?: boolean } = $props();
-  const abc = (a: Game, b: Game) => gameName(a).localeCompare(gameName(b));
+  let { cat, title = true, q = '', daily = true, party = false, only = null }: { cat: Cat; title?: boolean; q?: string; daily?: boolean; party?: boolean; only?: Game['group'] | null } = $props();
+  const abc = (a: Game, b: Game) => gameName(a).localeCompare(gameName(b)) * (settings.gameSort === 'za' ? -1 : 1);
   const all = $derived(GAMES.filter((g) => (party ? g.party : g.cat === cat) && matches(g, q, t(('game.' + g.id) as Key))));
-  // classics: card games first, then the rest, each alphabetical; arcade keeps its order
-  const groups = $derived(cat === 'classic' && !party
-    ? (['cards', 'table'] as const).map((k) => ({ k, games: all.filter((g) => g.live && g.group === k).sort(abc) })).filter((x) => x.games.length)
-    : [{ k: '', games: all.filter((g) => g.live) }]);
-  const soon = $derived(all.filter((g) => !g.live));
+  // classics: card games, then table games; arcade: instant games, then skill & party; each sorted by name
+  const groups = $derived(!party
+    ? (cat === 'classic' ? (['cards', 'table'] as const) : (['luck', 'play'] as const)).filter((k) => !only || k === only)
+      .map((k) => ({ k, games: all.filter((g) => g.live && g.group === k).sort(abc) })).filter((x) => x.games.length)
+    : [{ k: '', games: all.filter((g) => g.live).sort(abc) }]);
+  const soon = $derived(all.filter((g) => !g.live && (!only || g.group === only)));
   const today = $derived(byId(cat === 'arcade' ? dailyGame() : dailyClassic()));
 </script>
 

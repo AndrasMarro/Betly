@@ -8,6 +8,7 @@
   import { GAMES, byId, matches, score, gameName, href, type Game } from '../lib/games';
   import { dailyGame, dailyClassic } from '../lib/daily';
   import { t, type Key } from '../lib/i18n';
+  import { settings } from '../lib/state.svelte';
   let q = $state('');
   // the search opens up when used: filters, quick words and the best hits right below it
   let open = $state(false);
@@ -75,6 +76,12 @@
     <TodayStrip /><RankStrip /><YourGames />
     <div class="gap"></div>
   {/if}
+  <div class="sortrow">
+    <button class="sort" onclick={() => (settings.gameSort = settings.gameSort === 'az' ? 'za' : 'az')} aria-label={settings.lang === 'de' ? 'Sortierung umkehren' : 'Reverse order'}>
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4v16M3 16l4 4 4-4M17 20V4M13 8l4-4 4 4" /></svg>
+      <span class="mono">{settings.gameSort === 'az' ? 'A–Z' : 'Z–A'}</span>
+    </button>
+  </div>
   {#if filter === 'party'}
     <GameSection cat="arcade" {q} daily={false} party title={false} />
   {:else}
@@ -146,6 +153,10 @@
   .search input { flex: 1; min-width: 0; border: 0; background: none; color: var(--text); font: inherit; font-size: 1rem; outline: none; }
   .dailies { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
   .dailies :global(.dailycard) { margin: 0; }
+  .sortrow { display: flex; justify-content: flex-end; margin-bottom: -8px; }
+  .sort { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--line-2); background: var(--surface); color: var(--text); font: inherit; font-size: .85rem; font-weight: 600; cursor: pointer; transition: transform .2s var(--ease-snap); }
+  .sort:active { transform: scale(.96); }
+  @media (hover: hover) { .sort:hover { border-color: var(--text); } }
   .none { text-align: center; color: var(--muted); padding: 40px 0; }
   h3 { margin: 0 0 6px; letter-spacing: -0.03em; }
   .feats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 80px; border-top: 1px solid var(--line); padding-top: 32px; }
