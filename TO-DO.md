@@ -5,6 +5,7 @@ Auch für andere Agenten (Codex, Antigravity …): erst `CLAUDE.md` lesen (Regel
 Offene Punkte, die noch nicht umgesetzt sind. Nach jedem Auftrag werden sie als Vorschläge genannt; Erledigtes wird gestrichen.
 
 ## Offen
+- [ ] **[Andras]** Zerlegen-Übersicht im Album einmal echt durchlaufen lassen (Fortschritt, Splitter, Sammlung danach; nur mit Testdaten geprüft).
 - [ ] **[Andras]** Karten-Detailansicht, Besitz-Abzeichen und gesperrten Tausch in Black Market, Wonder Pick und Showroom sowie Leertaste beim Pack-Öffnen angemeldet ausprobieren (nur auf einer Demo-Seite geprüft).
 - [ ] **[Andras]** «Alle abholen» auf der Erfolge-Seite und die Erfolgsliste im Spiel (Popover, jetzt 480 px breit) mit echten abholbaren Erfolgen ausprobieren.
 - [ ] **[Andras]** Crossy nach v3.26.3 einmal angemeldet spielen und prüfen, dass der Lauf vom Prüfer bestätigt wird (Strecke wird jetzt vorab geholt, Welt steht bis zum ersten Sprung).

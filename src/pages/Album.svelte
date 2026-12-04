@@ -4,10 +4,11 @@
   import { settings } from '../lib/state.svelte';
   import { account } from '../lib/account.svelte';
   import { CARD_SET_1, CARD_ACH, ALL_CARDS, CARD_GROUPS, type CardGroup, type SetCardDef } from '../lib/cardSet1';
-  import { collection, loadCollection, toCard, disenchant, disenchantDupes, craft, DUST } from '../lib/cards.svelte';
+  import { collection, loadCollection, toCard, disenchant, craft, DUST } from '../lib/cards.svelte';
   import { trades, loadTrades } from '../lib/trades.svelte';
   import BetlyCard from '../components/BetlyCard.svelte';
   import CardIcon from '../components/CardIcon.svelte';
+  import DisenchantPanel from '../components/DisenchantPanel.svelte';
 
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
   let alive = true;
@@ -26,24 +27,9 @@
   // secrets (081-086) only show once found; they live in their own group page
   const page = $derived(ALL_CARDS.filter((d) => d.group === grp && (d.rarity !== 'gold' || own(d.id) > 0)));
   const dupes = $derived(ALL_CARDS.reduce((n, d) => n + Math.max(0, own(d.id) - 1), 0));
-  const RN: Record<string, [string, string]> = { common: ['Common', 'Common'], uncommon: ['Uncommon', 'Uncommon'], holo: ['Holo', 'Holo'], ultra: ['Full-Art', 'Full Art'], gold: ['Gold / Secret', 'Gold / Secret'] };
-  // gold/secret and exclusive duplicates are only disenchanted after a separate question
+  // gold/secret and exclusive duplicates are never part of the quick estimate
   const rareDupe = (d: SetCardDef) => d.rarity === 'gold' || d.series === 2;
-  function dupeAll() {
-    const extra = (d: SetCardDef) => Math.max(0, own(d.id) - 1);
-    const by = (f: (d: SetCardDef) => boolean) => ALL_CARDS.filter(f).reduce((n, d) => n + extra(d), 0);
-    const plain = (['common', 'uncommon', 'holo', 'ultra'] as const).map((r) => [r, by((d) => !rareDupe(d) && d.rarity === r)] as const).filter(([, n]) => n > 0);
-    const rare = ALL_CARDS.filter((d) => rareDupe(d) && extra(d) > 0);
-    const list = plain.map(([r, n]) => `${n}× ${L(RN[r][0], RN[r][1])}`).join(', ');
-    if (plain.length && !sure(`Diese Dubletten zerlegen? ${list}. Von jeder Karte bleibt eine.`, `Disenchant these duplicates? ${list}. One copy of each card stays.`)) return;
-    let alsoRare = false;
-    if (rare.length) {
-      const names = rare.map((d) => `${extra(d)}× ${L(d.name[0], d.name[1])} (${d.series === 2 ? L('Exklusiv', 'Exclusive') : 'Gold'})`).join(', ');
-      alsoRare = sure(`Achtung, seltene Dubletten: ${names}. Auch diese zerlegen? «Abbrechen» behält sie.`, `Careful, rare duplicates: ${names}. Disenchant these too? "Cancel" keeps them.`);
-      if (!alsoRare && !plain.length) return;
-    }
-    run(() => disenchantDupes(1, alsoRare));
-  }
+  let panel = $state(false);
   const cw = $derived(Math.max(96, Math.min(160, Math.floor((innerWidth - 110) / 2))));
   const dupeDust = $derived(ALL_CARDS.filter((d) => !rareDupe(d)).reduce((n, d) => n + Math.max(0, own(d.id) - 1) * DUST[d.rarity][0], 0));
   const pct = $derived(Math.round((have(main) / main.length) * 100));
@@ -60,7 +46,6 @@
     try { await f(); } catch { /* message already shown */ }
     if (alive) busy = false;
   }
-  const sure = (de: string, en: string) => confirm(L(de, en));
 </script>
 
 <svelte:window bind:innerWidth bind:innerHeight onkeydown={(e) => e.key === 'Escape' && (open = null)} />
@@ -77,9 +62,9 @@
       </div>
       <div class="side">
         <span class="cprice dust" title={L('Splitter', 'Shards')}><CardIcon name="shard" size={18} /> {collection.dust}</span>
-        <button class="btn" disabled={busy || dupes === 0} onclick={dupeAll}>
+        <button class="btn" disabled={busy || dupes === 0} onclick={() => (panel = true)}>
           <CardIcon name="shard" size={16} />
-          <span>{L(`Alle Dubletten zerlegen (${dupes})`, `Disenchant all duplicates (${dupes})`)}</span>
+          <span>{L(`Dubletten zerlegen (${dupes})`, `Disenchant duplicates (${dupes})`)}</span>
           {#if dupes > 0}<span class="cprice dust">+{dupeDust}</span>{/if}
         </button>
       </div>
@@ -114,6 +99,8 @@
     {/key}
   {/if}
 </section>
+
+{#if panel}<DisenchantPanel onclose={() => (panel = false)} />{/if}
 
 {#if open}
   {@const d = open}
