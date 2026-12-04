@@ -9,6 +9,7 @@
   import { myFree } from '../lib/trades.svelte';
   import CardIcon from '../components/CardIcon.svelte';
   import BetlyCard from '../components/BetlyCard.svelte';
+  import CardZoom, { ownedOf } from '../components/CardZoom.svelte';
 
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
   const DEF = Object.fromEntries(CARD_SET_1.map((d) => [d.id, d]));
@@ -40,6 +41,9 @@
   let swapSlot = $state<Ware | null>(null);
   let free = $state<Record<string, number>>({});
   let pick = $state<string[]>([]);
+  let zoom = $state<ReturnType<typeof toCard> | null>(null);
+  // server rule 'owned': the swap ware itself must not be in the collection yet
+  const hasWare = (w: Ware) => collection.loaded && (collection.qty[w.card_id] ?? 0) > 0;
 
   async function run(f: () => Promise<string>) {
     if (busy) return;
@@ -60,7 +64,7 @@
   const name = (id: string) => L(DEF[id].name[0], DEF[id].name[1]);
 </script>
 
-<svelte:window bind:innerWidth onkeydown={(e) => e.key === 'Escape' && ((got = null), (swapSlot = null))} />
+<svelte:window bind:innerWidth onkeydown={(e) => e.key === 'Escape' && !zoom && ((got = null), (swapSlot = null))} />
 
 <section class="pg">
   <header class="head">
@@ -88,7 +92,7 @@
         {#if secret(w)}
           <div class="mystery" style:width="{width}px"><span>???</span></div>
         {:else}
-          <BetlyCard card={toCard(DEF[w.card_id])} width={width} strength={6} />
+          <button class="zoomb" onclick={() => (zoom = toCard(DEF[w.card_id]))} aria-label={name(w.card_id)}><BetlyCard card={toCard(DEF[w.card_id])} width={width} strength={6} owned={ownedOf(w.card_id)} /></button>
         {/if}
         {#if w.bought}<span class="stamp">{L('Verkauft', 'Sold')}</span>{/if}
       </div>
@@ -148,7 +152,8 @@
         {#if w.bought}
           <div class="soldbar">{L('Verkauft', 'Sold')}</div>
         {:else}
-          <button class="btn primary" disabled={busy} onclick={() => openSwap(w)}><CardIcon name="trade" size={16} />{L('Tauschen', 'Swap')}</button>
+          <button class="btn primary" disabled={busy || hasWare(w)} onclick={() => openSwap(w)}><CardIcon name="trade" size={16} />{L('Tauschen', 'Swap')}</button>
+          {#if hasWare(w)}<p class="why" role="status">{L('Hast du schon – Tausch nicht möglich', 'You already have it – swap not possible')}</p>{/if}
         {/if}
       </article>
     {/each}
@@ -179,12 +184,15 @@
         </div>
       {/if}
       <div class="ctl">
-        <button class="btn primary" disabled={busy || pick.length !== w.swap_n} onclick={() => run(() => marketSwap(w.slot, pick))}>{L('Tauschen', 'Swap')}</button>
+        <button class="btn primary" disabled={busy || hasWare(w) || pick.length !== w.swap_n} onclick={() => run(() => marketSwap(w.slot, pick))}>{L('Tauschen', 'Swap')}</button>
+        {#if hasWare(w)}<p class="why" role="status">{L('Hast du schon – Tausch nicht möglich', 'You already have it – swap not possible')}</p>{/if}
         <button class="btn" onclick={() => (swapSlot = null)}>{L('Abbrechen', 'Cancel')}</button>
       </div>
     </div>
   </div>
 {/if}
+
+{#if zoom}<CardZoom card={zoom} onclose={() => (zoom = null)} />{/if}
 
 {#if got}
   <!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -229,6 +237,8 @@
   .sold :global(.card) { filter: grayscale(1) brightness(.45); }
   .sold .lbl, .sold .rar { opacity: .6; }
   .cardbox { position: relative; }
+  .zoomb { display: block; padding: 0; border: 0; background: none; color: inherit; cursor: zoom-in; border-radius: 12px; }
+  .why { margin: 0; color: #ffb4a8; font-size: .85rem; font-weight: 600; }
   .stamp { position: absolute; left: 50%; top: 50%; padding: 6px 16px; border: 3px solid #ff6b6b; border-radius: 8px; color: #ff6b6b; background: #000b; font: 800 1rem 'Courier New', monospace; letter-spacing: .14em; text-transform: uppercase; transform: translate(-50%, -50%) rotate(-12deg); }
   .soldbar { width: 100%; padding: 10px; text-align: center; border-radius: 10px; border: 1px dashed #ff6b6b88; color: #ff8a8a; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; font-size: .8rem; }
   .pay { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; width: 100%; }

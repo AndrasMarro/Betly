@@ -15,13 +15,17 @@
   import { settings, type CardBack } from '../lib/state.svelte';
   import { owns } from '../lib/shop.svelte';
   import RarityMark from './RarityMark.svelte';
+  import { byId, gameName } from '../lib/games';
   const ART = Object.fromEntries(
     Object.entries(import.meta.glob('../assets/cards/*.webp', { eager: true, import: 'default' }))
       .map(([k, v]) => [k.split('/').pop()!.replace('.webp', ''), v as string])
   );
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
   // `back` shows the back side; `skin` picks the material (default: the owned choice from the settings, else tin)
-  let { card, back = false, skin, strength = 12, width = 300 }: { card: CardData; back?: boolean; skin?: CardBack; strength?: number; width?: number } = $props();
+  // `owned`: optional badge (count in the collection, 0 = new); left out = no badge
+  let { card, back = false, skin, strength = 12, width = 300, owned }: { card: CardData; back?: boolean; skin?: CardBack; strength?: number; width?: number; owned?: number } = $props();
+  // series 2 = achievement card (id `ach-<game>`): show the game on the card foot
+  const src = $derived.by(() => { if (card.series !== 2) return 'S1'; const g = card.id?.startsWith('ach-') ? byId(card.id.slice(4)) : undefined; return g ? 'EX · ' + gameName(g) : 'EX'; });
   const sk = $derived<CardBack>(skin ?? (settings.cardback !== 'tin' && owns('back-' + settings.cardback) ? settings.cardback : 'tin'));
   // [flute a, flute b, plate light, mid, dark, edge, medal light, medal dark, rivet light, rivet mid, rivet dark, ring, disc, label]
   const PAL: Record<CardBack, string[]> = {
@@ -61,7 +65,7 @@
 
 {#snippet art()}
   {#if imgUrl}
-    <img src={imgUrl} alt={card.name} loading="lazy" use:fade />
+    <img src={imgUrl} alt={card.name} loading="lazy" draggable="false" use:fade />
   {:else if card.art}
     <svg viewBox="0 0 200 140" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
       {#if card.art === 'tank'}
@@ -104,7 +108,7 @@
 {/snippet}
 
 <div class="card r-{card.rarity}" class:full class:holo class:on style="--w:{width}px;--rx:{rx}deg;--ry:{ry}deg;--mx:{mx}%;--my:{my}%;--tc:{TYPES[card.type][2]}"
-  role="img" aria-label={card.name} onpointermove={move} onpointerdown={move} onpointerleave={leave} onpointercancel={leave} onpointerup={(e) => e.pointerType === 'touch' && leave()}>
+  role="img" aria-label={card.name} oncontextmenu={(e) => e.preventDefault()} onpointermove={move} onpointerdown={move} onpointerleave={leave} onpointercancel={leave} onpointerup={(e) => e.pointerType === 'touch' && leave()}>
   <div class="inner">
     {#if back}
       <div class="back">
@@ -152,7 +156,7 @@
             </div>
           {/if}
           <p class="flavor" class:solo={!card.stats.length}>{L(card.flavor[0], card.flavor[1])}</p>
-          <div class="foot"><span>{no}/{card.series === 2 ? EXN : '080'}</span><span>{card.series === 2 ? 'EX' : 'S1'}</span><span class="sym" title={card.rarity}><RarityMark rarity={card.rarity} size="7cqw"/></span></div>
+          <div class="foot"><span>{no}/{card.series === 2 ? EXN : '080'}</span><span class="src">{src}</span><span class="sym" title={card.rarity}><RarityMark rarity={card.rarity} size="7cqw"/></span></div>
         </div>
       </div>
       {#if card.rarity === 'ultra' || card.rarity === 'variant'}<div class="foil"></div><div class="relief"></div>{/if}
@@ -160,10 +164,14 @@
       <div class="glare"></div>
     {/if}
   </div>
+  {#if owned !== undefined && !back}<span class="own" class:fresh={owned < 1}>{owned > 0 ? '✓ ' + owned : L('Neu', 'New')}</span>{/if}
 </div>
 
 <style>
-  .card { width: var(--w); aspect-ratio: 5/7; perspective: 800px; touch-action: pan-y; container-type: inline-size; user-select: none; }
+  .card { width: var(--w); aspect-ratio: 5/7; perspective: 800px; touch-action: pan-y; container-type: inline-size; user-select: none; -webkit-user-select: none; -webkit-user-drag: none; -webkit-touch-callout: none; position: relative; }
+  .card :global(img) { -webkit-user-drag: none; user-select: none; }
+  .own { position: absolute; top: 26cqw; right: 7cqw; z-index: 6; pointer-events: none; padding: .3em .7em; border-radius: 999px; font: 800 max(9px, 6.4cqw)/1.1 system-ui, sans-serif; letter-spacing: .02em; background: #0b0d11d9; color: #6fd08c; border: 1px solid #6fd08c88; }
+  .own.fresh { color: #1a1405; background: #ffd24a; border-color: #ffd24a; }
   .inner { position: relative; width: 100%; height: 100%; border-radius: 4.5cqw; overflow: hidden; transform-style: preserve-3d;
     transform: rotateX(var(--rx)) rotateY(var(--ry)); transition: transform .15s ease-out, box-shadow .2s; box-shadow: 0 1.5cqw 5cqw #0009; font-family: 'Trebuchet MS', system-ui, sans-serif; color: #2a1f14; }
   .card.on .inner { transition: transform 40ms linear; box-shadow: 0 3cqw 8cqw #000b; }
@@ -224,6 +232,7 @@
   .flavor.solo { font-size: 4.4cqw; line-height: 1.3; border-top: 0; padding-top: 0; }
   .full .flavor { border-top-color: #fff3; }
   .foot { display: flex; justify-content: space-between; align-items: center; font-size: 2.7cqw; font-weight: 800; letter-spacing: .08em; font-family: 'Courier New', monospace; }
+  .src { flex: 1; min-width: 0; padding: 0 2cqw; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: .75; }
   .sym { display: inline-flex; filter: drop-shadow(0 .3cqw .4cqw #0006); }
 
   /* effects */

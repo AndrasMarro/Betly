@@ -162,7 +162,7 @@
 
 <svelte:window onkeydown={key} />
 
-{#snippet art(w: Weapon)}<img src={ART[w.id]} alt="" draggable="false" />{/snippet}
+{#snippet art(w: Weapon)}<img src={ART[w.id]} alt="" draggable="false" oncontextmenu={(e) => e.preventDefault()} />{/snippet}
 
 <section class="pg">
   {#if !account.user}
@@ -176,7 +176,7 @@
           {@const got = WEAPONS.filter((w) => w.set === c.id && own(w.id) > 0).length}
           <button class="crate" class:on={ci === i} style:--c={c.color} role="radio" aria-checked={ci === i} disabled={phase !== 'idle' && ci !== i} onclick={(e) => pick(i, e.currentTarget)}>
             <span class="img">
-              <img class="cl" src={CRATE[c.id + '-closed']} alt="" draggable="false" />
+              <img class="cl" src={CRATE[c.id + '-closed']} alt="" draggable="false" oncontextmenu={(e) => e.preventDefault()} />
             </span>
             <span class="plate">
               <b>{L(c.name[0], c.name[1])}</b>
@@ -237,7 +237,7 @@
     </div>
     {#each WCASES as c, s (c.id)}
       {@const list = WEAPONS.filter((w) => w.set === c.id)}
-      <h3 class="chead set" style:--c={c.color}><span class="ico"><img src={CRATE[c.id + '-closed']} alt="" /></span>{L(c.name[0], c.name[1])}<span class="sub mono">{list.filter((w) => own(w.id)).length}/{list.length}</span></h3>
+      <h3 class="chead set" style:--c={c.color}><span class="ico"><img src={CRATE[c.id + '-closed']} alt="" draggable="false" /></span>{L(c.name[0], c.name[1])}<span class="sub mono">{list.filter((w) => own(w.id)).length}/{list.length}</span></h3>
       <div class="grid">
         {#each list as w, i (w.id)}
           <button class="tile rise" class:miss={!own(w.id)} style:--i={Math.min(i + s * 2, 10)} style:--c={RCOLOR[w.rarity]} onclick={() => (sel = w)} aria-label={own(w.id) ? w.name : L('Fehlende Waffe', 'Missing weapon')}>
@@ -326,6 +326,7 @@
   .crate.on { opacity: 1; filter: none; transform: scale(1.06); z-index: 1; }
   .crate:disabled { cursor: default; }
   .img { position: relative; width: 100%; aspect-ratio: 3 / 2; }
+  .pg img { -webkit-user-drag: none; user-select: none; }
   .img img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; transition: opacity .35s var(--ease-snap), transform .5s var(--spring-snappy); }
   .plate { display: grid; justify-items: center; gap: 1px; padding: 5px 12px 6px; border-radius: 10px; background: rgba(10,11,16,.6); border: 1px solid rgba(255,255,255,.08); text-align: center; }
   .crate.on .plate { border-color: color-mix(in srgb, var(--c) 60%, transparent); }

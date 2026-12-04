@@ -7,6 +7,7 @@
   import { supplies, lucky, loadSupplies, loadLucky, luckyPick, type Lucky } from '../lib/market.svelte';
   import CardIcon from '../components/CardIcon.svelte';
   import BetlyCard from '../components/BetlyCard.svelte';
+  import CardZoom, { ownedOf } from '../components/CardZoom.svelte';
 
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
   const DEF = Object.fromEntries(CARD_SET_1.map((d) => [d.id, d]));
@@ -32,6 +33,9 @@
   let up = $state<boolean[]>([true, true, true, true, true]); // face-up per position
   let shown = $state<string[]>([]); // what each position shows after the pick
   let chosen = $state(-1);
+  let zoom = $state<ReturnType<typeof toCard> | null>(null);
+  // cards are open and not being picked: zoom + owned badge allowed (never while choosing, that would give the pick away)
+  const seen = $derived(!busy && (phase === 'show' || (phase === 'reveal' && up.every(Boolean))));
   let won = $state<{ card: string; isNew: boolean } | null>(null);
   let now = $state(Date.now());
   const tick = setInterval(() => (now = Date.now()), 1000);
@@ -128,7 +132,7 @@
             <div class="mini">
               {#each o.cards as id, i (i)}
                 <span class="mc" class:good={rar(id) >= 2} class:win={o.picked && i === o.slot} class:dim={o.picked && i !== o.slot}>
-                  <BetlyCard card={toCard(DEF[id])} width={mw} strength={4} />
+                  <button class="zoomb" onclick={() => (zoom = toCard(DEF[id]))} aria-label={L(DEF[id].name[0], DEF[id].name[1])}><BetlyCard card={toCard(DEF[id])} width={mw} strength={4} owned={o.picked ? undefined : ownedOf(id)} /></button>
                 </span>
               {/each}
             </div>
@@ -151,8 +155,9 @@
             <button class="flip" class:go={phase === 'choose'} style:width="{cw}px" style:height="{cw * 7 / 5}px" disabled={phase !== 'choose' || busy} onclick={() => pick(i)}
               aria-label={phase === 'choose' ? L(`Karte ${i + 1} wählen`, `Choose card ${i + 1}`) : L(DEF[id].name[0], DEF[id].name[1])}>
               <span class="face back" class:hide={up[i]}><BetlyCard card={toCard(DEF[id])} back width={cw} strength={0} /></span>
-              <span class="face front" class:show={up[i]}><BetlyCard card={toCard(DEF[id])} width={cw} strength={8} /></span>
+              <span class="face front" class:show={up[i]}><BetlyCard card={toCard(DEF[id])} width={cw} strength={8} owned={phase === 'show' ? ownedOf(id) : undefined} /></span>
             </button>
+            {#if seen}<button class="zhit" onclick={() => (zoom = toCard(DEF[id]))} aria-label={L(DEF[id].name[0], DEF[id].name[1])}></button>{/if}
           </div>
         {/each}
       </div>
@@ -176,6 +181,8 @@
   {/if}
 </section>
 
+{#if zoom}<CardZoom card={zoom} onclose={() => (zoom = null)} />{/if}
+
 <style>
   .pg { padding: 6px 0 0; }
   .offers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
@@ -184,6 +191,9 @@
   .offer.done { border-style: dashed; }
   .oh { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; justify-content: center; }
   .mini { display: flex; gap: 6px; justify-content: center; }
+  .zoomb { display: block; padding: 0; border: 0; background: none; color: inherit; cursor: zoom-in; line-height: 0; border-radius: 8px; }
+  .slot { position: relative; }
+  .zhit { position: absolute; inset: 0; z-index: 3; padding: 0; border: 0; background: none; cursor: zoom-in; border-radius: 10px; }
   .mc { display: block; border-radius: 8px; transition: opacity .3s var(--ease-snap); }
   .mc.good { filter: drop-shadow(0 0 6px #c58bff88); }
   .mc.win { filter: drop-shadow(0 0 14px #ffd24a); }

@@ -30,7 +30,7 @@ const WHY: Record<string, [string, string]> = {
   funds: ['Nicht genug Credits.', 'Not enough credits.'],
   dust: ['Nicht genug Splitter.', 'Not enough shards.'],
   cards: ['Ungültige Karten für den Tauschhandel (nur Dubletten der verlangten Stufe).', 'Invalid cards for the swap (duplicates of the required tier only).'],
-  owned: ['Diese Karte hast du schon, der Tauschhandel gilt nur für fehlende Karten.', 'You already own this card; the swap is only for missing cards.'],
+  owned: ['Hast du schon – Tausch nicht möglich. Der Tauschhandel gilt nur für Karten, die dir noch fehlen.', 'You already have it – swap not possible. The swap deal only covers cards you are missing.'],
 };
 const fail = (e: unknown): never => {
   const m = (e as { message?: string })?.message ?? '';

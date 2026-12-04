@@ -5,6 +5,7 @@
   import { ALL_CARDS } from '../lib/cardSet1';
   import { WEAPONS, RCOLOR, RNAME } from '../lib/weapons.svelte';
   import BetlyCard from './BetlyCard.svelte';
+  import CardZoom from './CardZoom.svelte';
 
   let { cards, weapons }: { cards: string[]; weapons: string[] } = $props();
   const SHOT = Object.fromEntries(Object.entries(import.meta.glob('../assets/cases/*.webp', { eager: true, import: 'default' })).map(([k, v]) => [k.split('/').pop()!.replace('.webp', ''), v as string]));
@@ -13,13 +14,15 @@
 
   const cs = $derived(cards.map((id) => ALL_CARDS.find((c) => c.id === id)).filter((c) => !!c));
   const ws = $derived(weapons.map((id) => WEAPONS.find((w) => w.id === id)).filter((w) => !!w));
-  // lightbox order: cards, then weapons
-  const total = $derived(cs.length + ws.length);
+  // cards open the card zoom; the lightbox is for weapons
+  const total = $derived(ws.length);
+  let zoom = $state<ReturnType<typeof toCard> | null>(null);
+  const noMenu = (e: Event) => e.preventDefault();
 
   let dlg = $state<HTMLDialogElement>(), idx = $state<number | null>(null);
   $effect(() => { if (!dlg) return; if (idx !== null && !dlg.open) dlg.showModal(); else if (idx === null && dlg.open) dlg.close(); });
   const step = (d: number) => { if (idx !== null && total) idx = (idx + d + total) % total; };
-  const cur = $derived(idx === null ? null : idx < cs.length ? { c: cs[idx] } : { w: ws[idx - cs.length] });
+  const cur = $derived(idx === null ? null : (ws[idx] ?? null));
   function key(e: KeyboardEvent) {
     if (e.key === 'ArrowLeft') { e.preventDefault(); step(-1); } else if (e.key === 'ArrowRight') { e.preventDefault(); step(1); }
   }
@@ -29,7 +32,7 @@
   {#if cs.length}
     <div class="fan">
       {#each cs as c, i (c.id)}
-        <button class="fc" style:--r="{(i - (cs.length - 1) / 2) * 7}deg" style:--y="{Math.abs(i - (cs.length - 1) / 2) * 5}px" style:--z={i} style:--rc={CCOL[c.rarity]} onclick={() => (idx = i)} aria-label={c.name[settings.lang === 'de' ? 0 : 1]}>
+        <button class="fc" style:--r="{(i - (cs.length - 1) / 2) * 7}deg" style:--y="{Math.abs(i - (cs.length - 1) / 2) * 5}px" style:--z={i} style:--rc={CCOL[c.rarity]} onclick={() => (zoom = toCard(c))} aria-label={c.name[settings.lang === 'de' ? 0 : 1]}>
           <BetlyCard card={toCard(c)} width={96} strength={0} />
         </button>
       {/each}
@@ -38,9 +41,9 @@
   {#if ws.length}
     <div class="wp">
       {#each ws as w, i (w.id)}
-        <button class="ped" style:--rc={RCOLOR[w.rarity]} onclick={() => (idx = cs.length + i)} aria-label={w.name}>
+        <button class="ped" style:--rc={RCOLOR[w.rarity]} onclick={() => (idx = i)} aria-label={w.name}>
           <span class="glow" aria-hidden="true"></span>
-          <img src={SHOT[w.id]} alt="" draggable="false" />
+          <img src={SHOT[w.id]} alt="" draggable="false" oncontextmenu={noMenu} />
           <span class="base" aria-hidden="true"></span>
           <b>{w.name}</b>
         </button>
@@ -55,15 +58,11 @@
       {#if total > 1}<button class="nav l" onclick={() => step(-1)} aria-label={L('Zurück', 'Previous')}><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7" /></svg></button>{/if}
       {#key idx}
         <div class="big">
-          {#if 'c' in cur && cur.c}
-            <BetlyCard card={toCard(cur.c)} width={Math.min(300, Math.round(innerWidth * 0.62))} />
-          {:else if 'w' in cur && cur.w}
-            <div class="wbig" style:--rc={RCOLOR[cur.w.rarity]}>
-              <span class="glow" aria-hidden="true"></span>
-              <img src={SHOT[cur.w.id]} alt={cur.w.name} draggable="false" />
-              <b>{cur.w.name}</b><small>{RNAME[cur.w.rarity][settings.lang === 'de' ? 0 : 1]}</small>
-            </div>
-          {/if}
+          <div class="wbig" style:--rc={RCOLOR[cur.rarity]}>
+            <span class="glow" aria-hidden="true"></span>
+            <img src={SHOT[cur.id]} alt={cur.name} draggable="false" oncontextmenu={noMenu} />
+            <b>{cur.name}</b><small>{RNAME[cur.rarity][settings.lang === 'de' ? 0 : 1]}</small>
+          </div>
         </div>
       {/key}
       {#if total > 1}<button class="nav r" onclick={() => step(1)} aria-label={L('Weiter', 'Next')}><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7" /></svg></button>{/if}
@@ -71,6 +70,8 @@
     </div>
   {/if}
 </dialog>
+
+{#if zoom}<CardZoom card={zoom} onclose={() => (zoom = null)} />{/if}
 
 <style>
   .sv { display: grid; gap: 18px; justify-items: center; padding: 8px 0 2px; }
@@ -81,6 +82,7 @@
   .ped { position: relative; display: grid; justify-items: center; gap: 2px; width: 104px; padding: 10px 0 0; border: 0; background: none; color: var(--text); font: inherit; cursor: pointer; transition: transform .3s var(--spring-snappy); }
   .ped:active { transform: scale(.96); }
   .glow { position: absolute; left: 50%; top: -6px; width: 110px; height: 76px; margin-left: -55px; border-radius: 50%; background: radial-gradient(closest-side, color-mix(in srgb, var(--rc) 55%, transparent), transparent); pointer-events: none; }
+  .ped img, .wbig img { -webkit-user-drag: none; user-select: none; }
   .ped img { position: relative; width: 92px; height: 58px; object-fit: contain; filter: drop-shadow(0 6px 6px rgb(0 0 0 / .4)); }
   .base { width: 80px; height: 12px; margin-top: -4px; border-radius: 50%; background: radial-gradient(ellipse at 50% 30%, color-mix(in srgb, var(--rc) 80%, #fff 10%), color-mix(in srgb, var(--rc) 25%, #000) 70%); box-shadow: 0 0 14px color-mix(in srgb, var(--rc) 60%, transparent); }
   .ped b { font-size: .74rem; font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 4px; }

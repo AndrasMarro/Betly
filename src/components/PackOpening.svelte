@@ -163,6 +163,15 @@
     advance();
   }
 
+  // Space / Enter: open the pack, then reveal / next card. A focused button handles its own key, so nothing fires twice.
+  function key(e: KeyboardEvent) {
+    if (e.key === 'Escape') { if (phase === 'end' || variant === 'ach') onclose(); return; }
+    if ((e.key !== ' ' && e.key !== 'Enter') || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+    if ((e.target as Element | null)?.closest?.('button,a,input,textarea,select')) return;
+    if (phase === 'tear' || phase === 'deal') openByButton(); else if (phase === 'stack') advance(); else return;
+    e.preventDefault();
+  }
+
   // ---- positions ----
   const sg = (i: number) => (i % 2 ? 1 : -1);
   function place(i: number): { tf: string; z: number; o: number; k: 'in' | 'stack' | 'tray' | 'row' } {
@@ -185,7 +194,7 @@
   const DUST = Array.from({ length: 22 }, (_, i) => ({ x: rnd(i, 1) * 100, s: 1.5 + rnd(i, 2) * 2.5, dur: 9 + rnd(i, 3) * 10, dl: -rnd(i, 4) * 14, dx: (rnd(i, 5) - 0.5) * 80 }));
 </script>
 
-<svelte:window bind:innerWidth={iw} bind:innerHeight={ih} onkeydown={(e) => e.key === 'Escape' && (phase === 'end' || variant === 'ach') && onclose()} />
+<svelte:window bind:innerWidth={iw} bind:innerHeight={ih} onkeydown={key} />
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 <div class="stage" role="dialog" tabindex="-1" aria-modal="true" aria-label={L('Pack öffnen', 'Opening a pack')} onpointerdown={stageDown} onpointerup={stageUp} onclick={stageClick}

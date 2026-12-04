@@ -9,6 +9,7 @@
   import RarityMark from '../components/RarityMark.svelte';
   import SegTabs from '../components/SegTabs.svelte';
   import CardIcon from '../components/CardIcon.svelte';
+  import CardZoom, { originOf } from '../components/CardZoom.svelte';
 
   let { id }: { id?: string } = $props();
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
@@ -27,6 +28,8 @@
   let sel = $state<string | undefined>(id0);
   let innerWidth = $state(400);
   let strip = $state<HTMLElement>();
+  let zoom = $state<ReturnType<typeof toCard> | null>(null);
+  const noMenu = (e: Event) => e.preventDefault();
 
   $effect(() => { if (account.user) { loadCollection(); loadArmory(); } });
 
@@ -100,7 +103,7 @@
             {#each [0, 1, 2, 3] as i}
               {@const id = sc[i]}
               <button class="slot card" class:filled={!!id} disabled={!id} onclick={() => sc.splice(i, 1)} aria-label={id ? L('Entfernen', 'Remove') + ': ' + cname(id) : L('Freier Platz', 'Empty slot')}>
-                {#if id}<img src={CARDS[id]} alt="" /><span class="x" aria-hidden="true">×</span>{/if}
+                {#if id}<img src={CARDS[id]} alt="" draggable="false" oncontextmenu={noMenu} /><span class="x" aria-hidden="true">×</span>{/if}
               </button>
             {/each}
           </div>
@@ -109,7 +112,7 @@
               {@const id = sw[i]}
               {@const wp = id ? WEAPONS.find((w) => w.id === id) : undefined}
               <button class="slot" class:filled={!!id} disabled={!id} style:--rc={wp ? RCOLOR[wp.rarity] : 'var(--line-2)'} onclick={() => sw.splice(i, 1)} aria-label={id ? L('Entfernen', 'Remove') + ': ' + wname(id) : L('Freier Platz', 'Empty slot')}>
-                {#if id}<img src={ART[id]} alt="" /><span class="x" aria-hidden="true">×</span>{/if}
+                {#if id}<img src={ART[id]} alt="" draggable="false" oncontextmenu={noMenu} /><span class="x" aria-hidden="true">×</span>{/if}
               </button>
             {/each}
           </div>
@@ -125,7 +128,7 @@
               {#each myCards as c (c.id)}
                 {@const on = sc.includes(c.id)}
                 <button class="pc" class:on disabled={!on && sc.length >= 4} onclick={() => toggle(sc, c.id, 4)} aria-pressed={on} aria-label={c.name[settings.lang === 'de' ? 0 : 1]} title={c.name[settings.lang === 'de' ? 0 : 1]}>
-                  <img src={CARDS[c.id]} alt="" loading="lazy" />{#if on}<b>{sc.indexOf(c.id) + 1}</b>{/if}
+                  <img src={CARDS[c.id]} alt="" loading="lazy" draggable="false" oncontextmenu={noMenu} />{#if on}<b>{sc.indexOf(c.id) + 1}</b>{/if}
                 </button>
               {/each}</div>{/if}
           {:else}
@@ -135,7 +138,7 @@
               {#each myWeapons as w (w.id)}
                 {@const on = sw.includes(w.id)}
                 <button class="pc wp" class:on disabled={!on && sw.length >= 3} style:--rc={RCOLOR[w.rarity]} onclick={() => toggle(sw, w.id, 3)} aria-pressed={on} aria-label={w.name} title={w.name}>
-                  <img src={ART[w.id]} alt="" loading="lazy" />{#if on}<b>{sw.indexOf(w.id) + 1}</b>{/if}
+                  <img src={ART[w.id]} alt="" loading="lazy" draggable="false" oncontextmenu={noMenu} />{#if on}<b>{sw.indexOf(w.id) + 1}</b>{/if}
                 </button>
               {/each}</div>{/if}
           {/if}
@@ -163,8 +166,8 @@
           <button class="arr r" onclick={() => go(1)} aria-label={L('Nächstes', 'Next')}>›</button>
           {#key cur.id}
             <div class="piece">
-                            <div class="obj" class:float={!cardDef}>{#if cardDef}<BetlyCard card={toCard(cardDef)} width={cw} strength={16} />
-                {:else}<img class="wimg" src={ART[cur.id]} alt="" style:width="{ww}px" draggable="false" />{/if}</div>
+                            <div class="obj" class:float={!cardDef}>{#if cardDef}<button class="zoomb" onclick={() => (zoom = toCard(cardDef))} aria-label={cur.name}><BetlyCard card={toCard(cardDef)} width={cw} strength={16} owned={cur.qty} /></button>
+                {:else}<img class="wimg" src={ART[cur.id]} alt="" style:width="{ww}px" draggable="false" oncontextmenu={noMenu} />{/if}</div>
             </div>
           {/key}
           <div class="plinth" aria-hidden="true"></div>
@@ -175,6 +178,7 @@
             <p>{cur.sub} · <span class="rn" style:color={colors[cur.rank]}>{L(names[cur.rank][0], names[cur.rank][1])}</span>
               {#if cur.rar}<RarityMark rarity={cur.rar} size={14} />{/if}
               <span class="qty mono">×{cur.qty}</span></p>
+            {#if cardDef}<p class="orig">{originOf(toCard(cardDef))}</p>{/if}
           </div>
         {/key}
       {/if}
@@ -183,13 +187,15 @@
         {#each shown as it (it.id)}
           <button class="th" class:on={cur?.id === it.id} style:--c={colors[it.rank]} data-id={it.id} onclick={() => (sel = it.id)} aria-label={it.name} aria-current={cur?.id === it.id}>
             {#if kind === 'cards'}<BetlyCard card={toCard(ALL_CARDS.find((d) => d.id === it.id)!)} width={64} strength={0} />
-            {:else}<img src={ART[it.id]} alt="" loading="lazy" draggable="false" />{/if}
+            {:else}<img src={ART[it.id]} alt="" loading="lazy" draggable="false" oncontextmenu={noMenu} />{/if}
           </button>
         {/each}
       </div>
     {/if}
   {/if}
 </section>
+
+{#if zoom}<CardZoom card={zoom} onclose={() => (zoom = null)} />{/if}
 
 <style>
   .pg { display: grid; gap: 14px; justify-items: center; }
@@ -211,6 +217,9 @@
   /* reflection belongs to the tilted element itself and fades out softly (Chromium/Safari; others just get none) */
   .piece { filter: drop-shadow(0 22px 28px color-mix(in srgb, var(--c) 40%, #000)); }
   .obj { -webkit-box-reflect: below 6px linear-gradient(to bottom, transparent 50%, rgba(255, 255, 255, .3)); }
+  .zoomb { display: block; padding: 0; border: 0; background: none; color: inherit; cursor: zoom-in; line-height: 0; border-radius: 12px; }
+  .info .orig { margin-top: 2px; font-size: .82rem; }
+  .pg img { -webkit-user-drag: none; user-select: none; }
   .wimg { display: block; max-width: 100%; height: auto; image-rendering: auto; }
   .float { animation: bob 5s ease-in-out infinite; }
   @keyframes bob { 50% { transform: translateY(-8px); } }
