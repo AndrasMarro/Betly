@@ -1,0 +1,1 @@
+var e=new URL(`prototype-lid-CGXGDm-w.webp`,import.meta.url).href;export{e as default};

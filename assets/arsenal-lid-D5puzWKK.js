@@ -1,0 +1,1 @@
+var e=new URL(`arsenal-lid-SXwu60n7.webp`,import.meta.url).href;export{e as default};
