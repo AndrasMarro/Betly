@@ -199,7 +199,7 @@ begin
   return found;
 end $$;
 revoke all on function public.record_feat(text) from public, anon, authenticated;
-grant execute on function public.record_feat(text) to authenticated;
+-- Kein grant an authenticated: Feats dürfen nicht vom Client kommen (sonst holt sich jeder Belohnungen ab). Siehe 030.
 
 -- Titel an bestehende Spezial-Erfolge hängen
 update public.achievements a set title_id = m.title from (values

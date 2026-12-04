@@ -1824,12 +1824,10 @@ async function best(db: PGlite, uid: string, score: number) {
   const rowsAged = (await call(a, `select * from public.my_trades()`)).rows as { id: string; status: string }[];
   assert.deepEqual(rowsAged.map((r) => r.id), [tDone]);
 
-  // record_feat: idempotent, rejects anon / invalid / non-feat IDs, unlocks feat achievement
+  // record_feat: nobody but the server may unlock feats (a client could claim rewards it never earned)
   await assert.rejects(call(null, `select public.record_feat('blackjack-feat-natural')`), /permission denied/);
-  await assert.rejects(call(a, `select public.record_feat('cups-streak-6')`), /id/);
-  await assert.rejects(call(a, `select public.record_feat('does-not-exist')`), /id/);
-  assert.equal((await call(a, `select public.record_feat('blackjack-feat-natural') r`)).rows[0].r, true);
-  assert.equal((await call(a, `select public.record_feat('blackjack-feat-natural') r`)).rows[0].r, false);
+  await assert.rejects(call(a, `select public.record_feat('blackjack-feat-natural')`), /permission denied/);
+  await db.query(`insert into public.achievement_feats (user_id, id) values ($1, 'blackjack-feat-natural')`, [a]); // as the server would
 
   // highstake & highwin progress + achievement_claims -> title backfill
   await db.query(`insert into public.ledger (user_id, delta, reason, game) values ($1, -1200, 'stake', 'holdem'), ($1, 2400, 'payout', 'holdem'), ($1, -500, 'stake', 'derby'), ($1, 12000, 'payout', 'derby')`, [a]);

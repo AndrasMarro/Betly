@@ -79,7 +79,7 @@
     if (hit) {
       ui.tradeTo = null;
       hashTo = null;
-      if (location.hash.includes('?to=')) history.replaceState(history.state, '', '#/trades');
+      if (location.hash.includes('?to=')) window.history.replaceState(window.history.state, '', '#/trades');
       pickFriend(hit);
     }
   });
