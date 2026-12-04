@@ -18,6 +18,7 @@
   import { sidePots, ranks } from '../games/pot';
   import { wallet, settle, stake as takeStake, fmt, settings } from '../lib/state.svelte';
   import { sfx } from '../lib/sfx';
+  import { recordFeat } from '../lib/achievements.svelte';
 
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
   const saved = (() => { try { return JSON.parse(localStorage.getItem('betly:doodle') || '{}'); } catch { return {}; } })();
@@ -242,6 +243,7 @@
       settledGame = share.game;
       const back = share.payouts[room.myId] ?? 0, me = share.players.find((p) => p.id === room.myId);
       settle(back, back);
+      if (back > (me?.stake ?? 0)) recordFeat('doodle-feat-artist');
       sfx(back > (me?.stake ?? 0) ? 'big' : 'lose');
     }
   }

@@ -14,13 +14,13 @@ const META = 'betly-sync'; // { uid, keys: { key: { v: last synced value, t: ser
 const SKIP = new Set(['betly:id', 'betly:sealed']); // leftovers of the old wallet seal
 const NOSYNC = (k: string) => k === 'betly:wallet'; // the balance lives on the server (RPCs in state.svelte.ts), not in saves
 
-export type Me = { id: string; guest: boolean; email?: string; name?: string; avatar?: string; avatarCard?: string | null; upload?: string | null; frame?: string | null; showCards?: string[]; showWeapons?: string[]; invisible?: boolean; picReady?: boolean };
+export type Me = { id: string; guest: boolean; email?: string; name?: string; avatar?: string; avatarCard?: string | null; upload?: string | null; title?: string | null; frame?: string | null; showCards?: string[]; showWeapons?: string[]; invisible?: boolean; picReady?: boolean };
 export const account = $state({ user: null as null | Me, busy: false, error: '' });
 
 // the own picture choice (upload / card / Google) is cached so a reload renders it at once instead of flipping initial -> Google -> choice
 const PIC = 'betly-pic';
 const cachedPic = (id: string) => { try { const c = JSON.parse(localStorage.getItem(PIC) || ''); return c?.id === id ? c : null; } catch { return null; } };
-const cachePic = (u: Me) => { try { localStorage.setItem(PIC, JSON.stringify({ id: u.id, card: u.avatarCard ?? null, upload: u.upload ?? null, frame: u.frame ?? null, sc: u.showCards ?? [], sw: u.showWeapons ?? [], g: u.avatar ?? null })); } catch {} };
+const cachePic = (u: Me) => { try { localStorage.setItem(PIC, JSON.stringify({ id: u.id, card: u.avatarCard ?? null, upload: u.upload ?? null, title: u.title ?? null, frame: u.frame ?? null, sc: u.showCards ?? [], sw: u.showWeapons ?? [], g: u.avatar ?? null })); } catch {} };
 /** The cached picture of the stored (non-guest) session, read synchronously: the top bar shows it before supabase-js has loaded. */
 export const bootPic: { card: string | null; upload: string | null; g: string | null } | null = (() => {
   try { const t = JSON.parse(localStorage.getItem(TOKEN) || ''); return t?.user && !t.user.is_anonymous ? cachedPic(t.user.id) : null; } catch { return null; }
@@ -47,7 +47,7 @@ export const sb = () =>
       const guest = !!s?.user.is_anonymous;
       const keep = account.user?.id === id ? account.user : null; // the profile fields survive token refreshes
       const c = s && !guest && !keep ? cachedPic(s.user.id) : null;
-      account.user = s ? { id: s.user.id, guest, email: s.user.email, name: md.full_name ?? md.name, avatar: md.avatar_url ?? md.picture, avatarCard: keep?.avatarCard ?? c?.card ?? null, upload: keep?.upload ?? c?.upload ?? null, frame: keep?.frame ?? c?.frame ?? null, showCards: keep?.showCards ?? c?.sc ?? [], showWeapons: keep?.showWeapons ?? c?.sw ?? [], picReady: !!(keep?.picReady || c) } : null;
+      account.user = s ? { id: s.user.id, guest, email: s.user.email, name: md.full_name ?? md.name, avatar: md.avatar_url ?? md.picture, avatarCard: keep?.avatarCard ?? c?.card ?? null, upload: keep?.upload ?? c?.upload ?? null, title: keep?.title ?? c?.title ?? null, frame: keep?.frame ?? c?.frame ?? null, showCards: keep?.showCards ?? c?.sc ?? [], showWeapons: keep?.showWeapons ?? c?.sw ?? [], picReady: !!(keep?.picReady || c) } : null;
       if (s) setTimeout(ping, 0);
       ui.signedIn = !!s && !guest;
       // a fresh browser still has the random default name: take the first name from Google (the account's saved name wins in pull)
@@ -118,7 +118,7 @@ export async function loadProfile() {
   const { data } = await (await sb()).rpc('my_profile');
   const r = data?.[0];
   if (account.user?.id !== u.id) return;
-  if (r) { u.avatarCard = r.avatar ?? null; u.upload = r.upload ?? null; u.frame = r.frame ?? null; u.showCards = r.show_cards ?? []; u.showWeapons = r.show_weapons ?? []; u.invisible = !!r.invisible; cachePic(u); }
+  if (r) { u.avatarCard = r.avatar ?? null; u.upload = r.upload ?? null; u.title = r.title ?? null; u.frame = r.frame ?? null; u.showCards = r.show_cards ?? []; u.showWeapons = r.show_weapons ?? []; u.invisible = !!r.invisible; cachePic(u); }
   u.picReady = true;
 }
 const NET = () => (settings.lang === 'de' ? 'Nicht erreichbar.' : 'Unreachable.');

@@ -23,6 +23,7 @@
   import * as T from '../games/tetris';
   import { board as drawBoard, block, well, preview } from '../games/tetrisDraw';
   import { settle, fmt, settings, skillRoom } from '../lib/state.svelte';
+  import { recordFeat } from '../lib/achievements.svelte';
   import { sfx } from '../lib/sfx';
   import RankBadge from '../components/RankBadge.svelte';
   import RankNote from '../components/RankNote.svelte';
@@ -210,6 +211,7 @@
     if (settledRound === share.round) return;
     settledRound = share.round;
     const won = share.winner === room.myId, bonus = won ? 50 * Math.max(1, share.players.length - 1) : 0;
+    if (won) recordFeat('tetris-feat-versus');
     best = Math.max(best, ui.score);
     payCoins(bonus);
     sfx(won ? 'big' : 'stop');
@@ -229,6 +231,7 @@
     if (n) {
       flash = { rows: g.cleared.map((y) => y - T.HIDDEN), t: performance.now() };
       ui.earned += T.coinsFor(n, g.level);
+      if (n === 4) recordFeat('tetris-feat-quad');
       sfx(n === 4 ? 'big' : n > 1 ? 'win' : 'cash');
     } else sfx('bounce');
     if (g.sent) { if (isHost) route(room.myId, g.sent); else room.send({ t: 'atk', n: g.sent }); }

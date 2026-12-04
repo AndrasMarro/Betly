@@ -11,7 +11,10 @@
 
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
   let filter = $state<'all' | 'claim' | 'open'>('all');
-  $effect(() => { if (account.user) loadAchievements(); });
+  $effect(() => {
+    const uid = account.user?.id;
+    if (uid && (!achievements.loaded || achievements.uid !== uid || achievements.failed)) loadAchievements();
+  });
 
   // claim all: one after another; cards queue up for the pack modal
   let claiming = $state(false), alive = true, packs = $state<string[]>([]), fails = $state<string[]>([]);
@@ -48,7 +51,7 @@
 {#if !account.user}
   <p class="empty">{L('Melde dich an, um Erfolge zu sammeln.', 'Sign in to collect achievements.')}</p>
 {:else if achievements.failed && !total}
-  <p class="empty">{L('Erfolge sind gerade nicht erreichbar.', 'Achievements are not available right now.')} <button class="btn sm" onclick={loadAchievements}>{L('Nochmal', 'Retry')}</button></p>
+  <p class="empty">{L('Erfolge sind gerade nicht erreichbar.', 'Achievements are not available right now.')} <button class="btn sm" onclick={() => loadAchievements(true)}>{L('Nochmal', 'Retry')}</button></p>
 {:else if !achievements.loaded}
   <p class="empty">{L('Lädt …', 'Loading …')}</p>
 {:else if !total}

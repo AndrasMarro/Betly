@@ -237,7 +237,7 @@ export const fmt = (n: number, full = false) => {
   return nf(Math.trunc((n / div) * 100) / 100, 2) + suf;
 };
 
-export const ui = $state({ search: false, credits: false, settings: false, account: false, signedIn: false, nameAsk: null as null | ((ok: boolean) => void), welcome: false, capped: null as null | { amt: number; id: number } });
+export const ui = $state({ search: false, credits: false, settings: false, account: false, signedIn: false, friendUid: null as string | null, tradeTo: null as string | null, nameAsk: null as null | ((ok: boolean) => void), welcome: false, capped: null as null | { amt: number; id: number } });
 
 let pending: Promise<boolean> | null = null;
 /** Show the name dialog. welcome = first screen of a session (cannot be cancelled). Concurrent calls share one dialog. */

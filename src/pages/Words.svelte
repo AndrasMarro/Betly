@@ -12,6 +12,7 @@
   import RankNote from '../components/RankNote.svelte';
   import { startRun, submitRun, type Run, type Outcome } from '../lib/ranks.svelte';
   import { boardFor } from '../games/ranks';
+  import { recordFeat } from '../lib/achievements.svelte';
 
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
   type Saved = {
@@ -106,7 +107,8 @@
         if (broken) return bad(broken.includes(':') ? L(`Stelle ${broken.split(':')[0]} muss ${broken.split(':')[1]} sein`, `Letter ${broken.split(':')[0]} must be ${broken.split(':')[1]}`) : L(`Das Wort muss ${broken} enthalten`, `The word must contain ${broken}`));
       }
     }
-    const wb = mode === 'daily' && rows.length === 0 && !load().daily?.[lang]?.paid ? boardFor('words', { mode }) : null;
+    const d = load().daily?.[lang];
+    const wb = mode === 'daily' && rows.length === 0 && !(d?.day === dayN && d?.paid) ? boardFor('words', { mode }) : null;
     if (wb) runP = startRun(wb);
     rows = [...rows, cur];
     cur = '';
@@ -131,6 +133,7 @@
     phase = all ? 'won' : 'lost';
     if (mode === 'daily') finishDaily(all, silent);
     else {
+      if (all && n === 8) recordFeat('words-feat-octo');
       const coins = all && staked ? Math.round(staked * multFor(n, maxRows - rows.length) * 100) / 100 : 0;
       if (staked) settle(coins, coins, true);
       staked = 0;
@@ -141,7 +144,7 @@
   function finishDaily(won: boolean, silent: boolean) {
     const d = load().daily?.[lang];
     let coins = 0;
-    if (!d?.paid) {
+    if (!(d?.day === dayN && d?.paid)) {
       coins = won ? DAILY_COINS[rows.length] : 0;
       if (coins) settle(coins, coins);
       save((s) => {

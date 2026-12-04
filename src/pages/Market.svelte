@@ -92,7 +92,7 @@
         {#if secret(w)}
           <div class="mystery" style:width="{width}px"><span>???</span></div>
         {:else}
-          <button class="zoomb" onclick={() => (zoom = toCard(DEF[w.card_id]))} aria-label={name(w.card_id)}><BetlyCard card={toCard(DEF[w.card_id])} width={width} strength={6} owned={ownedOf(w.card_id)} /></button>
+          <button class="zoomb" onclick={() => (zoom = toCard(DEF[w.card_id]))} aria-label={name(w.card_id)}><BetlyCard card={toCard(DEF[w.card_id])} width={width} strength={6} owned={ownedOf(w.card_id) === 0 ? 0 : undefined} /></button>
         {/if}
         {#if w.bought}<span class="stamp">{L('Verkauft', 'Sold')}</span>{/if}
       </div>

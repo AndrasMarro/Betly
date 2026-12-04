@@ -272,9 +272,9 @@
 
   <div class="ctl">
     {#if phase === 'tear' || phase === 'deal'}
-      <button class="btn" class:primary={still} bind:this={btn} onclick={openByButton} disabled={opened}>{L('Öffnen', 'Open')}</button>
+      <button class="btn" class:primary={still} bind:this={btn} onclick={openByButton} disabled={opened}>{L('Öffnen', 'Open')} <kbd>{L('Leertaste', 'Space')}</kbd></button>
     {:else if phase === 'stack'}
-      <button class="btn primary" bind:this={btn} onclick={advance}>{ups[cur] ? L('Weiter', 'Next') : L('Aufdecken', 'Reveal')}</button>
+      <button class="btn primary" bind:this={btn} onclick={advance}>{ups[cur] ? L('Weiter', 'Next') : L('Aufdecken', 'Reveal')} <kbd>{L('Leertaste', 'Space')}</kbd></button>
       {#if N > 1}<button class="btn ghost" onclick={revealAll}>{L('Alle aufdecken', 'Reveal all')}</button>{/if}
     {:else}
       {#if variant !== 'ach' && onagain}<button class="btn primary" onclick={onagain} disabled={busy || !canAgain}>{L('Noch ein Pack', 'Another pack')} · {fmt(price)}</button>{/if}
@@ -347,8 +347,8 @@
   .sheen.l4 i { background: linear-gradient(90deg, #ffd24a00, #fff2b0cc, #ffb81caa, #ffd24a00); animation: sweep 2.2s .3s var(--ease-snap) infinite; }
   @keyframes sweep { 0% { transform: translateX(-130%) skewX(-18deg) } 60%, 100% { transform: translateX(260%) skewX(-18deg) } }
 
-  .new { position: absolute; top: 6px; right: -4px; z-index: 8; scale: var(--inv, 1); rotate: 7deg; transform-origin: top right; background: var(--accent); color: var(--accent-ink); font-size: .74rem; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; padding: 3px 10px; border-radius: 999px; box-shadow: 0 3px 10px #0007; animation: stamp .55s .3s var(--spring-snappy) both; pointer-events: none; }
-  @keyframes stamp { from { transform: scale(2.4) rotate(-16deg); opacity: 0 } 25% { opacity: 1 } }
+  .new { position: absolute; top: -6px; right: -4px; z-index: 8; scale: var(--inv, 1); transform-origin: top right; background: #ffd24a; color: #1a1405; font-size: .68rem; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; padding: 2px 8px; border-radius: 999px; box-shadow: 0 2px 8px #0008; animation: stamp .4s .25s var(--spring-snappy) both; pointer-events: none; }
+  @keyframes stamp { from { transform: scale(1.4); opacity: 0 } }
 
   /* effects behind / in front of the current card */
   .fxb, .fxf { position: absolute; left: 50%; top: 50%; width: 0; height: 0; pointer-events: none; }
@@ -370,8 +370,11 @@
   .sum { display: grid; gap: 4px; animation: fade .5s var(--ease-snap) both; }
   .sum b { font-size: 1.35rem; } .sum span { font-weight: 650; } .sum small { color: #ffffffa0; }
   .ctl { position: absolute; left: 0; right: 0; bottom: 0; padding: 0 16px max(16px, env(safe-area-inset-bottom)); display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; z-index: 70; }
-  .ctl .btn { min-height: 46px; display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+  .ctl .btn { min-height: 46px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; text-decoration: none; }
   .ctl .btn:not(.primary) { background: #ffffff14; color: #fff; border-color: #ffffff40; }
+  .ctl kbd { padding: 2px 7px; border-radius: 5px; font: 700 .68rem 'Geist Mono Variable', monospace; background: rgba(255, 255, 255, .14); color: inherit; border: 1px solid rgba(255, 255, 255, .18); }
+  .ctl .btn.primary kbd { background: rgba(42, 24, 11, .18); border-color: rgba(42, 24, 11, .2); }
+  @media (hover: none) and (pointer: coarse) { .ctl kbd { display: none; } }
 
   @media (prefers-reduced-motion: reduce) {
     .stage, .sum { animation: none; }

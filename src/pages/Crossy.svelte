@@ -17,9 +17,10 @@
   import { recorder } from '../games/replay';
   import { VERSION } from '../lib/version';
   import { art, coinShape, drawGround, drawRow, drawDuck as paintDuck } from '../games/crossyDraw';
+  import { recordFeat } from '../lib/achievements.svelte';
 
   let best = $state(+(localStorage.getItem('betly:crossy') || 0));
-  let runBest = 0, recordPaid = false; // the record at the start of this run; its line pays a coin once
+  let runBest = 0, recordPaid = false, coinHits = 0; // the record at the start of this run; its line pays a coin once
   let phase = $state<'ready' | 'play' | 'dead'>('ready');
   let score = $state(0);
   let cause = $state<'car' | 'water' | 'train' | 'eagle' | 'log' | 'cash' | ''>('');
@@ -55,7 +56,7 @@
     run = newRun(rnd);
     cam = 0; shake = 0; deadT = 0; bits = [];
     score = 0; cause = ''; reward = 0; staked = 0; coinsGot = 0; flash = null;
-    runBest = best; recordPaid = false;
+    runBest = best; recordPaid = false; coinHits = 0;
   }
   reset();
 
@@ -67,6 +68,8 @@
     else if (e.k === 'coin') {
       const amt = Math.round(staked * coinShare(e.row) * 100) / 100;
       coinsGot += amt;
+      coinHits++;
+      if (coinHits === 15) recordFeat('crossy-feat-highway');
       sfx('cash');
       show('+' + fmt(amt));
       for (let i = 0; i < 14; i++) bits.push({ x: run.x + 0.5, y: run.row + 0.5, vx: (Math.random() - 0.5) * 5, vy: 2 + Math.random() * 5, life: 0.5 + Math.random() * 0.4, c: '#ffd23f' });

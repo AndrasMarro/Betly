@@ -3,13 +3,16 @@
   import CardIcon from '../components/CardIcon.svelte';
   import { supplies } from '../lib/market.svelte';
   import { onDestroy } from 'svelte';
-  import { settings } from '../lib/state.svelte';
+  import { settings, ui } from '../lib/state.svelte';
   import { account, signIn } from '../lib/account.svelte';
   import { myFriends, type Friend } from '../lib/ranks.svelte';
   import { CARD_SET_1, ALL_CARDS } from '../lib/cardSet1';
   import { loadCollection, toCard } from '../lib/cards.svelte';
   import { trades, loadTrades, offerTrade, acceptTrade, declineTrade, cancelTrade, friendAlbum, myFree, type Item, type Trade } from '../lib/trades.svelte';
+  import Avatar from '../components/Avatar.svelte';
+  import PlayerTag from '../components/PlayerTag.svelte';
   import BetlyCard from '../components/BetlyCard.svelte';
+  import CardZoom from '../components/CardZoom.svelte';
 
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
   let alive = true;
@@ -17,7 +20,7 @@
   const byId = new Map(ALL_CARDS.map((d) => [d.id, d]));
   const MAX = 5;
 
-  let tab = $state<'in' | 'out'>('in');
+  let tab = $state<'in' | 'out' | 'log'>('in');
   let mode = $state<'list' | 'friend' | 'pick'>('list');
   let busy = $state(false);
   let friends = $state<Friend[]>([]);
@@ -26,10 +29,16 @@
   let theirs = $state<Record<string, number>>({}); // their free copies
   let give = $state<Record<string, number>>({});
   let want = $state<Record<string, number>>({});
-  const q = new URLSearchParams(location.hash.split('?')[1] ?? '');
+  let zoom = $state<ReturnType<typeof toCard> | null>(null);
+  let hashTo = $state(new URLSearchParams(location.hash.split('?')[1] ?? '').get('to'));
 
-  const list = $derived(trades.list.filter((t) => t.dir === tab));
+  const list = $derived(
+    tab === 'log'
+      ? trades.list.filter((t) => t.status !== 'open')
+      : trades.list.filter((t) => t.dir === tab && t.status === 'open')
+  );
   const inbox = $derived(trades.list.filter((t) => t.dir === 'in' && t.status === 'open').length);
+  const outbox = $derived(trades.list.filter((t) => t.dir === 'out' && t.status === 'open').length);
   const st = $derived(trades.status);
   const items = (o: Record<string, number>): Item[] => Object.entries(o).filter(([, n]) => n > 0).map(([card, qty]) => ({ card, qty }));
   const cnt = (o: Record<string, number>) => items(o).length;
@@ -56,11 +65,27 @@
     myFriends().then((f) => {
       if (!alive) return;
       friends = (f ?? []).filter((x) => x.state === 'friend');
-      const uid = q.get('to');
-      const hit = uid && friends.find((x) => x.uid === uid);
-      if (hit && mode === 'list') pickFriend(hit);
     });
   });
+
+  function syncHash() {
+    hashTo = new URLSearchParams(location.hash.split('?')[1] ?? '').get('to');
+  }
+
+  $effect(() => {
+    const uid = ui.tradeTo || hashTo;
+    if (!uid || !friends.length) return;
+    const hit = friends.find((x) => x.uid === uid);
+    if (hit) {
+      ui.tradeTo = null;
+      hashTo = null;
+      if (location.hash.includes('?to=')) history.replaceState(history.state, '', '#/trades');
+      pickFriend(hit);
+    }
+  });
+
+  const openFriend = (uid: string) => { ui.friendUid = uid; ui.account = true; };
+  const friendOf = (uid: string) => friends.find((f) => f.uid === uid);
 
   async function run(f: () => Promise<unknown>) {
     if (busy) return;
@@ -104,7 +129,7 @@
   <div class="mini">
     {#each its as it}
       {@const d = byId.get(it.card)}
-      {#if d}<span class="m"><BetlyCard card={toCard(d)} width={60} strength={0} />{#if it.qty > 1}<b>×{it.qty}</b>{/if}</span>{/if}
+      {#if d}<button type="button" class="m" onclick={() => (zoom = toCard(d))} aria-label={L(d.name[0], d.name[1])}><BetlyCard card={toCard(d)} width={60} strength={0} />{#if it.qty > 1}<b>×{it.qty}</b>{/if}</button>{/if}
     {:else}<span class="none">{L('nichts', 'nothing')}</span>{/each}
   </div>
 {/snippet}
@@ -128,6 +153,8 @@
     <a href="#/cards-guide/trades" class="lnk"><CardIcon name="guide" size={15} /> {L('So funktioniert Tauschen', 'How trading works')}</a>
   </div>
 {/snippet}
+
+<svelte:window onhashchange={syncHash} />
 
 <section class="pg">
   {#if !account.user}
@@ -159,7 +186,7 @@
     </div>
     {#if mode === 'list'}
       <div class="bar">
-        <SegTabs items={[{ id: 'in', label: L('Eingang', 'Inbox'), badge: inbox || '' }, { id: 'out', label: L('Ausgang', 'Outbox') }]} value={tab} onpick={(id) => (tab = id as 'in' | 'out')} />
+        <SegTabs items={[{ id: 'in', label: L('Eingang', 'Inbox'), badge: inbox || '' }, { id: 'out', label: L('Ausgang', 'Outbox'), badge: outbox || '' }, { id: 'log', label: L('Verlauf', 'Log') }]} value={tab} onpick={(id) => (tab = id as 'in' | 'out' | 'log')} />
         <button class="btn primary" onclick={() => (mode = 'friend')}><CardIcon name="gift" size={16} /> {L('Neuer Tausch', 'New trade')}</button>
       </div>
       {@render history()}
@@ -167,7 +194,11 @@
       <div class="bar"><h2>{L('Mit wem?', 'With whom?')}</h2><button class="btn ghost" onclick={() => (mode = 'list')}>{L('Zurück', 'Back')}</button></div>
       <div class="frs">
         {#each friends as f, i (f.id)}
-          <button class="fr rise" style:--i={Math.min(i, 8)} onclick={() => pickFriend(f)}><span class="av">{ini(f.name)}</span><span class="nm">{f.name}{f.code ? `#${f.code}` : ''}{#if f.guest} 👤{/if}</span><CardIcon name="trade" size={16} /></button>
+          <div class="fr ptag-host rise" style:--i={Math.min(i, 8)} role="button" tabindex="0" onclick={() => pickFriend(f)} onkeydown={(e) => e.key === 'Enter' && pickFriend(f)}>
+            <Avatar avatar={f.avatar} upload={f.upload} google={f.photo} name={f.name} frame={f.frame} size={38} online={!!f.online} />
+            <span class="nm"><PlayerTag name={f.name} code={f.code} title={f.title} guest={f.guest} size="sm" /></span>
+            <CardIcon name="trade" size={16} />
+          </div>
         {:else}
           <div class="cpanel empty rise">
             <CardIcon name="trade" size={30} />
@@ -192,11 +223,20 @@
   {#each list as t, i (t.id)}
     {@const left_ = t.dir === 'in' ? t.take : t.give}
     {@const right_ = t.dir === 'in' ? t.give : t.take}
+    {@const fr = friendOf(t.other)}
     <div class="tr cpanel rise" style:--i={Math.min(i, 8)}>
       <div class="who">
-        <span class="p"><span class="av me">{ini(account.user?.name ?? '?')}</span><small>{L('Du', 'You')}</small></span>
+        <span class="p">
+          <Avatar avatar={account.user?.avatarCard} upload={account.user?.upload} google={account.user?.picReady ? account.user?.avatar : null} name={settings.name || account.user?.name || '?'} frame={account.user?.frame} size={40} />
+          <small>{L('Du', 'You')}</small>
+        </span>
         <span class="mid"><CardIcon name="trade" size={20} /></span>
-        <span class="p"><span class="av">{ini(t.other_name)}</span><small>{t.other_name}{t.other_code ? `#${t.other_code}` : ''}</small></span>
+        <div class="p ptag-host">
+          <button type="button" class="avbtn" onclick={() => openFriend(t.other)} aria-label={L('Profil ansehen', 'View profile')}>
+            <Avatar avatar={t.other_avatar ?? fr?.avatar} upload={t.other_upload ?? fr?.upload} google={t.other_photo ?? fr?.photo} name={t.other_name} frame={t.other_frame ?? fr?.frame} size={40} online={fr ? !!fr.online : null} />
+          </button>
+          <PlayerTag name={t.other_name} code={t.other_code} title={t.other_title ?? fr?.title} size="sm" onopen={() => openFriend(t.other)} />
+        </div>
         <span class="st">
           <em class="badge s-{t.status}">{#if t.status === 'done'}<CardIcon name="check" size={12} /> {/if}{L(...STATE[t.status])}</em>
           {#if t.status === 'open'}<span class="tm"><CardIcon name="clock" size={13} /> {left(t.expires_at)}</span>{/if}
@@ -221,12 +261,14 @@
     {#if trades.loaded}
       <div class="cpanel empty rise">
         <CardIcon name="trade" size={30} />
-        <p>{tab === 'in' ? L('Keine Angebote im Eingang. Sobald dir jemand etwas vorschlägt, erscheint es hier.', 'Your inbox is empty. Offers from friends show up here.') : L('Du hast noch nichts angeboten. Starte einen neuen Tausch mit einem Freund.', 'You have not offered anything yet. Start a new trade with a friend.')}</p>
+        <p>{tab === 'in' ? L('Keine offenen Angebote im Eingang.', 'No open offers in your inbox.') : tab === 'out' ? L('Keine offenen Angebote im Ausgang. Starte einen neuen Tausch mit einem Freund.', 'No open outgoing offers. Start a new trade with a friend.') : L('Noch keine abgeschlossenen oder abgelehnten Angebote im Verlauf.', 'No completed or declined trades in your log yet.')}</p>
         <a href="#/cards-guide/trades" class="lnk"><CardIcon name="guide" size={15} /> {L('So funktioniert Tauschen', 'How trading works')}</a>
       </div>
     {:else}<p class="hint">…</p>{/if}
   {/each}
 {/snippet}
+
+{#if zoom}<CardZoom card={zoom} onclose={() => (zoom = null)} />{/if}
 
 <style>
   .cd { display: block; margin-top: 8px; font-size: 2rem; font-variant-numeric: tabular-nums; letter-spacing: .04em; color: var(--text); }
@@ -258,8 +300,9 @@
   .av.me { color: var(--accent); border-color: var(--accent); }
   .tr { margin-top: 12px; display: grid; gap: 14px; }
   .who { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-  .p { display: grid; justify-items: center; gap: 3px; min-width: 0; }
-  .p small { max-width: 14ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .p { display: grid; justify-items: center; gap: 4px; min-width: 0; }
+  .avbtn { border: 0; background: none; padding: 0; cursor: pointer; border-radius: 50%; transition: transform .2s var(--spring-snappy); }
+  .avbtn:active { transform: scale(.94); }
   .mid { color: var(--muted); display: grid; place-items: center; }
   .st { margin-left: auto; display: grid; justify-items: end; gap: 5px; }
   .tm { display: inline-flex; align-items: center; gap: 4px; font-size: .75rem; color: var(--muted); }
@@ -270,7 +313,8 @@
   .sides > div { padding: 10px; border-radius: 12px; background: var(--bg-2); border: 1px solid var(--line); }
   small { color: var(--muted); }
   .mini { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
-  .m { position: relative; }
+  .m { position: relative; border: 0; background: none; padding: 0; line-height: 0; cursor: zoom-in; border-radius: 8px; transition: transform .2s var(--spring-snappy); }
+  @media (hover: hover) { .m:hover { transform: translateY(-2px); } }
   .m b, .sel { position: absolute; top: -5px; right: -5px; background: var(--accent); color: var(--accent-ink); font-size: .7rem; padding: 1px 6px; border-radius: 999px; }
   .none { color: var(--muted); font-size: .85rem; margin: 8px 0 0; }
   .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 16px; }

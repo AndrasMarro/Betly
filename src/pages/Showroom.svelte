@@ -166,7 +166,7 @@
           <button class="arr r" onclick={() => go(1)} aria-label={L('Nächstes', 'Next')}>›</button>
           {#key cur.id}
             <div class="piece">
-                            <div class="obj" class:float={!cardDef}>{#if cardDef}<button class="zoomb" onclick={() => (zoom = toCard(cardDef))} aria-label={cur.name}><BetlyCard card={toCard(cardDef)} width={cw} strength={16} owned={cur.qty} /></button>
+                            <div class="obj" class:float={!cardDef}>{#if cardDef}<button class="zoomb" onclick={() => (zoom = toCard(cardDef))} aria-label={cur.name}><BetlyCard card={toCard(cardDef)} width={cw} strength={16} /></button>
                 {:else}<img class="wimg" src={ART[cur.id]} alt="" style:width="{ww}px" draggable="false" oncontextmenu={noMenu} />{/if}</div>
             </div>
           {/key}

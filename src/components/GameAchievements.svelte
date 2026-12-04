@@ -1,7 +1,8 @@
 <script lang="ts">
   // Trophy button with "done/total" and a popover (top layer, like PopMenu) listing this game's achievements.
-  import { settings } from '../lib/state.svelte';
+  import { settings, wallet } from '../lib/state.svelte';
   import { account } from '../lib/account.svelte';
+  import { rankTick } from '../lib/ranks.svelte';
   import { achievements, loadAchievements } from '../lib/achievements.svelte';
   import AchievementRow from './AchievementRow.svelte';
   import CardIcon from './CardIcon.svelte';
@@ -13,7 +14,18 @@
   const open = $derived(mine.some((a) => a.done && !a.claimed));
   let btn = $state<HTMLButtonElement>(), pop = $state<HTMLElement>();
   const id = 'ga' + Math.random().toString(36).slice(2, 9);
-  $effect(() => { if (account.user && !achievements.loaded) loadAchievements(); });
+  $effect(() => {
+    const uid = account.user?.id;
+    if (!uid) return;
+    if (!achievements.loaded || achievements.uid !== uid || achievements.failed) loadAchievements();
+  });
+  let lastTick = rankTick.n, lastRounds = wallet.rounds;
+  $effect(() => {
+    const t = rankTick.n, r = wallet.rounds;
+    if (t === lastTick && r === lastRounds) return;
+    lastTick = t; lastRounds = r;
+    if (account.user) { const id = setTimeout(() => loadAchievements(true), 600); return () => clearTimeout(id); }
+  });
   function place() {
     if (!btn || !pop) return;
     const r = btn.getBoundingClientRect(), h = pop.offsetHeight, w = pop.offsetWidth;

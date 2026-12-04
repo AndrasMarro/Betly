@@ -170,8 +170,8 @@
 <style>
   .card { width: var(--w); aspect-ratio: 5/7; perspective: 800px; touch-action: pan-y; container-type: inline-size; user-select: none; -webkit-user-select: none; -webkit-user-drag: none; -webkit-touch-callout: none; position: relative; }
   .card :global(img) { -webkit-user-drag: none; user-select: none; }
-  .own { position: absolute; top: 26cqw; right: 7cqw; z-index: 6; pointer-events: none; padding: .3em .7em; border-radius: 999px; font: 800 max(9px, 6.4cqw)/1.1 system-ui, sans-serif; letter-spacing: .02em; background: #0b0d11d9; color: #6fd08c; border: 1px solid #6fd08c88; }
-  .own.fresh { color: #1a1405; background: #ffd24a; border-color: #ffd24a; }
+  .own { position: absolute; top: -5px; right: -4px; z-index: 6; pointer-events: none; padding: 2px 7px; border-radius: 999px; font: 700 10px/1.2 system-ui, sans-serif; letter-spacing: .04em; background: rgba(13, 16, 22, .9); color: #6fd08c; border: 1px solid rgba(111, 208, 140, .48); box-shadow: 0 2px 6px rgba(0, 0, 0, .45); }
+  .own.fresh { color: #1a1405; background: #ffd24a; border-color: #ffd24a; text-transform: uppercase; }
   .inner { position: relative; width: 100%; height: 100%; border-radius: 4.5cqw; overflow: hidden; transform-style: preserve-3d;
     transform: rotateX(var(--rx)) rotateY(var(--ry)); transition: transform .15s ease-out, box-shadow .2s; box-shadow: 0 1.5cqw 5cqw #0009; font-family: 'Trebuchet MS', system-ui, sans-serif; color: #2a1f14; }
   .card.on .inner { transition: transform 40ms linear; box-shadow: 0 3cqw 8cqw #000b; }

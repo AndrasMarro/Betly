@@ -7,10 +7,10 @@ import { PGlite } from '@electric-sql/pglite';
 const dir = new URL('../supabase/migrations/', import.meta.url);
 
 /** A fresh database: the auth stub, then the migrations in order. The 003/004 checks stop before 005 (it turns replay checking on for all boards); `fresh(true)` loads everything. */
-async function fresh(all = false): Promise<PGlite> {
+async function fresh(all: boolean | string = false): Promise<PGlite> {
   const db = new PGlite();
   await db.exec(readFileSync(new URL('./sql/auth-stub.sql', import.meta.url), 'utf8'));
-  for (const f of readdirSync(dir).filter((n) => n.endsWith('.sql') && (all || n < '005')).sort()) await db.exec(readFileSync(new URL(f, dir), 'utf8'));
+  for (const f of readdirSync(dir).filter((n) => n.endsWith('.sql') && (typeof all === 'string' ? n <= all : (all || n < '005'))).sort()) await db.exec(readFileSync(new URL(f, dir), 'utf8'));
   return db;
 }
 /** Run `fn` as a signed-in user (uid), as a visitor without login (null) or as the service role ('service'). Role and claim are reset afterwards. */
@@ -747,6 +747,7 @@ async function best(db: PGlite, uid: string, score: number) {
   const offer = async (u: string, to: string, give: unknown[], take: unknown[]) => { await tok(); return ((await call(u, `select public.offer_trade($1, $2, $3) id`, [to, JSON.stringify(give), JSON.stringify(take)])).rows[0] as { id: string }).id; };
   const accept = async (u: string, id: string, req: string = crypto.randomUUID()) => { await tok(); return ((await call(u, `select public.accept_trade($1, $2) s`, [id, req])).rows[0] as { s: string }).s; };
   const it = (card: string, qty = 1) => ({ card, qty });
+  await db.exec(`drop function if exists public.my_trades()`); // 029 widened its return type
   await db.exec(readFileSync(new URL('010_trades.sql', dir), 'utf8')); // running it twice changes nothing
   await db.exec(`drop function public.my_lucky()`); // 015 changed its return type
   await db.exec(readFileSync(new URL('011_market.sql', dir), 'utf8')); // 011 replaces offer_trade/accept_trade again
@@ -1170,7 +1171,7 @@ async function best(db: PGlite, uid: string, score: number) {
   await assert.rejects(call(a, `insert into public.owned_items (user_id, item_id) values ($1, 'theme-ember')`, [a]));
   await assert.rejects(call(a, `update public.shop_items set price = 1`));
   await assert.rejects(call(a, `update public.profiles set frame = 'frame-gold' where id = $1`, [a]));
-  assert.equal((await call(null, `select * from public.shop_items`)).rows.length, 12);
+  assert.equal((await call(null, `select * from public.shop_items where not unlock_only`)).rows.length, 12);
 
   // purchase: -price, ownership, ledger
   const before = await bal(a);
@@ -1676,7 +1677,7 @@ async function best(db: PGlite, uid: string, score: number) {
 
 // ---------- 024 exclusive cards ----------
 {
-  const db = await fresh(true); const a = await user(db);
+  const db = await fresh('028'); const a = await user(db);
   const call = (uid: string | null, sql: string, args: unknown[] = []) => as(db, uid, () => db.query(sql, args));
   for (const f of ['025_special_achievements.sql', '026_more_exclusive_cards.sql', '027_party_achievements.sql']) await db.exec(readFileSync(new URL(f, dir), 'utf8')); // repeat safe
   assert.equal((await db.query(`select count(*)::int n from public.cards where series = 2 and rarity = 3`)).rows[0].n, 27);
@@ -1750,6 +1751,101 @@ async function best(db: PGlite, uid: string, score: number) {
   assert.deepEqual([(await row('lotto-multi-80')).progress, (await row('lotto-wins-3')).progress], [42, 1]);
   await led(a, 'lotto', [['stake', -10], ['payout', 852]]);
   assert.equal((await row('lotto-multi-80')).done, true);
+}
+
+// ---------- 029 special achievements, unlock-only titles, avatars in ranks/trades, trade log ----------
+{
+  const db = await fresh(true);
+  await db.exec(readFileSync(new URL('029_special_achievements_titles_profiles.sql', dir), 'utf8')); // repeat safe
+  const call = (uid: string | null, sql: string, args: unknown[] = []) => as(db, uid, () => db.query(sql, args));
+  const a = await user(db);
+  const b = await user(db);
+  const c = await user(db);
+  await db.query(
+    `update public.profiles set guest = false, created_at = now() - interval '10 days', avatar = 'arc-car', photo = 'https://lh3.googleusercontent.com/a/test' where id = $1`,
+    [a],
+  );
+  await db.query(
+    `update public.profiles set guest = false, created_at = now() - interval '10 days', avatar = 'tank-hunter', photo = 'https://lh3.googleusercontent.com/b/test', upload = $1 || '/abcdef1234.webp' where id = $1`,
+    [b],
+  );
+  await db.query(`insert into public.friends (from_id, to_id, accepted) values ($1, $2, true)`, [a, b]);
+
+  // shop_list keeps 12 store items; unlock-only titles cannot be bought or equipped before unlocking
+  assert.equal((await call(a, `select * from public.shop_list()`)).rows.length, 12);
+  await db.query(`update public.wallets set balance = 50000 where user_id in ($1, $2)`, [a, b]);
+  await assert.rejects(call(a, `select public.buy_item('title-eagle-eye', $1)`, [crypto.randomUUID()]), /item/);
+  await assert.rejects(call(a, `select public.set_cosmetic('title', 'title-eagle-eye')`), /item/);
+
+  // cups-streak-6 grants title-eagle-eye when claimed, then equips cleanly and appears in my_profile()
+  for (let i = 0; i < 6; i++) {
+    await db.query(`insert into public.ledger (user_id, delta, reason, game) values ($1, -10, 'stake', 'cups'), ($1, 20, 'payout', 'cups')`, [a]);
+  }
+  const claimed = (await call(a, `select public.claim_achievement('cups-streak-6') r`)).rows[0].r as { title: string; card: string | null };
+  assert.deepEqual([claimed.title, claimed.card], ['title-eagle-eye', null]);
+  await call(a, `select public.set_cosmetic('title', 'title-eagle-eye')`);
+  const profA = (await call(a, `select * from public.my_profile()`)).rows[0] as { title: string; avatar: string };
+  assert.deepEqual([profA.title, profA.avatar], ['title-eagle-eye', 'arc-car']);
+
+  // top_scores exposes avatar/title to everyone, but photo/upload only to self & accepted friends
+  const runA = (await db.query<{ id: string }>(`insert into public.runs (user_id, board, seed, version, finished_at, score, status) values ($1, 'snake', 1, 'x', now(), 42, 'verified') returning id`, [a])).rows[0].id;
+  const runB = (await db.query<{ id: string }>(`insert into public.runs (user_id, board, seed, version, finished_at, score, status) values ($1, 'snake', 1, 'x', now(), 30, 'verified') returning id`, [b])).rows[0].id;
+  await db.query(`insert into public.best_scores (user_id, board, period, score, run_id, achieved_at) values ($1, 'snake', 'all', 42, $3, now()), ($2, 'snake', 'all', 30, $4, now())`, [a, b, runA, runB]);
+  const topAnon = (await call(null, `select * from public.top_scores('snake', 'all', 10, 'all')`)).rows as { uid: string; avatar: string | null; photo: string | null; upload: string | null; title: string | null }[];
+  assert.equal(topAnon[0].avatar, 'arc-car');
+  assert.equal(topAnon[0].title, 'title-eagle-eye');
+  assert.equal(topAnon[0].photo, null);
+  assert.equal(topAnon[0].upload, null);
+  const topStranger = (await call(c, `select * from public.top_scores('snake', 'all', 10, 'all')`)).rows as { photo: string | null; upload: string | null }[];
+  assert.deepEqual([topStranger[0].photo, topStranger[0].upload], [null, null]);
+  const topFriend = (await call(b, `select * from public.top_scores('snake', 'all', 10, 'all')`)).rows as { uid: string; photo: string | null; upload: string | null }[];
+  const friendRowB = topFriend.find((r) => r.uid === b)!;
+  assert.ok(friendRowB.photo && friendRowB.upload);
+  const rowsBView = (await call(b, `select * from public.top_scores('snake', 'all', 10, 'friends')`)).rows as { uid: string; photo: string | null }[];
+  assert.ok(rowsBView.find((r) => r.uid === a)?.photo);
+
+  // trades: profile fields on my_trades(), decline/cancel set done_at, old declined/cancelled/expired disappear after 3 days
+  await db.query(`insert into public.dust (user_id, tokens, refill_day) values ($1, 3, public.card_day()), ($2, 3, public.card_day()) on conflict (user_id) do update set tokens = 3, refill_day = public.card_day()`, [a, b]);
+  await db.query(`insert into public.inventory (user_id, card_id, qty) values ($1, 'arc-car', 2), ($2, 'tank-hunter', 2) on conflict (user_id, card_id) do update set qty = 2`, [a, b]);
+  const tDone = (await call(a, `select public.offer_trade($1, '[{"card":"arc-car","qty":1}]'::jsonb, '[{"card":"tank-hunter","qty":1}]'::jsonb) id`, [b])).rows[0].id as string;
+  await call(b, `select public.accept_trade($1, $2)`, [tDone, crypto.randomUUID()]);
+  await db.query(`insert into public.dust (user_id, tokens, refill_day) values ($1, 3, public.card_day()), ($2, 3, public.card_day()) on conflict (user_id) do update set tokens = 3, refill_day = public.card_day()`, [a, b]);
+  const tDec = (await call(a, `select public.offer_trade($1, '[{"card":"arc-car","qty":1}]'::jsonb, '[]'::jsonb) id`, [b])).rows[0].id as string;
+  await call(b, `select public.decline_trade($1)`, [tDec]);
+  const tCan = (await call(a, `select public.offer_trade($1, '[{"card":"arc-car","qty":1}]'::jsonb, '[]'::jsonb) id`, [b])).rows[0].id as string;
+  await call(a, `select public.cancel_trade($1)`, [tCan]);
+  const rowsNow = (await call(a, `select * from public.my_trades()`)).rows as { id: string; status: string; other_avatar: string | null; other_photo: string | null }[];
+  assert.equal(rowsNow.length, 3);
+  assert.equal(rowsNow[0].other_avatar, 'tank-hunter');
+  assert.ok(rowsNow[0].other_photo);
+  // age declined/cancelled > 3d and done 5d ago (< 14d): only done remains
+  await db.query(`update public.trades set done_at = now() - interval '4 days' where id = any($1::uuid[])`, [[tDec, tCan]]);
+  await db.query(`update public.trades set created_at = now() - interval '5 days', done_at = now() - interval '5 days' where id = $1`, [tDone]);
+  const rowsAged = (await call(a, `select * from public.my_trades()`)).rows as { id: string; status: string }[];
+  assert.deepEqual(rowsAged.map((r) => r.id), [tDone]);
+
+  // record_feat: idempotent, rejects anon / invalid / non-feat IDs, unlocks feat achievement
+  await assert.rejects(call(null, `select public.record_feat('blackjack-feat-natural')`), /permission denied/);
+  await assert.rejects(call(a, `select public.record_feat('cups-streak-6')`), /id/);
+  await assert.rejects(call(a, `select public.record_feat('does-not-exist')`), /id/);
+  assert.equal((await call(a, `select public.record_feat('blackjack-feat-natural') r`)).rows[0].r, true);
+  assert.equal((await call(a, `select public.record_feat('blackjack-feat-natural') r`)).rows[0].r, false);
+
+  // highstake & highwin progress + achievement_claims -> title backfill
+  await db.query(`insert into public.ledger (user_id, delta, reason, game) values ($1, -1200, 'stake', 'holdem'), ($1, 2400, 'payout', 'holdem'), ($1, -500, 'stake', 'derby'), ($1, 12000, 'payout', 'derby')`, [a]);
+  type AchRow = { id: string; progress: number; done: boolean; title_id: string | null };
+  const achs = (await call(a, `select * from public.my_achievements()`)).rows as AchRow[];
+  const byId = (id: string) => achs.find((x) => x.id === id)!;
+  assert.deepEqual([byId('blackjack-feat-natural').progress, byId('blackjack-feat-natural').done], [1, true]);
+  assert.deepEqual([byId('holdem-highstake-1000').progress, byId('holdem-highstake-1000').done], [1200, true]);
+  assert.deepEqual([byId('derby-highwin-10000').progress, byId('derby-highwin-10000').done], [12000, true]);
+  assert.equal(byId('doodle-streak-6').title_id, 'title-master-sketcher');
+
+  // simulate a legacy claim before title_id existed, then re-run 029 backfill
+  await db.query(`insert into public.achievement_claims (user_id, id) values ($1, 'doodle-streak-6') on conflict do nothing`, [a]);
+  await db.query(`delete from public.owned_items where user_id = $1 and item_id = 'title-master-sketcher'`, [a]);
+  await db.exec(readFileSync(new URL('029_special_achievements_titles_profiles.sql', dir), 'utf8'));
+  assert.equal((await db.query(`select 1 from public.owned_items where user_id = $1 and item_id = 'title-master-sketcher'`, [a])).rows.length, 1);
 }
 
 console.log('sql checks passed');

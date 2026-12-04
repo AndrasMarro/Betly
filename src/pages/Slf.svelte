@@ -16,6 +16,7 @@
   import { wallet, settle, stake as takeStake, fmt, settings } from '../lib/state.svelte';
   import { sfx } from '../lib/sfx';
   import FullscreenButton, { fs } from '../components/FullscreenButton.svelte';
+  import { recordFeat } from '../lib/achievements.svelte';
 
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
   const saved = (() => { try { return JSON.parse(localStorage.getItem('betly:slf') || '{}'); } catch { return {}; } })();
@@ -219,6 +220,7 @@
   }
   function afterState() {
     if (share.phase !== 'lobby' && share.phase !== 'end') payStake();
+    if (share.phase === 'scores' && share.stopBy === room.myId && allFilled) recordFeat('slf-feat-perfect');
     if (share.phase === 'end' && share.payouts && settledGame !== share.game && paidGame === share.game) {
       settledGame = share.game;
       const back = share.payouts[room.myId] ?? 0;

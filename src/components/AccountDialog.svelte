@@ -5,6 +5,7 @@
   import { account, signIn, signOut, deleteAccount, exportData, saveShowcase, renameTo, nameInfo, nameError } from '../lib/account.svelte';
   import { myFriendCode, friendList, loadFriends } from '../lib/ranks.svelte';
   import Avatar from './Avatar.svelte';
+  import PlayerTag from './PlayerTag.svelte';
   import ShowcaseView from './ShowcaseView.svelte';
   import Friends from './Friends.svelte';
   import PopMenu from './PopMenu.svelte';
@@ -18,7 +19,7 @@
   const friendsN = $derived(friendList.list?.filter((f) => f.state === 'friend').length ?? 0);
   const reqN = $derived(friendList.list?.filter((f) => f.state === 'incoming').length ?? 0);
 
-  $effect(() => { if (ui.account) acct.showModal(); else acct.close(); });
+  $effect(() => { if (ui.account) { if (ui.friendUid) tab = 'friends'; acct.showModal(); } else { acct.close(); ui.friendUid = null; } });
   $effect(() => { if (!ui.account) { showMail = false; tab = 'profile'; editing = false; } });
   $effect(() => { if (ui.account && account.user && !account.user.guest) { myFriendCode().then((c) => (myCode = c ?? '')); loadFriends(); } });
 
@@ -73,10 +74,8 @@
     {#if account.user && !account.user.guest}
       <div class="who">
         <Avatar avatar={account.user.avatarCard} upload={account.user.upload} google={account.user.picReady ? account.user.avatar : null} name={settings.name} frame={account.user.frame} size={72} />
-        <div class="id">
-          <button class="tagb" disabled={!myCode} onclick={copyTag} aria-label={L('Tag kopieren', 'Copy tag')} title={L('Tag kopieren', 'Copy tag')}>
-            <strong class="tag">{settings.name}<span class="muted">#{myCode || '…'}</span></strong>
-          </button>
+        <div class="id ptag-host">
+          <PlayerTag name={settings.name} code={myCode || null} title={account.user.title} size="lg" />
           {#if flash}<span class="flash" role="status">{flash}</span>{/if}
         </div>
         <button class="btn icon sm share" disabled={!myCode} onclick={share} aria-label={L('Link teilen', 'Share link')} title={L('Link teilen', 'Share link')}>
@@ -158,9 +157,6 @@
   .google { display: inline-flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 44px; }
   .who { display: flex; align-items: center; gap: 16px; }
   .id { position: relative; flex: 1; display: grid; min-width: 0; }
-  .tag { font-size: 1.3rem; letter-spacing: -0.02em; overflow-wrap: anywhere; line-height: 1.15; }
-  .tagb { border: 0; background: none; padding: 4px 0; text-align: left; color: inherit; border-radius: 8px; transition: transform 0.25s var(--spring-snappy); }
-  .tagb:active:not(:disabled) { transform: scale(0.98); }
   /* floating note over the name: no layout shift */
   .flash { position: absolute; left: 0; bottom: calc(100% - 2px); pointer-events: none; font-size: 0.74rem; padding: 3px 10px; border-radius: 999px; background: var(--text); color: var(--bg); white-space: nowrap; animation: tip 0.25s var(--ease-snap) both; }
   @keyframes tip { from { opacity: 0; transform: translateY(4px); } }
@@ -182,6 +178,6 @@
   .fld input { flex: 1; min-width: 0; min-height: 40px; padding: 0; border: 0; background: none; outline: 0; }
   .lnk { justify-self: start; border: 0; background: none; padding: 8px 0; min-height: 44px; color: var(--accent); font: inherit; font-size: .88rem; font-weight: 600; cursor: pointer; }
   @media (hover: hover) { .lnk:hover { text-decoration: underline; } }
-  @media (max-width: 560px) { .dlg { padding: 20px 16px; min-height: 0; } .view { gap: 14px; } .sec { padding: 12px; } .tag { font-size: 1.15rem; } }
-  @media (prefers-reduced-motion: reduce) { .nform, .tagb, .flash { animation: none; transition: none; } .tabs .ind { transition: none; } }
+  @media (max-width: 560px) { .dlg { padding: 20px 16px; min-height: 0; } .view { gap: 14px; } .sec { padding: 12px; } }
+  @media (prefers-reduced-motion: reduce) { .nform, .flash { animation: none; transition: none; } .tabs .ind { transition: none; } }
 </style>

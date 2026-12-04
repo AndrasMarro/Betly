@@ -8,6 +8,7 @@ const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
 export type Item = { card: string; qty: number };
 export type Trade = {
   id: string; dir: 'in' | 'out'; other: string; other_name: string; other_code: string | null;
+  other_title?: string | null; other_frame?: string | null; other_avatar?: string | null; other_photo?: string | null; other_upload?: string | null;
   give: Item[]; take: Item[]; status: 'open' | 'done' | 'declined' | 'cancelled' | 'expired'; created_at: string; expires_at: string;
 };
 export type TradeStatus = { ok: boolean; reason: string | null; ready_at: string | null };

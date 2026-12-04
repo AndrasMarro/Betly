@@ -29,6 +29,7 @@
   import { VERSION } from '../lib/version';
   import { rng } from '../lib/daily';
   import { bgm, startBgm, stopBgm, setBgmLevel, setBgmSilent, setBgmPlay, dipBgm, bgmCounts, duckBgm, alignBeat, beatMs, countMs, siren, COUNT_BEATS } from '../lib/tanks3d/bgm.svelte';
+  import { recordFeat } from '../lib/achievements.svelte';
 
   /** Stakes, credits and pay-out multipliers: off = the campaign is free play (stake 0, no pay-out, no cash-out). The code stays for later. */
   const STAKES = false;
@@ -53,7 +54,8 @@
   let garage = $state<boolean>(saved.garage ?? false); // the secret: found by typing "garage" in the lobby (nothing hints at it before)
   let skin = $state<string>(saved.skin ?? ''); // the enemy kind I drive as ('' = the standard tank)
   let lvl = $state(0); // campaign: level to start at (0-based)
-  $effect(() => { const s = { best, bestRush, fs: fsPref, trained, paint: myPaint, garage, skin }; untrack(() => { try { localStorage.setItem('betly:tanks', JSON.stringify(s)); } catch {} }); });
+  let kills = $state<number>(saved.kills ?? 0);
+  $effect(() => { const s = { best, bestRush, fs: fsPref, trained, paint: myPaint, garage, skin, kills }; untrack(() => { try { localStorage.setItem('betly:tanks', JSON.stringify(s)); } catch {} }); });
 
   type Phase = 'lobby' | 'warn' | 'count' | 'play' | 'boom' | 'clear' | 'between' | 'over';
   /** Versus match: the rules state of the games module plus, per side, the colours of its tanks and who took the last round (-1 draw). */
@@ -265,6 +267,7 @@
       else if (share.vs) {
         if (won !== null) { share.vs.last = won; if (won >= 0) share.vs.wins[won]++; setPhase('clear'); }
       } else if (share.tut ? lessonDone(share.lesson, world) : isCleared(world)) {
+        if (!share.tut && !share.test && (share.rush > 0 || isBossMission(share.mission))) recordFeat('tanks-feat-boss');
         if (share.rush) { share.cleared++; if (share.cleared > bestRush) bestRush = share.cleared; }
         else if (!share.tut) {
           share.cleared++;
@@ -525,7 +528,10 @@
       while (acc >= 1 / 60) { tick(1 / 60); acc -= 1 / 60; }
       const ev = world?.events.splice(0) ?? [];
       const heard = new Set<string>();
-      for (const e of ev) if (!heard.has(e)) { heard.add(e); sound(e); }
+      for (const e of ev) {
+        if (e === 'kill' && !share.tut && !share.test) { kills++; if (kills >= 100) recordFeat('tanks-feat-kills'); }
+        if (!heard.has(e)) { heard.add(e); sound(e); }
+      }
       if (room.role === 'host' && (share.coop || share.vs) && world && ts - lastSend >= SNAP_MS - SNAP_SLACK) { lastSend = ts; room.broadcast({ t: 'snap', w: pack(world, [...heard]) }); }
     }
     lobbyTick(dt);

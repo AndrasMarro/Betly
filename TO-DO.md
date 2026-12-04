@@ -5,14 +5,14 @@ Auch für andere Agenten (Codex, Antigravity …): erst `CLAUDE.md` lesen (Regel
 Offene Punkte, die noch nicht umgesetzt sind. Nach jedem Auftrag werden sie als Vorschläge genannt; Erledigtes wird gestrichen.
 
 ## Offen
-- [ ] **[Andras]** Zerlegen-Übersicht im Album einmal echt durchlaufen lassen (Fortschritt, Splitter, Sammlung danach; nur mit Testdaten geprüft).
-- [ ] **[Andras]** Karten-Detailansicht, Besitz-Abzeichen und gesperrten Tausch in Black Market, Wonder Pick und Showroom sowie Leertaste beim Pack-Öffnen angemeldet ausprobieren (nur auf einer Demo-Seite geprüft).
-- [ ] **[Andras]** «Alle abholen» auf der Erfolge-Seite und die Erfolgsliste im Spiel (Popover, jetzt 480 px breit) mit echten abholbaren Erfolgen ausprobieren.
-- [ ] **[Andras]** Crossy nach v3.26.3 einmal angemeldet spielen und prüfen, dass der Lauf vom Prüfer bestätigt wird (Strecke wird jetzt vorab geholt, Welt steht bis zum ersten Sprung).
+- [ ] **[Andras]** `supabase/migrations/029_special_achievements_titles_profiles.sql` im Supabase SQL Editor ausführen (Spezial-Erfolge, freischaltbare Nametags, Avatare in Trades/Rangliste, Tausch-Verlauf).
+- [ ] **[Andras]** Nach Einspielen von Migration 029 im Browser testen: Wortjagd-Erfolg (Tageswort), neue Spezial-Erfolge (`feat`/`multi`/`highwin`/`highstake`), freischaltbare Nametags im Shop anlegen, `CardZoom`-Top-Layer über Konto/Showcase und das Schliessen-X.
+- [ ] **[Andras]** Überarbeitete Besitz-/Neu-Abzeichen (Black Market ohne Check, Showroom ohne Marker, dezentes `Neu`), Trade-Log (`Verlauf`-Tab, Kartenklick, Profilklick, Hover-`#Code` kopieren, direkter Freund-Tausch-Link) sowie den `Leertaste`-Hinweis im Pack-Öffnen prüfen.
+- [ ] **[Andras]** «Alle abholen» auf der Erfolge-Seite und die Erfolgsliste im Spiel (Popover) mit echten abholbaren Erfolgen ausprobieren.
 - [ ] **[Andras]** Erfolgs-Karte abholen, aufdecken und schliessen am Desktop und Handy durchspielen (Fix v3.26.2 nur aus dem Code abgeleitet, Ablauf braucht Login).
-- [ ] **[extern ok]** Typprüfung: drei alte Fehler in `JassSteps.svelte`, `PokerSteps.svelte`, `DrawSteps.svelte` (Snippet-Typ bei `scene`), nicht aus dieser Änderung.
+- [ ] **[Andras]** Waffen-Kisten (`Armory` / `CrateOpening`): neuen dunklen Hintergrund und flüssigere Canvas-Deckelanimation im Browser testen; für `arsenal` und `prototype` zusätzlich `scripts/blender/crates.py` (+ `crate_strip.py`) in Blender neu rendern (`ONLY = {'arsenal', 'prototype'}`), damit der alte weisse Boden/Schatten verschwindet wie bei der Feldkiste.
+- [ ] **[Andras]** Arcade-Kisten (`Cases`): Lichtstrahlen ab Rarität 2, Schnell-Modus und reduzierte Bewegung noch nicht im Browser gesehen.
 - [ ] **[Andras]** Crossy-Vollbild im echten Browser-Vollbild und auf dem Handy ansehen (nur simuliert geprüft).
+- [ ] **[extern ok]** Typprüfung: drei alte Fehler in `JassSteps.svelte`, `PokerSteps.svelte`, `DrawSteps.svelte` (Snippet-Typ bei `scene`), nicht aus dieser Änderung.
 - [ ] **[Andras + extern]** Läufe schneller prüfen: Der Prüfer hängt am GitHub-Zeitplan («alle 10 Min.»), der in der Praxis selten läuft (am 3.12. ein einziger geplanter Lauf). Erfolge und Ranglisten kommen dadurch stundenlang zu spät. Idee: nach jedem abgeschlossenen Lauf per Datenbank-Webhook `repository_dispatch` auslösen (braucht ein GitHub-Token als Supabase-Secret) oder die Prüfung in eine Edge Function verlegen.
-- [ ] **[extern ok, Migration: Andras]** Panzer-Abschüsse als Erfolg (z. B. 100 Panzer zerstören): der Server kennt nur Kampagnen-/Rush-Wertungen, keine Abschüsse. Bräuchte einen Abschuss-Zähler in der geprüften Wiederholung (`verify_run`).
 - [ ] **[extern ok, Plan in docs]** Phase 9 (optional): Quartett-Duell mit eigenem Deck und Wochenturniere, siehe `docs/plan-ranglisten-karten.md`.
-- [ ] **[Andras]** Arcade-Kisten: Lichtstrahlen ab Rarität 2, Schnell-Modus und reduzierte Bewegung noch nicht im Browser gesehen.

@@ -1,9 +1,10 @@
 <script lang="ts">
   // Top 10 of one board for the week / all time (and today for daily boards), my own row highlighted, as 11th row when I am further down.
-  import { topScores, myRank, rankTick, periods, report, say, type ScoreRow, type Period } from '../lib/ranks.svelte';
+  import { topScores, myRank, rankTick, periods, report, say, friendList, loadFriends, type ScoreRow, type Period } from '../lib/ranks.svelte';
   import { boardName, fmtScore, isDaily } from '../lib/rankLabels';
-  import { settings } from '../lib/state.svelte';
+  import { settings, ui } from '../lib/state.svelte';
   import { itemName } from '../lib/shop.svelte';
+  import Avatar from './Avatar.svelte';
   import type { BoardId } from '../games/ranks';
   let { board, open = $bindable(false), showArchive = false }: { board: BoardId; open: boolean; showArchive?: boolean } = $props();
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
@@ -31,6 +32,9 @@
   $effect(() => { if (open && showArchive) { const b = board; periods(b).then((w) => { if (b === board) weeks = w ?? []; }); } });
   $effect(() => { void board; wk = ''; });
   const outside = $derived(!!rows && !!mine && !rows.some((r) => r.me) && scope === 'all');
+  const isFriend = (uid: string) => !!friendList.list?.some((f) => f.state === 'friend' && f.uid === uid);
+  const openFriend = (uid: string) => { open = false; ui.friendUid = uid; ui.account = true; };
+  $effect(() => { if (open && !friendList.list) loadFriends(); });
 
   // report a player: short reason, then a toast
   let rep = $state<ScoreRow | null>(null), reason = $state(''), repDlg: HTMLDialogElement;
@@ -71,7 +75,17 @@
     {:else}
       <ol>
         {#each rows as r (r.rank + r.name)}
-          <li class:me={r.me} class:win={wk && period === 'week' && r.rank === 1}><b class="mono">{r.rank}</b><span class="nm"><i class="pfp av {r.frame?.startsWith('frame-') ? r.frame : ''}">{(r.name.trim()[0] ?? '?').toUpperCase()}</i>{r.name}{#if r.guest}<i title={L('Gast', 'Guest')} aria-label={L('Gast', 'Guest')}>👤</i>{/if}{#if r.title}<em>{itemName(r.title)}</em>{/if}</span><span class="mono sc">{fmtScore(board, r.score)}{#if !r.me}<button class="flag" title={L('Melden', 'Report')} aria-label={L('Melden', 'Report')} onclick={() => { rep = r; reason = ''; }}>⚑</button>{/if}</span></li>
+          {@const fr = !r.me && isFriend(r.uid)}
+          <li class:me={r.me} class:win={wk && period === 'week' && r.rank === 1}>
+            <b class="mono">{r.rank}</b>
+            <span class="nm">
+              <Avatar avatar={r.avatar} upload={r.upload} google={r.photo} name={r.name} frame={r.frame} size={24} />
+              {#if fr}<button type="button" class="flink" onclick={() => openFriend(r.uid)}>{r.name}</button>{:else}<span class="nmt">{r.name}</span>{/if}
+              {#if r.guest}<i title={L('Gast', 'Guest')} aria-label={L('Gast', 'Guest')}>👤</i>{/if}
+              {#if r.title}<em>{itemName(r.title)}</em>{/if}
+            </span>
+            <span class="mono sc">{fmtScore(board, r.score)}{#if !r.me}<button class="flag" title={L('Melden', 'Report')} aria-label={L('Melden', 'Report')} onclick={() => { rep = r; reason = ''; }}>⚑</button>{/if}</span>
+          </li>
         {/each}
         {#if outside && mine}
           <li class="me gap"><b class="mono">{mine.rank}</b><span class="nm">{settings.name}</span><span class="mono sc">{fmtScore(board, mine.score)}</span></li>
@@ -108,9 +122,11 @@
   li.me { box-shadow: inset 0 0 0 1px var(--gold); background: color-mix(in srgb, var(--gold) 12%, var(--bg-2)); }
   li.gap { margin-top: 6px; }
   b { color: var(--muted); }
-  .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .nm i.av { display: inline-grid; place-items: center; width: 22px; height: 22px; margin: 0 8px 0 3px; vertical-align: middle; font-size: 0.7rem; font-weight: 600; opacity: 1; background: var(--text); color: var(--bg); }
-  .nm i { font-style: normal; margin-left: 6px; font-size: 0.75rem; opacity: 0.7; }
-  .nm em { font-style: normal; margin-left: 8px; font-size: 0.7rem; color: var(--gold); }
+  .nm { display: flex; align-items: center; gap: 8px; overflow: hidden; min-width: 0; }
+  .nmt, .flink { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+  .flink { border: 0; background: none; padding: 0; color: inherit; font: inherit; font-weight: 600; cursor: pointer; text-align: left; }
+  @media (hover: hover) { .flink:hover { color: var(--accent); text-decoration: underline; } }
+  .nm i { font-style: normal; font-size: 0.75rem; opacity: 0.7; }
+  .nm em { font-style: normal; font-size: 0.7rem; color: var(--gold); white-space: nowrap; }
   .sc { font-weight: 600; }
 </style>

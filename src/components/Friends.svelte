@@ -4,6 +4,7 @@
   import { settings, ui } from '../lib/state.svelte';
   import { itemName } from '../lib/shop.svelte';
   import Avatar from './Avatar.svelte';
+  import PlayerTag from './PlayerTag.svelte';
   import CardIcon from './CardIcon.svelte';
   import FriendProfile from './FriendProfile.svelte';
   import PopMenu from './PopMenu.svelte';
@@ -19,6 +20,12 @@
   const list = $derived(friendList.list);
   loadFriends();
   onMount(() => { const id = setInterval(() => !document.hidden && loadFriends(), 60_000); return () => clearInterval(id); }); // the online dots
+  $effect(() => {
+    const uid = ui.friendUid;
+    if (!uid || !list) return;
+    const hit = list.find((f) => f.uid === uid && f.state === 'friend');
+    if (hit) { view = hit; ui.friendUid = null; }
+  });
   const MSG: Record<string, [string, string]> = {
     code: ['Code unbekannt', 'Unknown code'], self: ['Das ist dein eigener Code', 'That is your own code'],
     limit: ['Freundesliste voll', 'Friend list full'], login: ['Bitte zuerst anmelden', 'Please sign in first'],
@@ -36,7 +43,7 @@
   const part = (s: Friend['state']) => (list?.filter((f) => f.state === s) ?? []).sort((a, b) => Number(!!b.online) - Number(!!a.online)); // online first (stable)
   async function copy(f: Friend) { try { await navigator.clipboard.writeText(tag(f)); flash(L('Kopiert', 'Copied')); } catch { flash(tag(f)); } }
   function remove(f: Friend) { if (confirm(L(`${f.name} als Freund entfernen?`, `Remove ${f.name} as a friend?`))) { if (view?.id === f.id) view = null; act(() => removeFriend(f.id)); } }
-  const go = () => (ui.account = false);
+  const goTrade = (uid: string) => { ui.tradeTo = uid; ui.account = false; };
 </script>
 
 {#if view}
@@ -59,10 +66,11 @@
   {#if status}<p class="small stat" role="status">{status}</p>{/if}
   {#if list}
     {#snippet row(f: Friend)}
-      <li class:dim={f.state === 'outgoing'} class:req={f.state === 'incoming'}>
+      <li class="ptag-host" class:dim={f.state === 'outgoing'} class:req={f.state === 'incoming'}>
         {#snippet body()}
           <Avatar avatar={f.avatar} upload={f.upload} google={f.photo} name={f.name} frame={f.frame} size={40} online={f.state === 'friend' ? !!f.online : null} />
-          <span class="nm"><b>{f.name}{#if f.code}<span class="cd">#{f.code}</span>{/if}{#if f.guest} 👤{/if}</b>
+          <span class="nm">
+            <PlayerTag name={f.name} code={f.code} guest={f.guest} size="sm" />
             <small>{#if f.state === 'incoming'}{L('möchte dein Freund sein', 'wants to be friends')}{:else if f.state === 'outgoing'}{L('Anfrage gesendet', 'Request sent')}{:else}<span class:on={f.online}>{f.online ? 'Online' : 'Offline'}</span>{#if f.title} · {itemName(f.title)}{/if}{/if}</small></span>
         {/snippet}
         {#if f.state === 'friend'}
@@ -72,12 +80,12 @@
           <button class="btn icon sm primary" onclick={() => act(() => acceptFriend(f.id))} aria-label={L('Annehmen', 'Accept')} title={L('Annehmen', 'Accept')}>✓</button>
           <button class="btn icon sm ghost" onclick={() => act(() => removeFriend(f.id))} aria-label={L('Ablehnen', 'Decline')} title={L('Ablehnen', 'Decline')}>×</button>
         {:else if f.state === 'friend'}
-          <a class="btn icon sm" href="#/trades?to={f.uid}" onclick={go} aria-label={L('Tauschen', 'Trade')} title={L('Tauschen', 'Trade')}><CardIcon name="trade" size={18} /></a>
+          <a class="btn icon sm" href="#/trades?to={f.uid}" onclick={() => goTrade(f.uid)} aria-label={L('Tauschen', 'Trade')} title={L('Tauschen', 'Trade')}><CardIcon name="trade" size={18} /></a>
           <PopMenu label={L('Mehr', 'More')}>
             {#snippet children(close)}
               <button role="menuitem" onclick={() => { close(); view = f; }}>{L('Profil ansehen', 'View profile')}</button>
               <button role="menuitem" onclick={() => { close(); copy(f); }}>{L('Tag kopieren', 'Copy tag')}</button>
-              <a role="menuitem" href="#/trades?to={f.uid}" onclick={() => { close(); go(); }}>{L('Tauschen', 'Trade')}</a>
+              <a role="menuitem" href="#/trades?to={f.uid}" onclick={() => { close(); goTrade(f.uid); }}>{L('Tauschen', 'Trade')}</a>
               <hr />
               <button role="menuitem" class="danger" onclick={() => { close(); remove(f); }}>{L('Freund entfernen', 'Remove friend')}</button>
             {/snippet}
@@ -122,10 +130,6 @@
   .who { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; border: 0; background: none; padding: 0; text-align: left; color: inherit; transition: transform 0.25s var(--spring-snappy); }
   button.who:active { transform: scale(0.98); }
   .nm { flex: 1; min-width: 0; display: grid; line-height: 1.25; }
-  .nm b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .nm .cd { color: var(--muted); font-weight: 500; opacity: 0; transition: opacity 0.2s; }
-  li:focus-within .nm .cd { opacity: 1; }
-  @media (hover: hover) { li:hover .nm .cd { opacity: 1; } }
   .nm small { color: var(--muted); font-size: 0.74rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   li.req .nm small { color: var(--accent); }
   .nm .on { color: #34d17b; }

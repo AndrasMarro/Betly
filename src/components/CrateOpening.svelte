@@ -13,24 +13,45 @@
   const LIDS = import.meta.glob('../assets/crates/*-lid.webp', { query: '?url', import: 'default' }) as Record<string, () => Promise<string>>;
 
   let url = $state('');
+  let stripImg: HTMLImageElement | null = null;
   let frame = $state(0);
   let st = $state<'idle' | 'drag' | 'run' | 'done'>('idle');
   let shake = $state(!still);
   let area = $state<HTMLDivElement>();
+  let cvs = $state<HTMLCanvasElement>();
   let btn = $state<HTMLButtonElement>();
-  let raf = 0, alive = true, back: HTMLElement | null = null;
+  let raf = 0, alive = true, back: HTMLElement | null = null, drawnIdx = -1;
+
+  function drawFrame(idx: number) {
+    if (!cvs || !stripImg || !stripImg.naturalWidth) return;
+    const fw = stripImg.naturalWidth / 16, fh = stripImg.naturalHeight;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const w = Math.max(1, Math.round((area?.clientWidth || 640) * dpr));
+    const h = Math.max(1, Math.round((w * 2) / 3));
+    if (cvs.width !== w || cvs.height !== h) { cvs.width = w; cvs.height = h; drawnIdx = -1; }
+    if (drawnIdx === idx) return;
+    drawnIdx = idx;
+    const ctx = cvs.getContext('2d');
+    if (!ctx) return;
+    ctx.clearRect(0, 0, w, h);
+    ctx.drawImage(stripImg, idx * fw, 0, fw, fh, 0, 0, w, h);
+  }
 
   onMount(() => {
     back = document.activeElement as HTMLElement | null;
     const o = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
-    const t = setTimeout(() => (shake = false), 750);
+    const t = setTimeout(() => (shake = false), 650);
     LIDS[`../assets/crates/${id}-lid.webp`]?.().then((u) => {
       const im = new Image();
-      const ready = () => { if (alive) { url = u; btn?.focus({ preventScroll: true }); } };
+      const ready = () => {
+        if (!alive) return;
+        stripImg = im; url = u;
+        drawFrame(Math.round(frame));
+        btn?.focus({ preventScroll: true });
+      };
       im.onerror = () => { if (alive) finish(); };
       im.src = u;
-      // decode the 9600px strip off-screen so the first lid frame never stalls
       im.decode().then(ready, () => { im.onload = ready; if (im.complete) ready(); });
     });
     return () => { clearTimeout(t); document.body.style.overflow = o; };
@@ -38,7 +59,7 @@
   onDestroy(() => { alive = false; cancelAnimationFrame(raf); back?.focus?.({ preventScroll: true }); });
 
   const out = (k: number) => 1 - Math.pow(1 - k, 3);
-  const soft = (k: number) => (k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2);
+  const fastOut = (k: number) => 1 - Math.pow(1 - k, 2.4);
   function tween(to: number, ms: number, ease = out) {
     cancelAnimationFrame(raf);
     const from = frame, t0 = performance.now();
@@ -59,9 +80,9 @@
     if (st === 'run' || st === 'done') return;
     st = 'run'; sfx('rip');
     if (still) {
-      for (const s of [5, 10, FR]) { frame = s; await new Promise((r) => setTimeout(r, 250)); if (!alive) return; }
+      for (const s of [5, 10, FR]) { frame = s; await new Promise((r) => setTimeout(r, 180)); if (!alive) return; }
     } else {
-      await tween(FR, ms, soft);
+      await tween(FR, ms, fastOut);
       if (!alive) return;
     }
     finish();
@@ -85,60 +106,70 @@
   function up(e: PointerEvent) {
     if (e.pointerId !== pid) return;
     pid = null;
-    if (e.type !== 'pointercancel' && frame / FR > 0.4) { st = 'idle'; openLid(1500); return; }
+    if (e.type !== 'pointercancel' && frame / FR > 0.35) { st = 'idle'; openLid(650); return; }
     st = 'idle';
-    tween(0, 450);
+    tween(0, 350);
+  }
+  function key(e: KeyboardEvent) {
+    if (!show || !url || st === 'run' || st === 'done') return;
+    if ((e.key !== ' ' && e.key !== 'Enter') || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+    if ((e.target as Element | null)?.closest?.('button,a,input,textarea,select')) return;
+    e.preventDefault();
+    openLid(850);
   }
 
-  const lo = $derived(Math.min(FR, Math.floor(frame)));
-  const hi = $derived(Math.min(FR, lo + 1));
-  const mix = $derived(still ? 0 : frame - lo);
-  const tf = (n: number) => `translate3d(${(-n / 16) * 100}%, 0, 0)`;
+  const idx = $derived(Math.min(FR, Math.max(0, Math.round(frame))));
+  $effect(() => { if (url) drawFrame(idx); });
 </script>
 
+<svelte:window onkeydown={key} />
+
 <div class="stage" role="dialog" aria-modal="true" aria-label={L('Kiste aufschliessen', 'Unlocking a crate')} style:--c={color}>
+  <div class="beam" aria-hidden="true"></div>
   {#if show}
     <div class="crate" class:shake class:lit={st === 'done'}>
-      <div class="light" style:opacity={frame / FR} aria-hidden="true"></div>
+      <div class="light" style:opacity={0.18 + (frame / FR) * 0.82} aria-hidden="true"></div>
+      <div class="floor" aria-hidden="true"></div>
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div class="frame" class:ready={!!url && !still && st !== 'run' && st !== 'done'} class:drag={st === 'drag'} bind:this={area} onpointerdown={down} onpointermove={mv} onpointerup={up} onpointercancel={up}>
-        {#if url}
-          <img src={url} alt="" draggable="false" style:transform={tf(lo)} />
-          {#if mix > 0.01}<img src={url} alt="" draggable="false" style:transform={tf(hi)} style:opacity={mix} />{/if}
-        {/if}
+        <canvas bind:this={cvs} aria-hidden="true"></canvas>
       </div>
       <span class="hint" style:opacity={frame < 0.5 && st === 'idle' && url && !still ? 1 : 0}>{L('Deckel nach oben ziehen', 'Pull the lid up')}</span>
     </div>
-    <button class="btn" class:primary={still} bind:this={btn} onclick={() => openLid(2000)} disabled={!url || st === 'run' || st === 'done'}>{L('Öffnen', 'Open')}</button>
+    <button class="btn primary" bind:this={btn} onclick={() => openLid(850)} disabled={!url || st === 'run' || st === 'done'}>{L('Öffnen', 'Open')} <kbd>{L('Leertaste', 'Space')}</kbd></button>
   {/if}
   {@render children?.()}
 </div>
 
 <style>
   .stage { position: fixed; inset: 0; z-index: 300; display: grid; align-content: center; justify-items: center; gap: 18px; padding: 16px; overflow-y: auto; color: #f4f2ee; user-select: none; -webkit-user-select: none;
-    background: conic-gradient(from 180deg at 50% -8%, transparent 158deg, rgba(255, 255, 255, .09) 180deg, transparent 202deg), radial-gradient(ellipse at 50% 46%, color-mix(in srgb, var(--c) 26%, rgba(8, 9, 14, .86)) 0%, rgba(6, 7, 12, .9) 55%, rgba(3, 4, 7, .96) 100%), radial-gradient(ellipse at 50% 50%, transparent 55%, rgba(0, 0, 0, .55) 100%); backdrop-filter: blur(8px) brightness(.7); animation: fade .35s var(--ease-snap) both; }
+    background: radial-gradient(ellipse 68% 58% at 50% 44%, color-mix(in srgb, var(--c) 20%, #171a26) 0%, #090b12 58%, #040508 100%); animation: fade .3s var(--ease-snap) both; }
+  .beam { position: fixed; inset: 0; pointer-events: none; background: radial-gradient(ellipse 52% 55% at 50% -6%, color-mix(in srgb, var(--c) 22%, rgba(255, 240, 210, .2)), transparent 72%); }
   @keyframes fade { from { opacity: 0 } }
-  .stage > :global(*) { max-width: 100%; }
+  .stage > :global(*) { max-width: 100%; position: relative; z-index: 1; }
   /* reel supplied by the page: darker stage window with a soft lit centre and a pulsing pointer */
   .stage :global(.window) { box-shadow: inset 0 0 0 1px #ffffff14, inset 0 0 60px rgba(0, 0, 0, .55), 0 0 80px -20px var(--c); background: radial-gradient(ellipse at 50% 50%, color-mix(in srgb, var(--c) 14%, #0b0c12), #07080c 80%); }
   .stage :global(.marker) { animation: pulse 1.1s ease-in-out infinite alternate; }
   @keyframes pulse { from { opacity: .75 } }
-  .crate { position: relative; width: min(90vw, 640px); }
-  .crate.shake { animation: shake .7s var(--ease-snap); }
-  @keyframes shake { 15% { transform: rotate(-2.5deg) translateY(-2px) } 30% { transform: rotate(2.5deg) } 45% { transform: rotate(-2deg) translateY(-3px) } 60% { transform: rotate(1.5deg) } 75% { transform: rotate(-1deg) } 90% { transform: scale(1.02) } }
-  .frame { position: relative; width: 100%; aspect-ratio: 3 / 2; overflow: hidden; touch-action: none; -webkit-mask-image: radial-gradient(ellipse 50% 50% at 50% 50%, #000 70%, transparent 100%); mask-image: radial-gradient(ellipse 50% 50% at 50% 50%, #000 70%, transparent 100%); }
+  .crate { position: relative; width: min(90vw, 640px); transition: transform .4s var(--spring-snappy); }
+  .crate.lit { transform: scale(1.02); }
+  .crate.shake { animation: shake .6s var(--ease-snap); }
+  @keyframes shake { 15% { transform: rotate(-2deg) translateY(-2px) } 30% { transform: rotate(2deg) } 45% { transform: rotate(-1.6deg) translateY(-3px) } 60% { transform: rotate(1.2deg) } 75% { transform: rotate(-.8deg) } 90% { transform: scale(1.015) } }
+  .frame { position: relative; width: 100%; aspect-ratio: 3 / 2; overflow: hidden; touch-action: none; }
   .frame.ready { cursor: grab; }
   .frame.drag { cursor: grabbing; }
-  .frame img { position: absolute; left: 0; top: 0; width: 1600%; max-width: none; height: 100%; pointer-events: none; will-change: transform, opacity; transform: translate3d(0, 0, 0); backface-visibility: hidden; }
-  .light { position: absolute; left: 50%; top: 30%; width: 90%; aspect-ratio: 1; translate: -50% -50%; border-radius: 50%; pointer-events: none; background: radial-gradient(circle, color-mix(in srgb, var(--c) 80%, #fff) 0%, transparent 62%); mix-blend-mode: screen; }
-  .crate.lit .light { animation: bloom .9s var(--ease-snap) both; }
-  @keyframes bloom { from { transform: scale(.6) } to { transform: scale(1.35) } }
+  .frame canvas { width: 100%; height: 100%; display: block; pointer-events: none; }
+  .floor { position: absolute; left: 16%; right: 16%; bottom: 6%; height: 34px; border-radius: 50%; pointer-events: none; background: radial-gradient(ellipse, rgba(0, 0, 0, .72), transparent 70%); filter: blur(6px); }
+  .light { position: absolute; left: 50%; top: 38%; width: 88%; aspect-ratio: 1; translate: -50% -50%; border-radius: 50%; pointer-events: none; background: radial-gradient(circle, color-mix(in srgb, var(--c) 65%, #fff) 0%, color-mix(in srgb, var(--c) 25%, transparent) 40%, transparent 68%); mix-blend-mode: screen; transition: opacity .15s linear; }
+  .crate.lit .light { animation: bloom .75s var(--ease-snap) both; }
+  @keyframes bloom { from { transform: scale(.7) } to { transform: scale(1.3) } }
   .hint { display: block; text-align: center; margin-top: 6px; font-size: .78rem; font-weight: 650; letter-spacing: .12em; text-transform: uppercase; color: #ffffffcc; transition: opacity .25s var(--ease-snap); }
-  .btn { min-height: 48px; display: inline-flex; align-items: center; justify-content: center; }
-  .btn:not(.primary) { background: #ffffff14; color: #fff; border-color: #ffffff40; }
+  .btn { min-height: 48px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+  .btn kbd { padding: 2px 7px; border-radius: 5px; font: 700 .68rem 'Geist Mono Variable', monospace; background: rgba(42, 24, 11, .18); color: inherit; border: 1px solid rgba(42, 24, 11, .2); }
+  @media (hover: none) and (pointer: coarse) { .btn kbd { display: none; } }
   @media (prefers-reduced-motion: reduce) {
     .stage { animation: none; }
     .crate.shake, .crate.lit .light, .stage :global(.marker) { animation: none; }
-    .hint { transition: none; }
+    .hint, .crate { transition: none; }
   }
 </style>

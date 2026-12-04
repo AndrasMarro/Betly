@@ -7,12 +7,15 @@
   import { settings, ui } from '../lib/state.svelte';
   import { itemName } from '../lib/shop.svelte';
   import Avatar from './Avatar.svelte';
+  import PlayerTag from './PlayerTag.svelte';
   import BetlyCard from './BetlyCard.svelte';
   import CardIcon from './CardIcon.svelte';
+  import CardZoom from './CardZoom.svelte';
   import ShowcaseView from './ShowcaseView.svelte';
   let { friend, onback }: { friend: Friend; onback: () => void } = $props();
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
   let p = $state<FriendProfile | null>(null), album = $state<AlbumRow[]>([]), err = $state(''), alive = true;
+  let zoom = $state<ReturnType<typeof toCard> | null>(null);
   $effect(() => () => { alive = false; });
   (async () => {
     const [r, a] = await Promise.all([friendProfile(friend.uid), friendAlbum(friend.uid)]);
@@ -30,10 +33,9 @@
   <button class="back" onclick={onback} aria-label={L('Zurück', 'Back')}>
     <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6" /></svg>{L('Freunde', 'Friends')}
   </button>
-  <div class="head">
+  <div class="head ptag-host">
     <Avatar avatar={shown.avatar} upload={shown.upload} google={shown.photo} name={shown.name} frame={shown.frame} size={88} online={!!shown.online} />
-    <strong class="tag">{shown.name}{#if shown.code}<span>#{shown.code}</span>{/if}</strong>
-    {#if shown.title}<span class="ttl">{itemName(shown.title)}</span>{/if}
+    <PlayerTag name={shown.name} code={shown.code} title={shown.title} size="lg" />
     <small class="onl" class:on={shown.online}>{shown.online ? 'Online' : 'Offline'}</small>
     {#if since}<small>{L('Freunde seit', 'Friends since')} {since}</small>{/if}
   </div>
@@ -43,25 +45,24 @@
       <section class="show" aria-label="Showcase"><ShowcaseView cards={p.show_cards ?? []} weapons={p.show_weapons ?? []} /></section>
     {/if}
     <div class="stat"><b class="mono">{p.kinds} / {CARD_SET_1.length}</b><span>{L('Karten gesammelt', 'cards collected')}</span></div>
-    <a class="btn primary" href="#/trades?to={friend.uid}" onclick={() => (ui.account = false)}><CardIcon name="trade" size={18} />{L('Tauschen', 'Trade')}</a>
+    <a class="btn primary" href="#/trades?to={friend.uid}" onclick={() => { ui.tradeTo = friend.uid; ui.account = false; }}><CardIcon name="trade" size={18} />{L('Tauschen', 'Trade')}</a>
     {#if cards.length}
       <div class="grid">
         {#each cards as c (c.id)}
-          <div class="c"><BetlyCard card={toCard(c)} width={72} strength={0} />{#if qty[c.id] > 1}<b class="n">×{qty[c.id]}</b>{/if}</div>
+          <button type="button" class="c" onclick={() => (zoom = toCard(c))} aria-label={L(c.name[0], c.name[1])}><BetlyCard card={toCard(c)} width={72} strength={0} />{#if qty[c.id] > 1}<b class="n">×{qty[c.id]}</b>{/if}</button>
         {/each}
       </div>
     {:else}<p class="small muted">{L('Noch keine Karten.', 'No cards yet.')}</p>{/if}
   {:else}<p class="small muted">…</p>{/if}
 </div>
 
+{#if zoom}<CardZoom card={zoom} onclose={() => (zoom = null)} />{/if}
+
 <style>
   .fp { display: grid; gap: 14px; animation: in 0.3s var(--ease-snap) both; }
   @keyframes in { from { opacity: 0; transform: translateX(10px); } }
   .back { justify-self: start; display: inline-flex; align-items: center; gap: 4px; min-height: 36px; padding: 0 12px 0 6px; border: 0; border-radius: 999px; background: var(--bg-2); color: var(--text); font: inherit; font-size: 0.85rem; }
   .head { display: grid; justify-items: center; gap: 6px; text-align: center; }
-  .tag { font-size: 1.3rem; letter-spacing: -0.02em; overflow-wrap: anywhere; }
-  .tag span { color: var(--muted); }
-  .ttl { font-size: 0.8rem; padding: 2px 10px; border-radius: 999px; background: var(--bg-2); }
   small { color: var(--muted); }
   .small { font-size: 0.82rem; margin: 0; }
   .muted { color: var(--muted); }
@@ -73,7 +74,7 @@
   .stat span { color: var(--muted); font-size: 0.82rem; }
   .btn { width: 100%; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 10px 8px; justify-items: center; max-height: 340px; overflow-y: auto; padding: 4px; }
-  .c { position: relative; line-height: 0; }
+  .c { position: relative; line-height: 0; border: 0; background: none; padding: 0; cursor: zoom-in; border-radius: 8px; }
   .n { position: absolute; right: -4px; bottom: -4px; line-height: 1; font-size: 0.7rem; padding: 3px 6px; border-radius: 999px; background: var(--text); color: var(--bg); }
   @media (prefers-reduced-motion: reduce) { .fp { animation: none; } }
 </style>

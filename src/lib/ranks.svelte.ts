@@ -6,7 +6,7 @@ import { encode, type Replay } from '../games/replay';
 
 export type Run = { id: string; seed: number };
 export type Finished = { status: 'verified' | 'pending' | 'rejected'; reason?: string; rank?: number };
-export type ScoreRow = { rank: number; uid: string; name: string; guest: boolean; title: string | null; frame?: string | null; score: number; me: boolean };
+export type ScoreRow = { rank: number; uid: string; name: string; guest: boolean; title: string | null; frame?: string | null; avatar?: string | null; photo?: string | null; upload?: string | null; score: number; me: boolean };
 export type Period = 'all' | 'week' | 'day';
 /** What the end screen shows: null = not ranked, 'wait' = sending, 'fail' = no answer, else the server's verdict. */
 export type Outcome = Finished | 'wait' | 'fail' | null;

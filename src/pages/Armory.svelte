@@ -84,7 +84,7 @@
     if (!alive) return;
     if (res.status === 'rejected') { phase = 'idle'; return; }
     const r = res.value;
-    await wait(quick ? 250 : 650);
+    await wait(quick ? 100 : 260);
     if (!alive) return;
     const prize = WEAPONS.find((w) => w.id === r.weapon)!;
     reel = Array.from({ length: WIN_AT + 16 }, (_, i) => (i === WIN_AT ? prize : roll()));

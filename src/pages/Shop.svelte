@@ -2,7 +2,8 @@
   import { onDestroy } from 'svelte';
   import { settings } from '../lib/state.svelte';
   import { account, sb } from '../lib/account.svelte';
-  import { shop, loadShop, buyItem, setCosmetic, owns, itemName, ITEM_NAMES, type ItemKind } from '../lib/shop.svelte';
+  import { shop, loadShop, buyItem, setCosmetic, owns, itemName, ITEM_NAMES, UNLOCK_TITLES, type ItemKind } from '../lib/shop.svelte';
+  import { byId, gameName } from '../lib/games';
   import { CARD_SET_1 } from '../lib/cardSet1';
   import { toCard } from '../lib/cards.svelte';
   import CardIcon from '../components/CardIcon.svelte';
@@ -18,7 +19,8 @@
   // offline catalog (not signed in): same ids and prices as the server
   const PRICE: Record<string, number> = { 'theme-ember': 20000, 'theme-jade': 20000, 'back-copper': 8000, 'back-night': 8000, 'back-gold': 8000, 'title-collector': 10000, 'title-highroller': 10000, 'title-lucky': 10000, 'title-dealer': 10000, 'frame-silver': 15000, 'frame-gold': 15000, 'frame-neon': 15000 };
   const kindOf = (id: string): ItemKind => (id.startsWith('theme') ? 'theme' : id.startsWith('back') ? 'cardback' : id.startsWith('title') ? 'title' : 'frame');
-  const catalog = $derived(shop.loaded ? shop.list : Object.keys(ITEM_NAMES).map((id) => ({ id, kind: kindOf(id), price: PRICE[id], owned: false })));
+  const unlockSet = new Set(UNLOCK_TITLES.map((u) => u.id));
+  const catalog = $derived(shop.loaded ? shop.list : Object.keys(ITEM_NAMES).filter((id) => !unlockSet.has(id)).map((id) => ({ id, kind: kindOf(id), price: PRICE[id], owned: false })));
 
   let kind = $state<ItemKind>('theme');
   const items = $derived(catalog.filter((i) => i.kind === kind));
@@ -127,6 +129,35 @@
       {/each}
     {/key}
   </div>
+
+  {#if kind === 'title'}
+    <h2 class="subh">{L('Freischaltbare Titel (Erfolge)', 'Unlockable titles (Achievements)')}</h2>
+    <p class="subp">{L('Diese Nametags können nicht gekauft werden — du schaltest sie über spezielle Erfolge frei.', 'These nametags cannot be bought — unlock them through special achievements.')}</p>
+    <div class="grid">
+      {#each UNLOCK_TITLES as u, i (u.id)}
+        {@const eq = cur.title === u.id}
+        {@const have = owns(u.id)}
+        {@const g = byId(u.game)}
+        <div class="cpanel it rise" class:locked={!have} style="--i:{Math.min(i, 8)}">
+          <div class="pv">{@render preview('title', u.id)}</div>
+          <h3 class="chead">{itemName(u.id)}</h3>
+          <div class="row">
+            {#if !have}
+              <span class="cprice mut">{g ? gameName(g) : u.game}</span>
+              <a class="btn ghost" href="#/achievements">{L('Erfolg', 'Achievement')}</a>
+            {:else}
+              <span class="own"><CardIcon name="check" size={14} /> {eq ? L('Angelegt', 'Equipped') : L('Freigeschaltet', 'Unlocked')}</span>
+              {#if !eq}
+                <button class="btn" disabled={busy} onclick={() => setTC('title', u.id)}>{L('Anlegen', 'Equip')}</button>
+              {:else}
+                <button class="btn ghost" disabled={busy} onclick={() => setTC('title', null)}>{L('Ablegen', 'Remove')}</button>
+              {/if}
+            {/if}
+          </div>
+        </div>
+      {/each}
+    </div>
+  {/if}
 </section>
 
 <style>
@@ -140,7 +171,11 @@
   .acts { display: flex; gap: 6px; }
   .cprice { display: inline-flex; align-items: center; gap: 7px; font-weight: 650; font-size: .85rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .own { white-space: nowrap; }
-  .btn { white-space: nowrap; }
+  .btn { white-space: nowrap; text-decoration: none; }
+  .subh { margin: 26px 0 4px; font-size: 1.05rem; }
+  .subp { margin: 0 0 10px; font-size: .84rem; color: var(--muted); }
+  .it.locked { opacity: .72; }
+  .cprice.mut { color: var(--muted); font-size: .78rem; font-family: inherit; }
   .sw { display: flex; width: 100%; height: 64px; border-radius: 10px; overflow: hidden; border: 1px solid var(--line-2); }
   .sw i { flex: 1; }
   .tag { display: grid; gap: 2px; padding: 8px 14px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line-2); }
