@@ -6,7 +6,7 @@ import { loadCollection } from './cards.svelte';
 const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
 
 export type Supplies = { energy: number; tokens: number; dust: number; pity: number; next_refill: string | null };
-export type Quest = { quest: string; goal: number; progress: number; reward: 'energy' | 'token'; claimed: boolean };
+export type Quest = { quest: string; goal: number; progress: number; reward: 'energy' | 'token'; claimed: boolean; credits: number };
 export type Lucky = { id: string; n: number; cards: string[]; picked: string | null; slot: number | null; picked_at: string | null; day: string };
 export type Ware = {
   slot: number; kind: 'buy' | 'swap'; card_id: string; rarity: number; credits: number; dust: number;
@@ -60,6 +60,7 @@ export async function loadQuests() {
 }
 export async function claimQuest(id: string) {
   supplies.v = sup(await rpc('claim_quest', { p_quest: id }));
+  syncWallet();
   await loadQuests();
 }
 export async function loadLucky() {

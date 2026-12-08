@@ -51,7 +51,7 @@
           <span class="qn">{QT[q.quest] ? L(QT[q.quest][0], QT[q.quest][1]) : q.quest}</span>
           <span class="qb"><span class="bar" role="progressbar" aria-valuemin="0" aria-valuemax={q.goal} aria-valuenow={pr}><i style:width="{pr / q.goal * 100}%"></i></span><small class="mono">{pr}/{q.goal}</small></span>
         </div>
-        <span class="rw {q.reward === 'energy' ? 're' : 'rt'}"><CardIcon name={q.reward === 'energy' ? 'energy' : 'token'} size={14} />+1</span>
+        <span class="rw {q.reward === 'energy' ? 're' : 'rt'}"><CardIcon name={q.reward === 'energy' ? 'energy' : 'token'} size={14} />+1{#if q.credits} · +{q.credits.toLocaleString('de-CH')}{/if}</span>
         <button class="btn" onclick={() => claim(q.quest)} disabled={qbusy || q.claimed || q.progress < q.goal}>{q.claimed ? L('Abgeholt', 'Claimed') : L('Abholen', 'Claim')}</button>
       </div>
     {/each}

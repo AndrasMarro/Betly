@@ -30,7 +30,7 @@ Tag = `(now() at time zone 'Europe/Zurich')::date`. Alles in `supabase/migration
 | `run` | Einen Ranglisten-Lauf beenden / Finish a leaderboard run | 1 | `runs` mit Abschluss heute (Spalte prüfen) |
 | `pick` | 1 Glücksgriff machen / Make 1 lucky pick | 1 | `lucky_picks` picked heute |
 
-Belohnung: Aufgabe 1 und 2 des Tages je **1 Energie**, Aufgabe 3 **1 Tauschmarke** (Obergrenze 3 gilt auch hier, Überschuss verfällt).
+Belohnung: Aufgabe 1 und 2 des Tages je **1 Energie**, Aufgabe 3 **1 Tauschmarke** (Obergrenze 3 gilt auch hier, Überschuss verfällt; seit 031 zusätzlich je Aufgabe Credits, 500 bis 2000).
 - `quest_claims (user_id → auth.users cascade, day date, quest text, pk(user_id, day, quest))`, RLS lesen eigene.
 - `my_quests()` → `(quest text, goal int, progress int, reward text 'energy'|'token', claimed bool)` in Tagesreihenfolge.
 - `claim_quest(p_quest text)` → `my_supplies`-Zeile; Fehler `quest` (nicht heute), `progress` (Ziel nicht erreicht), `claimed`.

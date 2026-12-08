@@ -24,7 +24,6 @@ const WHY: Record<string, [string, string]> = {
   id: ['Diesen Erfolg gibt es nicht.', 'That achievement does not exist.'],
   notyet: ['Ziel noch nicht erreicht.', 'Goal not reached yet.'],
   claimed: ['Schon abgeholt.', 'Already claimed.'],
-  full: ['Schon 3 von 3: erst etwas verbrauchen, dann abholen.', 'Already 3 of 3: use some first, then claim.'],
 };
 export const achError = (m: string) => (WHY[m] ? L(...WHY[m]) : L('Verbindung zum Server fehlgeschlagen.', 'Could not reach the server.'));
 
@@ -55,7 +54,8 @@ export async function claimAchievement(id: string): Promise<string | null> {
     if (error) throw error;
     const r = Array.isArray(data) ? data[0] : data;
     if (supplies.v && r) supplies.v = { ...supplies.v, dust: Number(r.shards ?? supplies.v.dust), energy: Number(r.energy ?? supplies.v.energy), tokens: Number(r.tokens ?? supplies.v.tokens) }; else loadSupplies();
-    if (r?.kind === 'credits' || r?.extra_kind === 'credits') syncWallet();
+    if (r?.kind === 'credits' || r?.extra_kind === 'credits' || Number(r?.overflow_credits) > 0) syncWallet();
+    if (Number(r?.overflow_credits) > 0) say(L(`+${Number(r.overflow_credits).toLocaleString('de-CH')} Credits (Speicher voll)`, `+${Number(r.overflow_credits).toLocaleString('en-US')} credits (storage full)`));
     if (r?.card) loadCollection();
     if (r?.title) { loadShop().catch(() => {}); say(L(`Titel freigeschaltet: ${itemName(r.title)}`, `Title unlocked: ${itemName(r.title)}`)); }
     await loadAchievements(true);

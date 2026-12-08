@@ -521,6 +521,7 @@ async function best(db: PGlite, uid: string, score: number) {
   assert.equal(await bal(a), 10000);
   assert.equal(await sum(a), 10000);
   await db.exec(readFileSync(new URL('007_wallet.sql', dir), 'utf8')); // running it twice changes nothing
+  await db.exec(readFileSync(new URL('031_claim_overflow_quests_lotto.sql', dir), 'utf8')); // re-running an old migration must not undo 031 here
   assert.equal(await sum(a), 10000);
   assert.deepEqual((await call(a, `select balance, imported from public.my_wallet()`)).rows, [{ balance: '10000.00', imported: false }]);
   // nobody without a login, no direct access to the tables
@@ -589,7 +590,7 @@ async function best(db: PGlite, uid: string, score: number) {
   // the balance can never go below 0 or above 100 million, whatever the code does
   await assert.rejects(db.query(`update public.wallets set balance = -0.01 where user_id = $1`, [a]));
   await assert.rejects(db.query(`update public.wallets set balance = 100000000.01 where user_id = $1`, [a]));
-  // daily lotto: once, prize by rank (5 + lucky = 20 000)
+  // daily lotto: once, prize by rank (5 + lucky = 50 000, see 031)
   const f = await user(db), g = await user(db);
   await call(f, `insert into public.lotto_tickets (day, pid, name, nums, lucky) values (public.lotto_day(), 'device-0001', 'F', '{1,2,3,4,5,40}', 3)`);
   await db.query(`update public.lotto_tickets set day = day - 1`);
@@ -598,10 +599,10 @@ async function best(db: PGlite, uid: string, score: number) {
   await db.query(`insert into public.lotto_draws (day, nums, lucky) values ($1, '{1,2,3,4,5,6}', 3)`, [day]);
   await assert.rejects(call(g, `select public.claim_daily_lotto($1)`, [day]), /ticket/);
   await assert.rejects(call(null, `select public.claim_daily_lotto($1)`, [day]));
-  assert.equal(Number((await call(f, `select public.claim_daily_lotto($1) v`, [day])).rows[0].v), 20000);
+  assert.equal(Number((await call(f, `select public.claim_daily_lotto($1) v`, [day])).rows[0].v), 50000);
   assert.equal(Number((await call(f, `select public.claim_daily_lotto($1) v`, [day])).rows[0].v), 0);
-  assert.equal(await bal(f), 30000);
-  assert.equal(await sum(f), 30000);
+  assert.equal(await bal(f), 60000);
+  assert.equal(await sum(f), 60000);
   // audit: a tampered balance shows up, a clean ledger does not
   assert.equal((await one<{ n: number }>(db, `select public.audit_ledger() n`)).n, 0);
   await db.query(`update public.wallets set balance = balance + 5 where user_id = $1`, [g]);
@@ -750,7 +751,10 @@ async function best(db: PGlite, uid: string, score: number) {
   await db.exec(`drop function if exists public.my_trades()`); // 029 widened its return type
   await db.exec(readFileSync(new URL('010_trades.sql', dir), 'utf8')); // running it twice changes nothing
   await db.exec(`drop function public.my_lucky()`); // 015 changed its return type
+  await db.exec(`drop function public.my_quests()`); // 031 added a column
   await db.exec(readFileSync(new URL('011_market.sql', dir), 'utf8')); // 011 replaces offer_trade/accept_trade again
+  await db.exec(readFileSync(new URL('031_claim_overflow_quests_lotto.sql', dir), 'utf8')); // re-running an old migration must not undo 031 here
+  await db.exec(`alter table public.ledger drop constraint if exists ledger_reason_check; alter table public.ledger add constraint ledger_reason_check check (reason in ('start', 'import', 'bonus', 'stake', 'payout', 'lotto', 'pack', 'market', 'shop', 'case', 'reward'))`); // 011 narrowed it again, 023 widens it
   await db.exec(readFileSync(new URL('015_wonder_trade.sql', dir), 'utf8')); // 015 sets the start date and the age rule
   // the start lies long ago here, so every account in this block is newer than the start and needs 7 days
   const startAt = (sql: string) => db.exec(`create or replace function public.trade_start() returns timestamptz language sql stable set search_path = '' as $$ select ${sql} $$`);
@@ -929,7 +933,10 @@ async function best(db: PGlite, uid: string, score: number) {
   const ledgerSum = async (u: string) => Number((await one<{ s: string }>(db, `select sum(delta)::text s from public.ledger where user_id = $1`, [u])).s);
   const day = async () => (await one<{ d: Date }>(db, `select public.card_day() d`)).d;
   await db.exec(`drop function public.my_lucky()`); // 015 changed its return type
+  await db.exec(`drop function public.my_quests()`); // 031 added a column
   await db.exec(readFileSync(new URL('011_market.sql', dir), 'utf8')); // running it twice changes nothing
+  await db.exec(readFileSync(new URL('031_claim_overflow_quests_lotto.sql', dir), 'utf8')); // re-running an old migration must not undo 031 here
+  await db.exec(`alter table public.ledger drop constraint if exists ledger_reason_check; alter table public.ledger add constraint ledger_reason_check check (reason in ('start', 'import', 'bonus', 'stake', 'payout', 'lotto', 'pack', 'market', 'shop', 'case', 'reward'))`); // 011 narrowed it again, 023 widens it
   await db.exec(readFileSync(new URL('015_wonder_trade.sql', dir), 'utf8')); // 015 replaces the lucky pick again
   await db.exec(`create or replace function public.trade_start() returns timestamptz language sql stable set search_path = '' as $$ select now() - interval '30 days' $$`);
 
@@ -1645,11 +1652,10 @@ async function best(db: PGlite, uid: string, score: number) {
   const r = await claim(a, 'dice-rounds-2');
   assert.equal(r.kind, 'credits'); assert.equal(await bal(a), before + 5000); assert.equal(Number(r.balance), before + 5000);
   assert.equal((await db.query(`select count(*)::int n from public.ledger where user_id = $1 and reason = 'reward' and delta = 5000`, [a])).rows[0].n, 1);
-  // jass: 5 wins give a trade token; with 3 tokens it is refused and stays claimable
+  // jass: 5 wins give a trade token; with 3 tokens the claim still works (031 pays credits instead, tested below)
   await led(a, 'jass', Array.from({ length: 5 }, () => [['stake', -100], ['payout', 190]] as [string, number][]).flat());
   await call(a, `select * from public.my_supplies()`);
   await db.query(`update public.dust set tokens = 3 where user_id = $1`, [a]);
-  await assert.rejects(claim(a, 'jass-wins-5'), /full/);
   await db.query(`update public.dust set tokens = 1 where user_id = $1`, [a]);
   const t = await claim(a, 'jass-wins-5'); assert.equal(t.kind, 'tokens'); assert.equal((await sup(a)).tokens, 2);
   await assert.rejects(claim(a, 'jass-wins-5'), /claimed/);
@@ -1718,8 +1724,6 @@ async function best(db: PGlite, uid: string, score: number) {
   await db.query(`update public.dust set energy = 3 where user_id = $1`, [a]);
   const bal = async () => Number((await db.query(`select balance from public.wallets where user_id = $1`, [a])).rows[0].balance);
   const b0 = await bal();
-  await assert.rejects(call(a, `select public.claim_achievement('roulette-multi-36')`), /full/);
-  assert.equal(await bal(), b0);
   await db.query(`update public.dust set energy = 1 where user_id = $1`, [a]);
   const c = (await call(a, `select public.claim_achievement('roulette-multi-36') r`)).rows[0].r as Record<string, unknown>;
   assert.deepEqual([c.card, c.extra_kind, Number(c.energy)], ['ach-roulette', 'energy', 2]);
@@ -1844,6 +1848,97 @@ async function best(db: PGlite, uid: string, score: number) {
   await db.query(`delete from public.owned_items where user_id = $1 and item_id = 'title-master-sketcher'`, [a]);
   await db.exec(readFileSync(new URL('029_special_achievements_titles_profiles.sql', dir), 'utf8'));
   assert.equal((await db.query(`select 1 from public.owned_items where user_id = $1 and item_id = 'title-master-sketcher'`, [a])).rows.length, 1);
+}
+
+// ---------- 031 claim overflow, quest credits, higher daily lotto ----------
+{
+  const { DAILY_PRIZE, RANKS } = await import('../src/games/lotto.ts');
+  const db = await fresh(true); const a = await user(db), b = await user(db);
+  const call = (uid: string | null, sql: string, args: unknown[] = []) => as(db, uid, () => db.query(sql, args));
+  const bal = async (u: string) => Number((await db.query(`select balance from public.wallets where user_id = $1`, [u])).rows[0].balance);
+  const rewards = async (u: string) => Number((await db.query(`select coalesce(sum(delta), 0) s from public.ledger where user_id = $1 and reason = 'reward'`, [u])).rows[0].s);
+  const led = (uid: string, game: string, rows: [string, number][]) => db.query(
+    `insert into public.ledger (user_id, delta, reason, game) select $1, d, r, $2 from unnest($3::text[], $4::numeric[]) with ordinality t (r, d, o) order by o`,
+    [uid, game, rows.map((r) => r[0]), rows.map((r) => r[1])]);
+  type Cl = { energy: number; tokens: number; overflow_credits: number; balance: number };
+  const claim = async (u: string, id: string) => (await call(u, `select public.claim_achievement($1) r`, [id])).rows[0].r as Cl;
+
+  // achievement with energy full: claim works, the energy part pays 2 500 credits, once
+  await led(a, 'roulette', [['stake', -5], ['payout', 180]]);
+  await call(a, `select * from public.my_supplies()`);
+  await db.query(`update public.dust set energy = 3 where user_id = $1`, [a]);
+  const b0 = await bal(a);
+  const c1 = await claim(a, 'roulette-multi-36'); // 15 000 credits + 1 energy (+ card)
+  assert.deepEqual([Number(c1.energy), Number(c1.overflow_credits)], [3, 2500]);
+  assert.equal(await bal(a), b0 + 15000 + 2500);
+  assert.equal(await rewards(a), 17500);
+  await assert.rejects(claim(a, 'roulette-multi-36'), /claimed/);
+  assert.equal(await bal(a), b0 + 17500);
+  assert.equal((await db.query(`select qty from public.inventory where user_id = $1 and card_id = 'ach-roulette'`, [a])).rows[0].qty, 1);
+  // tokens full: 5 jass wins give a token, over the limit it is 2 500 credits
+  await led(a, 'jass', Array.from({ length: 5 }, () => [['stake', -100], ['payout', 190]] as [string, number][]).flat());
+  await db.query(`update public.dust set tokens = 3 where user_id = $1`, [a]);
+  const b1 = await bal(a);
+  const c2 = await claim(a, 'jass-wins-5');
+  assert.deepEqual([Number(c2.tokens), Number(c2.overflow_credits)], [3, 2500]);
+  assert.equal(await bal(a), b1 + 2500);
+  // with room nothing is converted
+  await led(a, 'coinflip', Array.from({ length: 5 }, () => [['stake', -10], ['payout', 20]] as [string, number][]).flat());
+  await db.query(`update public.dust set energy = 0 where user_id = $1`, [a]);
+  const b2 = await bal(a);
+  const c3 = await claim(a, 'coinflip-streak-5');
+  assert.deepEqual([Number(c3.energy), Number(c3.overflow_credits)], [1, 0]);
+  assert.equal(await bal(a), b2);
+  // not yours, not signed in
+  await assert.rejects(claim(b, 'jass-wins-5'), /notyet/);
+  await assert.rejects(call(null, `select public.claim_achievement('jass-wins-5')`), /permission denied/);
+
+  // quest: credits on top of the energy/token, once
+  const todays = (await q<{ quest: string }>(db, `select quest from public.quests_for(public.card_day()) order by ord`)).map((x) => x.quest);
+  const quest = todays.find((x) => ['pack', 'bonus3', 'stake5k', 'win2k'].includes(x))!;
+  assert.ok(quest);
+  const rows = (await call(b, `select * from public.my_quests()`)).rows as { quest: string; credits: number }[];
+  const credits = rows.find((x) => x.quest === quest)!.credits;
+  assert.ok(credits >= 500 && credits <= 2000);
+  if (quest === 'pack') await db.query(`insert into public.pack_opens (user_id, pack, cards) values ($1, 'basis', '{}')`, [b]);
+  if (quest === 'bonus3') for (let i = 0; i < 3; i++) await db.query(`insert into public.ledger (user_id, delta, reason) values ($1, 1, 'bonus')`, [b]);
+  if (quest === 'stake5k') await db.query(`insert into public.ledger (user_id, delta, reason, game) values ($1, -5000, 'stake', 'lotto')`, [b]);
+  if (quest === 'win2k') await db.query(`insert into public.ledger (user_id, delta, reason, game) values ($1, 2000, 'payout', 'lotto')`, [b]);
+  const bb = await bal(b);
+  await call(b, `select * from public.claim_quest($1)`, [quest]);
+  assert.equal(await bal(b), bb + credits);
+  assert.equal(await rewards(b), credits);
+  await assert.rejects(call(b, `select * from public.claim_quest($1)`, [quest]), /claimed/);
+  assert.equal(await bal(b), bb + credits);
+  await assert.rejects(call(a, `select * from public.claim_quest($1)`, [quest]), /progress/);
+  await assert.rejects(call(a, `select public.quest_credits('pack')`), /permission denied/);
+
+  // daily lotto: every rank pays the DAILY_PRIZE amount (the client table), 2 hits without the lucky number nothing
+  assert.deepEqual(DAILY_PRIZE, [1_000_000, 100_000, 50_000, 25_000, 10_000, 5_000, 2_500, 1_500, 1_000]);
+  const pick = [40, 41, 42, 39, 38, 37];
+  for (const [i, [h, star]] of RANKS.entries()) {
+    const u = await user(db), day = (await one<{ d: string }>(db, `select (public.lotto_day() - ${10 + i})::text d`)).d;
+    const nums = [...[1, 2, 3, 4, 5, 6].slice(0, h), ...pick.slice(0, 6 - h)];
+    await call(u, `insert into public.lotto_tickets (day, pid, name, nums, lucky) values (public.lotto_day(), $1, 'T', $2, $3)`, [`device-${i}-0001`, nums, star ? 3 : 4]);
+    await db.query(`update public.lotto_tickets set day = $1 where user_id = $2`, [day, u]);
+    await db.query(`insert into public.lotto_draws (day, nums, lucky) values ($1, '{1,2,3,4,5,6}', 3)`, [day]);
+    const before = await bal(u);
+    assert.equal(Number((await call(u, `select public.claim_daily_lotto($1) v`, [day])).rows[0].v), DAILY_PRIZE[i], `rank ${i}`);
+    assert.equal(Number((await call(u, `select public.claim_daily_lotto($1) v`, [day])).rows[0].v), 0);
+    assert.equal(await bal(u), before + DAILY_PRIZE[i]);
+  }
+  {
+    const u = await user(db), day = (await one<{ d: string }>(db, `select (public.lotto_day() - 30)::text d`)).d;
+    await call(u, `insert into public.lotto_tickets (day, pid, name, nums, lucky) values (public.lotto_day(), 'device-lose-01', 'T', '{1,2,40,41,42,39}', 4)`);
+    await db.query(`update public.lotto_tickets set day = $1 where user_id = $2`, [day, u]);
+    await db.query(`insert into public.lotto_draws (day, nums, lucky) values ($1, '{1,2,3,4,5,6}', 3)`, [day]);
+    assert.equal(Number((await call(u, `select public.claim_daily_lotto($1) v`, [day])).rows[0].v), 0);
+  }
+  // running 031 twice changes nothing
+  await db.exec(readFileSync(new URL('031_claim_overflow_quests_lotto.sql', dir), 'utf8'));
+  await led(a, 'dice', Array.from({ length: 100 }, () => ['stake', -1] as [string, number]));
+  const b3 = await bal(a);
+  assert.equal((await claim(a, 'dice-rounds-2')).balance, b3 + 5000);
 }
 
 console.log('sql checks passed');

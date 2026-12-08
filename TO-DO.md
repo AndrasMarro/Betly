@@ -5,6 +5,7 @@ Auch für andere Agenten (Codex, Antigravity …): erst `CLAUDE.md` lesen (Regel
 Offene Punkte, die noch nicht umgesetzt sind. Nach jedem Auftrag werden sie als Vorschläge genannt; Erledigtes wird gestrichen.
 
 ## Offen
+- [ ] **[Andras]** Migration `031_claim_overflow_quests_lotto.sql` im SQL Editor ausführen, danach Erfolg bei vollem Speicher abholen und Tagesaufgaben-Credits ansehen.
 - [ ] **[extern ok, Plan zuerst]** Bank mit Zinsen (Spielgeld anlegen, Zins pro Tag, Obergrenze gegen Ausnutzen) und Börse mit Anleihen/Aktien in Betly – vorher Konzept in `docs/` und Ökonomie-Rechnung (economist), dann Migration + UI.
 - [ ] **[extern ok]** Neue Kartensets (Serie 3 …): Motive, Raritäten, Packs; Bilder-Pipeline wie Serie 1.
 - [ ] **[Andras] DRINGEND** Migration `030_feats_server_only.sql` im SQL Editor ausführen, **falls 029 schon lief** (sperrt `record_feat`, sonst kann sich jedes Konto Spezial-Erfolge samt Credits/Titeln selbst freischalten). Danach bzw. sonst `029_special_achievements_titles_profiles.sql` (jetzt ohne Freigabe von `record_feat`) und dann 030 ausführen.
