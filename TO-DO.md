@@ -5,6 +5,8 @@ Auch für andere Agenten (Codex, Antigravity …): erst `CLAUDE.md` lesen (Regel
 Offene Punkte, die noch nicht umgesetzt sind. Nach jedem Auftrag werden sie als Vorschläge genannt; Erledigtes wird gestrichen.
 
 ## Offen
+- [ ] **[extern ok, Plan zuerst]** Bank mit Zinsen (Spielgeld anlegen, Zins pro Tag, Obergrenze gegen Ausnutzen) und Börse mit Anleihen/Aktien in Betly – vorher Konzept in `docs/` und Ökonomie-Rechnung (economist), dann Migration + UI.
+- [ ] **[extern ok]** Neue Kartensets (Serie 3 …): Motive, Raritäten, Packs; Bilder-Pipeline wie Serie 1.
 - [ ] **[Andras] DRINGEND** Migration `030_feats_server_only.sql` im SQL Editor ausführen, **falls 029 schon lief** (sperrt `record_feat`, sonst kann sich jedes Konto Spezial-Erfolge samt Credits/Titeln selbst freischalten). Danach bzw. sonst `029_special_achievements_titles_profiles.sql` (jetzt ohne Freigabe von `record_feat`) und dann 030 ausführen.
 - [ ] **[extern ok, Migration: Andras]** Spezial-Erfolge (`kind 'feat'`, z. B. Natürlicher 21er, Monsterblatt, 100 Panzer-Abschüsse) serverseitig begründen: aus `ledger`/Server-Spielzustand bzw. geprüften Läufen (Abschuss-Zähler in der Replay-Prüfung), nicht per Client-Meldung. Bis dahin sind sie nicht erreichbar.
 - [ ] **[Andras]** Nach Einspielen von Migration 029 im Browser testen: Wortjagd-Erfolg (Tageswort), neue Spezial-Erfolge (`feat`/`multi`/`highwin`/`highstake`), freischaltbare Nametags im Shop anlegen, `CardZoom`-Top-Layer über Konto/Showcase und das Schliessen-X.
