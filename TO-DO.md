@@ -5,6 +5,9 @@ Auch für andere Agenten (Codex, Antigravity …): erst `CLAUDE.md` lesen (Regel
 Offene Punkte, die noch nicht umgesetzt sind. Nach jedem Auftrag werden sie als Vorschläge genannt; Erledigtes wird gestrichen.
 
 ## Offen
+- [ ] **[Andras]** Quartett-Duell (Tresor → Duell) spielen und sagen, was anders soll. Danach Stufe 2: Duell gegen Freunde mit Einsatz, Mischen und Werten auf dem Server.
+- [ ] **[Andras]** Pappkameraden Endlos anspielen: Schwierigkeit, Erfolgsziele (10 und 25 Räume), Koop, 3D-Ansicht; der Lauf soll in der Rangliste erscheinen.
+- [ ] **[Andras: Entscheid]** Kartenset Serie 3 (`docs/konzept-kartenset-3.md`): Bleiglas oder Risodruck, 42 Karten, und auf welchem Rechner mit welcher Grafikkarte erzeugt wird (der Windows-Rechner hat nur integrierte AMD-Grafik).
 - [ ] **[Andras]** Läufe sofort prüfen (Token hinterlegt, Start aus der Datenbank geprüft): einmal Crossy oder Snake spielen und schauen, dass der Lauf nach etwa einer Minute bestätigt ist. Läuft der Token ab, ihn mit `vault.update_secret` ersetzen.
 - [ ] **[Andras]** v3.35.0 angemeldet ansehen: Hold'em-Startauswahl, Versicherung mit J/N, Tagesbonus bei Wortjagd, Snake, Slot des Tages und Lotto.
 - [ ] **[Andras]** v3.34.0 angemeldet ansehen: Tauschfrage bei vollem Speicher (Erfolge, Tagesaufgaben), Aufgaben-Felder, Erfolgsliste im Spiel bis unten scrollen, Zerlegen-Übersicht im Arsenal, Tagesspiel-Bonus nach einem Gewinn (Migration 034 ist ausgeführt).
@@ -25,4 +28,3 @@ Offene Punkte, die noch nicht umgesetzt sind. Nach jedem Auftrag werden sie als 
 - [ ] **[Andras]** Crossy-Vollbild im echten Browser-Vollbild und auf dem Handy ansehen (nur simuliert geprüft).
 - [ ] **[extern ok]** Typprüfung: drei Fehler in `JassSteps.svelte`, `PokerSteps.svelte`, `DrawSteps.svelte` (Snippet-Typ bei `scene`). Vermutlich weil `svelte-check` nicht im Projekt installiert ist und `npx` eigene Typen mitbringt; lokal installieren scheiterte an der TypeScript-Version.
 - [ ] **[Andras]** Auf der Ranglisten-Seite am Wochenturnier teilnehmen und prüfen, Migration 033 ist ausgeführt (Anmeldung, Wertung, Auszahlung am Dienstag).
-- [ ] **[Andras: Entscheid]** Phase 9.1/9.2 Quartett-Duell: Das Konzept (4.7) verlangt vier Werte je Karte, die Karten haben aber `power` und zwei Werte, deren Bedeutung je Gruppe wechselt (Orte, Ranglisten- und Erfolgs-Karten haben keine). Vorschlag: verglichen werden Kraft, Wert 1 und Wert 2; Karten ohne Werte nutzen die Kraft. Mischen und Werten auf dem Server, Bot ohne Einsatz, Einsatz nur gegen Menschen.

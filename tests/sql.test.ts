@@ -2141,6 +2141,7 @@ async function best(db: PGlite, uid: string, score: number) {
   const { dailyGame, dailyClassic, dailySlot, dailyPct } = await import('../src/lib/daily.ts');
   const db = await fresh(true);
   await db.exec(readFileSync(new URL('035_daily_bonus_scaled.sql', dir), 'utf8')); // repeat safe
+  await db.exec(readFileSync(new URL('037_daily_bonus_tiers.sql', dir), 'utf8'));
   // the server picks the same games as the client, and the same percentage
   for (let i = 0; i < 800; i++) {
     const d = new Date(Date.UTC(2026, 0, 1 + i)), n = d.getUTCFullYear() * 10000 + (d.getUTCMonth() + 1) * 100 + d.getUTCDate();
@@ -2148,7 +2149,7 @@ async function best(db: PGlite, uid: string, score: number) {
     assert.deepEqual(got, [dailyGame(n), dailyClassic(n), 'words', 'snake', 'lotto'], String(n));
     assert.equal((await db.query<{ s: string }>(`select public.daily_slot($1) s`, [n])).rows[0].s, dailySlot(n), String(n));
   }
-  for (const b of [0, 50000, 100000, 400000]) assert.equal(Number((await db.query<{ v: string }>(`select public.daily_bonus(1000, $1) v`, [b])).rows[0].v), dailyPct(b) * 10, String(b));
+  for (const b of [0, 49999, 50000, 249999, 250000, 400000]) assert.equal(Number((await db.query<{ v: string }>(`select public.daily_bonus(1000, $1) v`, [b])).rows[0].v), dailyPct(b) * 10, String(b));
   const call = (uid: string, sql: string, args: unknown[] = []) => as(db, uid, () => db.query<Record<string, any>>(sql, args));
   const bal = async (u: string) => Number((await db.query<{ balance: string }>(`select balance from public.wallets where user_id = $1`, [u])).rows[0].balance);
   const today = (await db.query<{ g: string[] }>(`select public.daily_games(replace(public.day_key(), '-', '')::int) g`)).rows[0].g;
@@ -2167,7 +2168,7 @@ async function best(db: PGlite, uid: string, score: number) {
   assert.equal(await play(classic, 1000, 0), 0);         // lose it ...
   assert.equal(await play(classic, 1000, 2000), 0);      // ... and win it back: nothing twice
 
-  // rich players get proportionally less, and one huge win never pays more than 4 000
+  // rich players get a lower step, and one huge win never pays more than 5 000
   {
     const rich = await user(db);
     const run = async (w: string, balance: number, stake: number, win: number) => {
@@ -2178,9 +2179,9 @@ async function best(db: PGlite, uid: string, score: number) {
       await call(w, `select public.bet($1, $2)`, [classic, stake]);
       return Number((await call(w, `select * from public.pay($1, $2)`, [classic, win])).rows[0].bonus);
     };
-    assert.equal(await run(rich, 200000, 1000, 2000), Math.floor(1000 * 0.08 * 50000 / 201000));
-    // a net of 5 000 000 pays 3 992, also when the winnings were already spent
-    for (const b of [5010000, 100]) assert.ok(Number((await db.query<{ v: string }>(`select public.daily_bonus(5000000, $1) v`, [b])).rows[0].v) <= 4000);
+    assert.equal(await run(rich, 200000, 1000, 2000), 50);
+    // only 100 000 of a day's net count, also when the winnings were already spent
+    for (const [net, b, want] of [[5000000, 5010000, 3000], [5000000, 100, 3000], [200000, 100, 5000]]) assert.equal(Number((await db.query<{ v: string }>(`select public.daily_bonus($1, $2) v`, [net, b])).rows[0].v), want);
   }
 
   // slot of the day: only with the right machine
@@ -2262,6 +2263,39 @@ async function best(db: PGlite, uid: string, score: number) {
   assert.equal((await sent())[0].headers.Authorization, 'Bearer test-token');
   await db.exec(`drop function net.http_post(text, jsonb, jsonb)`);
   await pend(); // a failing call never blocks saving the run
+}
+
+// ---------- 038 endless tanks ----------
+{
+  const db = await fresh(true);
+  await db.exec(readFileSync(new URL('038_tanks_endless.sql', dir), 'utf8')); // repeat safe
+  const call = (uid: string | null | 'service', sql: string, args: unknown[] = []) => as(db, uid, () => db.query<Record<string, any>>(sql, args));
+  const a = await user(db), b = await user(db);
+  assert.deepEqual(await one(db, `select sort, max_score, verify from public.boards where id = 'tanks-endless'`), { sort: 'desc', max_score: 720, verify: 'replay' });
+  const ach = async (u: string, id: string) => (await call(u, `select * from public.my_achievements()`)).rows.find((x) => x.id === id)!;
+
+  // a finished run only waits for the replay check; nothing counts before it
+  const r = await start(db, a, 'tanks-endless'); await age(db, r.id, 600);
+  assert.equal((await finish(db, a, r.id, 12)).status, 'pending');
+  assert.equal((await ach(a, 'tanks-endless-score-1')).done, false);
+  await assert.rejects(call(a, `select public.claim_achievement('tanks-endless-score-1')`), /notyet/);
+  await assert.rejects(call(a, `select public.verify_run($1, true, 12, null)`, [r.id]), /permission denied/);
+  await assert.rejects(call(a, `select public.record_run_feats($1, array['tanks-feat-boss'], 40)`, [r.id]), /permission denied/);
+  await assert.rejects(call(null, `select public.record_run_feats($1, array['tanks-feat-boss'], 40)`, [r.id]), /permission denied/);
+
+  // verified: achievement, boss feat and kills; claiming works once, only for the player who played
+  await call('service', `select public.verify_run($1, true, 12, null)`, [r.id]);
+  await call('service', `select public.record_run_feats($1, array['tanks-feat-boss'], 40)`, [r.id]);
+  assert.deepEqual([(await ach(a, 'tanks-endless-score-1')).done, (await ach(a, 'tanks-endless-score-2')).done, (await ach(a, 'tanks-endless-score-2')).progress], [true, false, 12]);
+  assert.deepEqual([(await ach(a, 'tanks-feat-boss')).done, (await ach(a, 'tanks-feat-kills')).progress], [true, 40]);
+  await call(a, `select public.claim_achievement('tanks-endless-score-1')`);
+  await assert.rejects(call(a, `select public.claim_achievement('tanks-endless-score-1')`), /claimed/);
+  await assert.rejects(call(b, `select public.claim_achievement('tanks-endless-score-1')`), /notyet/);
+  await assert.rejects(call(null, `select public.claim_achievement('tanks-endless-score-1')`), /permission denied/);
+
+  // faster than one room per 5 s is rejected
+  const fast = await start(db, b, 'tanks-endless'); await age(db, fast.id, 20);
+  assert.equal((await finish(db, b, fast.id, 30)).reason, 'too_fast');
 }
 
 console.log('sql checks passed');

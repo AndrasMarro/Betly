@@ -16,7 +16,7 @@ export function playReplay(r: Replay, day?: number): Result {
 function pick(r: Replay, day?: number): Result {
   if (r.board === 'tetris') return tetris(r);
   if (r.board === 'crossy') return crossy(r);
-  if (r.board === 'tanks-campaign' || r.board === 'tanks-rush') return tanks(r);
+  if (r.board === 'tanks-campaign' || r.board === 'tanks-rush' || r.board === 'tanks-endless') return tanks(r);
   if (r.board === 'g2048') return g2048(r);
   if (r.board === 'snake' || r.board === 'snake-daily') return snake(r, day);
   if (r.board.startsWith('memory-')) return memory(r);

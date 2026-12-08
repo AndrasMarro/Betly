@@ -2117,6 +2117,7 @@ import * as TK from '../src/games/tanks.ts';
   assert.equal(boardFor('memory', { mode: 'versus', size: 16, diff: 'hard' }), null);
   assert.equal(boardFor('memory', { mode: 'solo', size: 10, diff: 'hard' }), null);
   assert.equal(boardFor('tanks', { mode: 'rush' }), 'tanks-rush');
+  assert.equal(boardFor('tanks', { mode: 'endless' }), 'tanks-endless');
   assert.equal(boardFor('tanks', { mode: 'coop' }), null);
   assert.equal(boardFor('words', { mode: 'daily' }), 'words-daily');
   assert.equal(boardFor('roulette', {}), null);
@@ -2137,7 +2138,7 @@ import * as TK from '../src/games/tanks.ts';
   assert.equal(LIMITS['words-daily'].maxScore, 6);
   // the seeds in the migration are the same numbers (so the SQL and the engines cannot drift apart)
   const { readFileSync } = await import('node:fs');
-  const sql = readFileSync(new URL('../supabase/migrations/003_ranks.sql', import.meta.url), 'utf8');
+  const sql = ['003_ranks', '038_tanks_endless'].map((f) => readFileSync(new URL(`../supabase/migrations/${f}.sql`, import.meta.url), 'utf8')).join('\n');
   const seeds = [...sql.matchAll(/^\s*\('([a-z0-9-]+)', '(asc|desc)', (true|false), (\d+), (\d+), ([\d.]+), (\d+), (true|false)\)/gm)];
   assert.equal(seeds.length, Object.keys(BOARDS).length, 'one seed row per board');
   for (const [, id, sort, timed, minSecs, minScore, perSec, maxScore, daily] of seeds) {
@@ -2615,14 +2616,15 @@ import { newRun as crNewRun, tick as crTick, type CInput, type Run as CrRun } fr
   }
 
   /** Treibt die Engine wie die Seite (Segmente, Halten, next, Leben) mit einem Bot und zeichnet auf; `quit` = Tick, an dem der Spieler beendet. */
-  function botRun(board: 'tanks-campaign' | 'tanks-rush', seed: number, quit: number, skin?: TK.Kind): { r: Rp; score: number } {
+  function botRun(board: 'tanks-campaign' | 'tanks-rush' | 'tanks-endless', seed: number, quit: number, skin?: TK.Kind): { r: Rp; score: number } {
     const camp = board === 'tanks-campaign', rnd = rng(seed), rec = RP.recorder('t', board, seed);
     let t = 0, lives = 3, cleared = 0, mission = camp ? 0 : 1, gone: number[] = [], prev: TK.Input = { mx: 0, my: 0, aim: 0, fire: false, mine: false };
     const skins = skin ? { a: skin } : {};
     for (;;) {
       if (t >= quit) break;
       if (skin) rec.push(t, TR.skinCode(skin));
-      const w = camp ? TK.newWorld(mission, ['a'], gone, rnd, undefined, undefined, { skins }) : TK.newRushWorld(mission, ['a'], rnd, undefined, skins);
+      const w = camp ? TK.newWorld(mission, ['a'], gone, rnd, undefined, undefined, { skins })
+        : board === 'tanks-rush' ? TK.newRushWorld(mission, ['a'], rnd, undefined, skins) : TK.newEndlessWorld(mission, seed, ['a'], rnd, undefined, skins);
       let out = '';
       while (t < quit && !out) {
         const me = w.tanks.find((x) => x.team === 'p')!, foe = w.tanks.filter((x) => x.team === 'e' && x.alive).sort((a, b) => D.hypot(a.x - me.x, a.y - me.y) - D.hypot(b.x - me.x, b.y - me.y))[0];
@@ -2648,7 +2650,7 @@ import { newRun as crNewRun, tick as crTick, type CInput, type Run as CrRun } fr
   const setCode = (r: Rp, k: number, c: number): Rp => ({ ...r, inputs: r.inputs.map((x, j) => (j === k ? [x[0], c] : x)) as Rp['inputs'] });
   const last = (x: ReturnType<typeof TR.play>) => x.hashes[x.hashes.length - 1][1];
 
-  for (const [board, seed0] of [['tanks-campaign', 4242], ['tanks-rush', 2]] as const) {
+  for (const [board, seed0] of [['tanks-campaign', 4242], ['tanks-rush', 2], ['tanks-endless', 7]] as const) {
     let seed: number = seed0;
     const skin = board === 'tanks-rush' ? 'boss' : undefined; // die erste Welle ist ein Boss: nur ein Boss-Skin schafft sie mit dem einfachen Bot
     let { r, score } = botRun(board, seed, 9000, skin);
@@ -2660,7 +2662,8 @@ import { newRun as crNewRun, tick as crTick, type CInput, type Run as CrRun } fr
     assert.equal(res.score, score, board + ' Score'); assert.equal(res.ticks, r.ticks);
     assert.ok((res.kills ?? 0) > 0, board + ' kills tracked in replay: ' + res.kills);
     if (board === 'tanks-rush') assert.deepEqual(res.feats, ['tanks-feat-boss'], 'tanks-rush clears boss');
-    else assert.equal(res.feats, undefined, 'tanks-campaign < 5 has no boss feat yet');
+    else if (board === 'tanks-campaign') assert.equal(res.feats, undefined, 'tanks-campaign < 5 has no boss feat yet');
+    else assert.equal(res.feats, score >= 5 ? res.feats : undefined, 'endless: no boss feat before room 5');
     assert.ok(same(TR.play(r), res) && same(playReplay(r), res), board + ' deterministisch, Dispatcher');
     assert.ok(same(TR.play(await RP.decode(await RP.encode(r))), res), board + ' Roundtrip');
     assert.equal(TR.play({ ...r, checks: [[100, 0], [r.ticks >> 1, 0]] }).hashes.length, 3, board + ' Prüfwerte');
@@ -2719,6 +2722,32 @@ import { newRun as crNewRun, tick as crTick, type CInput, type Run as CrRun } fr
   {
     const idle = TR.play({ v: 't', board: 'tanks-campaign', seed: 9, ticks: 20000, inputs: [] });
     assert.ok(!idle.ok && /Ticks nach Ende/.test(idle.reason!), 'Leerlauf: ' + idle.reason);
+  }
+  // Endlos-Räume: gleicher Seed = gleiche Räume, und jeder Raum ist spielbar (viele Seeds)
+  {
+    const seen = new Set<string>();
+    for (let seed = 1; seed <= 150; seed++) for (const room of [1, 2, 3, 4, 5, 7, 10, 12, 15, 20, 31, 60]) {
+      const map = TK.endlessMap(seed * 14353, room), id = `Raum ${room}, Seed ${seed}`;
+      assert.deepEqual(TK.endlessMap(seed * 14353, room), map, id + ' deterministisch');
+      seen.add(map.join(''));
+      const cols = map[0].length, rows = map.length, all = map.join(''), p = all.indexOf('P');
+      assert.ok(Object.values(TK.SIZES).some(([c, r]) => c === cols && r === rows) && map.every((r) => r.length === cols), id + ' Grösse');
+      assert.equal(all.split('B').length - 1, room % 5 === 0 ? 1 : 0, id + ' Boss');
+      assert.ok(TK.enemyCount(map) >= 2 && TK.enemyCount(map) <= 9, id + ' Anzahl');
+      const px = p % cols, py = Math.floor(p / cols);
+      for (let y = py - 2; y <= py + 2; y++) for (let x = 0; x <= 4; x++) assert.equal(map[y][x], x === px && y === py ? 'P' : '.', id + ' Start frei');
+      // zu Fuss erreichbar (ohne Kartons zu sprengen): alle Gegner und der zweite Start; keiner vor Spalte 9
+      const q = [p], done = new Set([p]);
+      while (q.length) { const c = q.pop()!; for (const n of [c % cols ? c - 1 : -1, c % cols < cols - 1 ? c + 1 : -1, c - cols, c + cols]) if (n >= 0 && n < all.length && !done.has(n) && !'#co'.includes(all[n])) { done.add(n); q.push(n); } }
+      [...all].forEach((c, i) => { if (TK.KIND_OF[c]) assert.ok(done.has(i) && i % cols >= 9, id + ' Gegner ' + c); else if (c === 'Q') assert.ok(done.has(i), id + ' Q'); });
+      if (room % 5 === 0) { const b = all.indexOf('B'); for (const d of [-cols - 1, -cols, -cols + 1, -1, 1, cols - 1, cols, cols + 1]) assert.equal(all[b + d], '.', id + ' Platz um den Boss'); }
+    }
+    assert.ok(seen.size > 1700, 'Räume wiederholen sich kaum: ' + seen.size);
+    const kinds = (room: number) => new Set(Array.from({ length: 60 }, (_, s) => TK.endlessMap(s + 1, room).join('')).join('').split('').filter((c) => TK.KIND_OF[c]));
+    assert.deepEqual([...kinds(1)].sort(), ['b', 'g'], 'Raum 1 nur harmlose Gegner');
+    assert.ok(kinds(16).has('k') && kinds(16).has('p') && !kinds(16).has('b'), 'später andere Gegner');
+    const w = TK.newEndlessWorld(10, 5, ['a'], rng(1));
+    assert.equal(w.tanks.find((t) => t.kind === 'boss')!.hp, TK.bossHp(1));
   }
   console.log('tanks replay checks passed');
 }

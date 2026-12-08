@@ -3,7 +3,7 @@ import type { BoardId } from './ranks';
 
 export type Replay = { v: string; board: BoardId; seed: number; ticks: number; inputs: [tick: number, code: number][]; checks?: [tick: number, hash: number][] };
 
-export const MAX_REPLAY = 256 * 1024;
+export const MAX_REPLAY = 1024 * 1024; // endless runs are long (about 48 KB per 5 minutes); same limit as the runs table (038)
 
 async function pipe(b: Uint8Array, s: CompressionStream | DecompressionStream): Promise<Uint8Array> {
   const w = s.writable.getWriter();

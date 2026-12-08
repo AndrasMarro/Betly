@@ -1,7 +1,7 @@
 <script lang="ts" module>
   // Two sides of the vault; shop and guide belong to both.
   export const SIDES = {
-    cards: ['packs', 'album', 'trades', 'lucky', 'market'],
+    cards: ['packs', 'album', 'trades', 'lucky', 'market', 'duel'],
     cases: ['armory', 'arsenal'],
   } as const;
   export type Side = keyof typeof SIDES;
@@ -26,6 +26,7 @@
     trades: ['trade', 'Tausch', 'Trade', 'Tausch', 'Trade'],
     market: ['market', 'Schwarzmarkt', 'Black market', 'Markt', 'Market'],
     lucky: ['lucky', 'Wonder Pick', 'Wonder Pick', 'Wonder', 'Wonder'],
+    duel: ['duel', 'Duell', 'Duel', 'Duell', 'Duel'],
     armory: ['weapon', 'Kisten öffnen', 'Open crates', 'Kisten', 'Crates'],
     arsenal: ['album', 'Arsenal', 'Arsenal', 'Arsenal', 'Arsenal'],
     showroom: ['showroom', 'Showroom', 'Showroom', 'Show', 'Show'],

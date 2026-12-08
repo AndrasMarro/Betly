@@ -1,5 +1,5 @@
 // Leaderboards: which boards exist, which settings count for them, the plausibility limits the server applies
-// (the same numbers are seeded into `boards` by supabase/migrations/003_ranks.sql; tests/engine.test.ts compares them),
+// (the same numbers are seeded into `boards` by supabase/migrations/003_ranks.sql and 038_tanks_endless.sql; tests/engine.test.ts compares them),
 // and the week/day keys (Zurich time, same result as week_key()/day_key() in SQL). Pure logic, no UI.
 import { POINTS, H, HIDDEN, speed } from './tetris.ts';
 import { LEVELS } from './minesweeper.ts';
@@ -8,8 +8,8 @@ import { CAMPAIGN_LEN } from './tanks.ts';
 import { GUESSES } from './words.ts';
 import { APPLES, TICK_MS, DEFAULT_MODS } from './snake.ts';
 
-export type BoardId = 'tetris' | 'g2048' | 'snake' | 'snake-daily' | 'crossy' | 'ms-easy' | 'ms-medium' | 'ms-hard' | 'tanks-campaign' | 'tanks-rush' | 'words-daily' | `memory-${string}`;
-export type Unit = 'pts' | 'secs' | 'turns' | 'steps' | 'missions' | 'waves' | 'tries';
+export type BoardId = 'tetris' | 'g2048' | 'snake' | 'snake-daily' | 'crossy' | 'ms-easy' | 'ms-medium' | 'ms-hard' | 'tanks-campaign' | 'tanks-rush' | 'tanks-endless' | 'words-daily' | `memory-${string}`;
+export type Unit = 'pts' | 'secs' | 'turns' | 'steps' | 'missions' | 'waves' | 'rooms' | 'tries';
 export type Board = { sort: 'asc' | 'desc'; unit: Unit; game: string };
 /** What finish_run checks: `score > maxPerSec * secs + 5 * maxPerSec`, `score > maxScore`, `score < minScore`, `secs < minSecs`. */
 export type Limits = { timed: boolean; daily: boolean; minSecs: number; minScore: number; maxPerSec: number; maxScore: number };
@@ -34,7 +34,7 @@ const G2048_MPS = 12, G2048_PER_MOVE = 4 * 16, G2048_MAX = 16 * (2 ** 18 - 2);
 const snakeCap = (n: number, extra: number) => Math.ceil((n * n - 3) * (APPLES.cosmic.pts / APPLES.cosmic.grow) * extra);
 // Crossy: one hop takes 0.11 s (HOP time in Crossy.svelte). Memory: a turn resolves after 950 ms (Memory.svelte).
 const HOP_SECS = 0.11, MEMORY_TURN_MS = 950;
-// Tanks: no mission or wave is cleared faster than 5 s.
+// Tanks: no mission, wave or endless room is cleared faster than 5 s.
 const MISSION_SECS = 5;
 
 const L = (o: Partial<Limits> & Pick<Limits, 'maxPerSec' | 'maxScore'>): Limits => ({ timed: false, daily: false, minSecs: 5, minScore: 0, ...o });
@@ -58,6 +58,7 @@ for (const { n } of SIZES) for (const d of ['easy', 'normal', 'hard']) {
 }
 add('tanks-campaign', { sort: 'desc', unit: 'missions', game: 'tanks' }, L({ minScore: 1, maxPerSec: 1 / MISSION_SECS, maxScore: CAMPAIGN_LEN }));
 add('tanks-rush', { sort: 'desc', unit: 'waves', game: 'tanks' }, L({ minScore: 1, maxPerSec: 1 / MISSION_SECS, maxScore: hourCap(1 / MISSION_SECS) }));
+add('tanks-endless', { sort: 'desc', unit: 'rooms', game: 'tanks' }, L({ minScore: 1, maxPerSec: 1 / MISSION_SECS, maxScore: hourCap(1 / MISSION_SECS) }));
 add('words-daily', { sort: 'asc', unit: 'tries', game: 'words' }, L({ daily: true, minSecs: 0, minScore: 1, maxPerSec: 1, maxScore: GUESSES[1] })); // a lucky first guess resolves in under 1 s
 
 // ---- week and day keys (Europe/Zurich) ----
@@ -83,7 +84,7 @@ const sameMods = (m: unknown) => !!m && typeof m === 'object' && (Object.keys(DE
 /**
  * The board a round counts for, or null when the settings are not the standard ones. `o` is what the page knows:
  * tetris { bots, level } · g2048 {} · snake { daily?: boolean, mods } · crossy {} · minesweeper { level, mode?, campaign?, custom? }
- * · memory { mode: 'solo', size, diff } · tanks { mode: 'campaign' | 'rush' } · words { mode: 'daily' }.
+ * · memory { mode: 'solo', size, diff } · tanks { mode: 'campaign' | 'rush' | 'endless' } · words { mode: 'daily' }.
  */
 export function boardFor(game: string, o: Record<string, unknown>): BoardId | null {
   switch (game) {
@@ -99,7 +100,7 @@ export function boardFor(game: string, o: Record<string, unknown>): BoardId | nu
       const id = `memory-${o.size}-${o.diff}`;
       return o.mode === 'solo' && id in BOARDS ? (id as BoardId) : null;
     }
-    case 'tanks': return o.mode === 'campaign' ? 'tanks-campaign' : o.mode === 'rush' ? 'tanks-rush' : null;
+    case 'tanks': return o.mode === 'campaign' ? 'tanks-campaign' : o.mode === 'rush' ? 'tanks-rush' : o.mode === 'endless' ? 'tanks-endless' : null;
     case 'words': return o.mode === 'daily' ? 'words-daily' : null;
   }
   return null;

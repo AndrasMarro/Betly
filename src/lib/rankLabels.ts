@@ -17,12 +17,13 @@ export function boardName(id: string): string {
     case 'crossy': return 'Retro Crossy Run';
     case 'tanks-campaign': return L('Pappkameraden · Feldzug', 'Cardboard Tanks · campaign');
     case 'tanks-rush': return L('Pappkameraden · Rush', 'Cardboard Tanks · rush');
+    case 'tanks-endless': return L('Pappkameraden · Endlos', 'Cardboard Tanks · endless');
     case 'words-daily': return L('Wortjagd · Tageswort', 'Word Hunt · daily word');
   }
   return id;
 }
 
-const UNIT: Record<string, [string, string]> = { pts: ['Punkte', 'points'], steps: ['Schritte', 'steps'], turns: ['Züge', 'turns'], missions: ['Missionen', 'missions'], waves: ['Wellen', 'waves'], tries: ['Versuche', 'tries'] };
+const UNIT: Record<string, [string, string]> = { pts: ['Punkte', 'points'], steps: ['Schritte', 'steps'], turns: ['Züge', 'turns'], missions: ['Missionen', 'missions'], waves: ['Wellen', 'waves'], rooms: ['Räume', 'rooms'], tries: ['Versuche', 'tries'] };
 /** '1 234 Punkte', '2:05', '14 Züge' */
 export function fmtScore(id: string, v: number): string {
   const u = BOARDS[id]?.unit;

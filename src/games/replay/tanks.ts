@@ -1,5 +1,6 @@
-// Replay-Prüfung Pappkameraden (Bretter 'tanks-campaign', Start Mission 0, und 'tanks-rush', Start Welle 1). Aufnahme durch die Seite:
-//   Solo, ein Spieler mit pid 'a'. Zufall: rnd = rng(seed) einmal für den ganzen Lauf über alle Missionen/Wellen (newWorld/newRushWorld und step).
+// Replay-Prüfung Pappkameraden (Bretter 'tanks-campaign', Start Mission 0, 'tanks-rush', Start Welle 1, und 'tanks-endless', Start Raum 1:
+// Räume aus dem Lauf-Seed, Leben wie im Rush). Aufnahme durch die Seite:
+//   Solo, ein Spieler mit pid 'a'. Zufall: rnd = rng(seed) einmal für den ganzen Lauf über alle Missionen/Wellen (newWorld/newRushWorld/newEndlessWorld und step).
 //   Tick = Index jedes step()-Aufrufs im Lauf (0-basiert, Missionen hintereinander, die Halte-Ticks nach Sieg/Niederlage zählen mit).
 //   Eingaben gehen quantisiert (quantize() aus tanks.ts) an step(a, 1/60). Code = type * 16384 + value, in Reihenfolge je Tick:
 //     6 next   (value 0)  Spieler startet nach einer geschafften Mission/Welle die nächste; Tick des ersten step() der neuen Mission, vor skin.
@@ -13,7 +14,7 @@
 //   Kein next → der Lauf endet (Auszahlen/Beenden); `ticks` = Anzahl step()-Aufrufe, der Lauf muss sie genau verbrauchen. Score = cleared.
 import type { Replay } from '../replay.ts';
 import { rng } from '../../lib/daily.ts';
-import { newWorld, newRushWorld, step, cleared as isCleared, wiped, freezeWorld, goneSlots, bonusLife, CAMPAIGN_LEN, HOLD_TICKS, type Input, type Kind, type World } from '../tanks.ts';
+import { newWorld, newRushWorld, newEndlessWorld, step, cleared as isCleared, wiped, freezeWorld, goneSlots, bonusLife, CAMPAIGN_LEN, HOLD_TICKS, type Input, type Kind, type World } from '../tanks.ts';
 import { fail, tracker, type Result } from './util.ts';
 
 /** Die Skins, die ein Spieler fahren kann (alle Panzerarten ausser 'player'); der Code speichert Index + 1. */
@@ -43,7 +44,7 @@ const f64 = new Float64Array(1), u32 = new Uint32Array(f64.buffer);
 const bits = (o: number[], x: number) => { f64[0] = x; o.push(u32[0], u32[1]); };
 
 export function play(r: Replay): Result {
-  if (r.board !== 'tanks-campaign' && r.board !== 'tanks-rush') return fail('board');
+  if (r.board !== 'tanks-campaign' && r.board !== 'tanks-rush' && r.board !== 'tanks-endless') return fail('board');
   if (r.ticks > MAX_TICKS) return fail('zu lang');
   const camp = r.board === 'tanks-campaign', rnd = rng(r.seed), ins = r.inputs;
   let t = 0, k = 0, lives = 3, cleared = 0, mission = camp ? 0 : 1, gone: number[] = [], waiting = false, w: World | null = null;
@@ -85,7 +86,8 @@ export function play(r: Replay): Result {
       k++;
     }
     const skins: Record<string, Kind> = skin ? { a: SKINS[skin - 1] } : {};
-    w = camp ? newWorld(mission, ['a'], gone, rnd, undefined, undefined, { skins }) : newRushWorld(mission, ['a'], rnd, undefined, skins);
+    w = camp ? newWorld(mission, ['a'], gone, rnd, undefined, undefined, { skins })
+      : r.board === 'tanks-rush' ? newRushWorld(mission, ['a'], rnd, undefined, skins) : newEndlessWorld(mission, r.seed, ['a'], rnd, undefined, skins);
     // ---- Phase play
     let out: 'clear' | 'boom' | null = null;
     while (t < r.ticks && !out) {

@@ -124,6 +124,7 @@ export const goalText = (a: Achievement) => {
     case 'words-daily': return g === 1 ? L('Tageswort beim 1. Versuch lösen', 'Solve daily word on the 1st guess') : L(`Tageswort in höchstens ${g} Versuchen`, `Daily word in ${g} guesses or less`);
     case 'tanks-campaign': return L(`Mission ${g} erreichen`, `Reach mission ${g}`);
     case 'tanks-rush': return L(`Welle ${g} erreichen`, `Reach wave ${g}`);
+    case 'tanks-endless': return L(`Endlos: ${g} Räume schaffen`, `Endless: clear ${g} rooms`);
     default: return L(`${g} Punkte erreichen`, `Reach ${g} points`);
   }
 };

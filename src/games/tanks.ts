@@ -276,9 +276,8 @@ export function fitMap(src: string[], size: SizeKey): string[] {
 const variants = new Map<number, string[]>();
 /** Normal missions after the 20th are built from a seed, harder every time (k = normal mission number, 20 = the 21st).
  *  Size: SIZES[size]; the player starts at the left, the foes at the right; every foe can be reached on foot. Same rnd = same map. */
-export function genMission(k: number, rnd = seeded(k), size: SizeKey = 'normal'): string[] {
-  const [cols, rows] = SIZES[size], py = (rows >> 1) - 1, qy = rows - 2, count = Math.min(size === 'small' ? 7 : 9, 6 + (k - 20));
-  const pool = 'grtyspfz' + (k >= 22 ? 'wk' : 'w');
+export function genMission(k: number, rnd = seeded(k), size: SizeKey = 'normal', count = Math.min(size === 'small' ? 7 : 9, 6 + (k - 20)), pool = 'grtyspfz' + (k >= 22 ? 'wk' : 'w')): string[] {
+  const [cols, rows] = SIZES[size], py = (rows >> 1) - 1, qy = rows - 2;
   let g: string[][] = [];
   for (let attempt = 0, placed = 0; attempt < 30 && placed < count; attempt++) { // a layout that walls the player in leaves no room for the foes: draw another one
     g = Array.from({ length: rows }, () => Array(cols).fill('.'));
@@ -1010,6 +1009,38 @@ export function newRushWorld(wave: number, players: string[], rnd = Math.random,
   w.rush = wave;
   for (const t of w.tanks) if (t.kind === 'boss') t.hp = t.hpMax = rushHp(wave);
   return w;
+}
+
+// ---------- endless: room after room, built from the run seed ----------
+/** Foe kinds from room `from` on (the first match counts). */
+const ENDLESS_POOLS: [from: number, pool: string][] = [[15, 'yrsfpzwk'], [10, 'tyrsfpz'], [7, 'gtyrsf'], [4, 'bgty'], [1, 'bg']];
+/** Every fifth room holds a boss. */
+export const isEndlessBoss = (room: number) => isBossMission(room - 1);
+/** The map of endless room `room` (1, 2, ...) of the run with this seed: same seed and room = same map, whatever happened before.
+ *  Spawns at the left with free ground around them, foes only from column 9 on, every foe and both spawns connected on foot (no crate to blow up).
+ *  Foes: 2 in room 1, one more every second room (at most 7 small / 9 otherwise); a boss room has one boss and at most 5 others. */
+export function endlessMap(seed: number, room: number): string[] {
+  const rnd = rng((seed + Math.imul(room, 0x9e3779b1)) >>> 0), boss = isEndlessBoss(room);
+  const size: SizeKey = room < 3 ? 'small' : (['small', 'normal', 'large'] as const)[Math.floor(rnd() * 3)];
+  const [cols, rows] = SIZES[size], count = boss ? Math.min(5, 1 + room / 5) : Math.min(size === 'small' ? 7 : 9, 2 + Math.floor((room - 1) / 2));
+  const pool = ENDLESS_POOLS.find(([from]) => room >= from)![1];
+  for (;;) { // a layout that does not hold what is promised is drawn again from the same dice
+    const g = genMission(20, rnd, size, count, pool).map((r) => [...r]);
+    if (boss) { // the boss is wider than a tile: it gets 3 x 3 free cells, away from the other foes
+      const x = 10 + Math.floor(rnd() * (cols - 11)), y = 1 + Math.floor(rnd() * (rows - 2));
+      const around = [-1, 0, 1].flatMap((dy) => [-1, 0, 1].map((dx) => [x + dx, y + dy]));
+      if (around.some(([ax, ay]) => KIND_OF[g[ay][ax]])) continue;
+      for (const [ax, ay] of around) g[ay][ax] = '.';
+      g[y][x] = 'B';
+    }
+    const map = g.map((r) => r.join(''));
+    // for the way check crates count as walls and the second spawn like a foe
+    if (enemyCount(map) === count + (boss ? 1 : 0) && foesReachable(map.map((r) => [...r.replace('Q', 'd').replace(/c/g, '#')]))) return map;
+  }
+}
+/** A fresh endless world for room `room` (1, 2, ...) of the run with this seed; `rnd` is the dice of the battle (as in the boss rush). */
+export function newEndlessWorld(room: number, seed: number, players: string[], rnd = Math.random, paints?: Record<string, string>, skins?: Record<string, Kind>): World {
+  return newWorld(room - 1, players, [], rnd, endlessMap(seed, room), paints, { skins });
 }
 
 // ---------- the lobby playground: a small open arena to practise in while waiting ----------

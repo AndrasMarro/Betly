@@ -6,6 +6,7 @@
     trades: () => import('./Trades.svelte'),
     market: () => import('./Market.svelte'),
     lucky: () => import('./Lucky.svelte'),
+    duel: () => import('./Duel.svelte'),
     armory: () => import('./Armory.svelte'),
     arsenal: () => import('./Armory.svelte'),
     showroom: () => import('./Showroom.svelte'),
