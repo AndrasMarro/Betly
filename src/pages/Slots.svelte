@@ -13,7 +13,7 @@
   const ART = Object.fromEntries(Object.entries(import.meta.glob('../assets/cases/*.webp', { eager: true, import: 'default' })).map(([k, v]) => [k.split('/').pop()!.replace('.webp', ''), v as string]));
   import GameArt from '../components/GameArt.svelte';
   import { slotArt } from '../lib/slotArt';
-  import { dailySlot } from '../lib/daily';
+  import { dailySlot, dailyPct } from '../lib/daily';
   const MACHINES = [...BASE, CARDS, CROSSY, SNAKE, ...ARMORY];
   const today = MACHINES.find((x) => x.id === dailySlot());
   // the joker of the Russian Atlas deck, for every deck until the others have their own
@@ -150,7 +150,7 @@
     <button class="daily-slot" onclick={() => open(MACHINES.indexOf(today))}>
       <div class="dart"><GameArt id="slots" /></div>
       <div class="dtxt">
-        <span class="badge mono">{t('daily.badge')}</span>
+        <span class="badge mono">{t('daily.badge')} +{fmt(dailyPct(wallet.balance))} %</span>
         <p class="eyebrow">{L('Slot des Tages', 'Slot of the day')}</p>
         <h3>{today.name}</h3>
         <p>{L(...BLURB[today.id])} {t('daily.text')}</p>
@@ -182,7 +182,7 @@
 <section class="wrap page">
   <header class="head">
     <div>
-      <p class="eyebrow">Slots{#if m.id === today?.id}<span class="dbadge mono">{t('daily.badge')}</span>{/if} · {m.lines.length} {t('s.lines')} · {m.weights.length}×{m.rows}</p>
+      <p class="eyebrow">Slots{#if m.id === today?.id}<span class="dbadge mono">{t('daily.badge')} +{fmt(dailyPct(wallet.balance))} %</span>{/if} · {m.lines.length} {t('s.lines')} · {m.weights.length}×{m.rows}</p>
       <div class="h1row">
         <button class="btn sm back" disabled={spinning || freeLeft > 0} onclick={() => open(-1)}>← {L('Alle Automaten', 'All machines')}</button>
         <h1>{m.name}</h1><HowTo id="slots" />

@@ -154,8 +154,10 @@ function bookPayout(net: number, skill: boolean) {
 function payOut(net: number, localCut: number) {
   if (!(net > 0)) return;
   const g = gameId(), amt = round2(net);
+  // all slot machines book as 'slots'; the server needs the machine for the slot of the day
+  const m = g === 'slots' ? new URLSearchParams(location.hash.split('?')[1]).get('m') : null;
   op(async () => {
-    const r = row(await rpc('pay', { p_game: g, p_amt: amt }));
+    const r = row(await rpc('pay', { p_game: g, p_amt: amt, ...(m && { p_machine: m }) }));
     const cut = round2(amt - Number(r.paid));
     if (Number(r.bonus) > 0) say(L(`Tagesspiel-Bonus: +${fmt(Number(r.bonus))}`, `Daily game bonus: +${fmt(Number(r.bonus))}`));
     if (cut - localCut > 0.005) say(L(`Gewinnfenster der Stunde erreicht: ${fmt(cut)} nicht ausgezahlt.`, `Hourly win window reached: ${fmt(cut)} not paid.`));

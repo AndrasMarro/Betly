@@ -271,8 +271,19 @@
   const tip = $derived(hand && hints ? advise(hand.cards, st.dealer[0], st.rules, allowed) : null);
   const doAct = (a: Action) => allowed[a] && room.send({ t: 'act', a });
 
+  // insurance without the mouse: J/Y = yes, N = no for the next hand; with Shift for all open hands
+  const price = (list: typeof insuranceSeats) => list.reduce((a, [s]) => a + s.hands[0].bet / 2, 0);
+  function insureHands(take: boolean, all: boolean) {
+    const list = insuranceSeats.slice(0, all ? undefined : 1);
+    if (take && free < price(list)) return;
+    for (const [, i] of list) room.send({ t: 'ins', seat: i, take });
+  }
+  const yesKey = $derived(settings.lang === 'de' ? 'J' : 'Y');
+
   function key(e: KeyboardEvent) {
     if ((e.target as HTMLElement).closest('input, select, textarea')) return;
+    const k = e.key.toLowerCase();
+    if (insuranceSeats.length && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && ['j', 'y', 'n'].includes(k)) return insureHands(k !== 'n', e.shiftKey);
     const map: Record<string, Action> = { h: 'hit', s: 'stand', d: 'double', p: 'split', r: 'surrender' };
     if (myTurn && map[e.key]) doAct(map[e.key]);
     else if ((e.code === 'Space' || e.key === 'Enter') && betting && isHost) { e.preventDefault(); deal(); }
@@ -387,10 +398,16 @@
       {#if st.phase === 'insurance' && insuranceSeats.length}
         <div class="prompt" in:scale>
           <strong>{t('bj.insurance')}</strong>
-          {#each insuranceSeats as [s, i]}
-            <button class="btn sm primary" disabled={free < s.hands[0].bet / 2} onclick={() => room.send({ t: 'ins', seat: i, take: true })}>{t('bj.yes')} ({short(s.hands[0].bet / 2)})</button>
-            <button class="btn sm" onclick={() => room.send({ t: 'ins', seat: i, take: false })}>{t('bj.no')}</button>
+          {#each insuranceSeats as [s, i], k}
+            <button class="btn sm primary" disabled={free < s.hands[0].bet / 2} onclick={() => room.send({ t: 'ins', seat: i, take: true })}>{t('bj.yes')} ({short(s.hands[0].bet / 2)}){#if !k} <kbd>{yesKey}</kbd>{/if}</button>
+            <button class="btn sm" onclick={() => room.send({ t: 'ins', seat: i, take: false })}>{t('bj.no')}{#if !k} <kbd>N</kbd>{/if}</button>
           {/each}
+          {#if insuranceSeats.length > 1}
+            <span class="all">{t('bj.all')}:
+              <button class="btn sm primary" disabled={free < price(insuranceSeats)} onclick={() => insureHands(true, true)}>{t('bj.yes')} ({short(price(insuranceSeats))}) <kbd>⇧{yesKey}</kbd></button>
+              <button class="btn sm" onclick={() => insureHands(false, true)}>{t('bj.no')} <kbd>⇧N</kbd></button>
+            </span>
+          {/if}
         </div>
       {:else if myTurn}
         <span class="pill accent">{t('bj.yourTurn')}</span>
@@ -515,6 +532,7 @@
   .status { min-height: 44px; display: grid; place-items: center; position: relative; z-index: 1; }
   .pill { font-size: 0.8rem; padding: 6px 14px; border-radius: 999px; background: rgba(0,0,0,.35); color: rgba(255,255,255,.85); }
   .pill.accent { background: var(--accent); color: var(--accent-ink); }
+  .prompt .all { display: inline-flex; flex-wrap: wrap; gap: 8px; align-items: center; padding-left: 8px; border-left: 1px solid rgba(255,255,255,.25); }
   .prompt { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: center; color: #fff; background: rgba(0,0,0,.4); padding: 8px 12px; border-radius: 999px; }
 
   .seats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; align-items: start; position: relative; z-index: 1; }

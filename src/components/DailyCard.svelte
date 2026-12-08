@@ -3,13 +3,15 @@
   import GameArt from './GameArt.svelte';
   import { gameName, href, type Game } from '../lib/games';
   import { t } from '../lib/i18n';
+  import { dailyPct } from '../lib/daily';
+  import { wallet, fmt } from '../lib/state.svelte';
   let { g }: { g: Game } = $props();
 </script>
 
 <a class="dailycard" href={href(g)}>
   <div class="art"><GameArt id={g.id} /></div>
   <div class="dtxt">
-    <span class="badge mono">{t('daily.badge')}</span>
+    <span class="badge mono">{t('daily.badge')} +{fmt(dailyPct(wallet.balance))} %</span>
     <p class="eyebrow">{t(g.cat === 'classic' ? 'daily.classic' : 'daily.arcade')}</p>
     <h3>{gameName(g)}</h3>
     <p>{t('daily.text')}</p>

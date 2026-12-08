@@ -174,7 +174,7 @@
 
   function takeSeat(seat?: number) {
     const amount = Math.min(buyIn, Math.floor(wallet.balance));
-    if (amount < view.bb * 10 || mine) return;
+    if (!(amount >= view.bb * 10) || mine) return;
     stake(amount);
     lastStack = amount;
     if (room.role === 'guest') {
@@ -197,9 +197,9 @@
     lastStack = 0;
   }
   const canStand = $derived(!!mine && (view.street === 'idle' || view.street === 'showdown' || mine.folded || !mine.inHand));
+  // nobody is seated automatically: first choose table and buy-in
   onMount(() => {
     buyIn = Math.max(T.bb * 20, Math.min(T.bb * 100, Math.floor(wallet.balance)));
-    if (wallet.balance >= T.bb * 20) takeSeat(0);
   });
   onDestroy(() => {
     alive = false;
@@ -452,6 +452,27 @@
       {/if}
     {/each}
 
+    {#if !mine}
+      <div class="setup panel" in:pop>
+        <strong>{t('pk.setup')}</strong>
+        {#if isHost}
+          <div class="row"><span class="muted">Blinds</span>
+            <div class="seg" role="group" aria-label="Blinds">{#each BLINDS as b}<button class:on={view.bb === b[1]} disabled={view.street !== 'idle' && view.street !== 'showdown'} onclick={() => setBlinds(b)}>{b[0]}/{b[1]}</button>{/each}</div>
+          </div>
+        {/if}
+        <div class="row"><span class="muted">{t('pk.buyin')}</span>
+          <div class="seg" role="group" aria-label={t('pk.buyin')}>{#each [20, 50, 100] as n}<button class:on={buyIn === view.bb * n} disabled={wallet.balance < view.bb * n} onclick={() => (buyIn = view.bb * n)}>{short(view.bb * n)}</button>{/each}</div>
+          <input class="mono" type="number" min={view.bb * 10} step={view.bb} bind:value={buyIn} aria-label={t('pk.buyin')} />
+        </div>
+        {#if isHost && settings.bots}
+          <div class="row"><span class="muted">{t('bots')}</span>
+            <div class="seg" role="group" aria-label={t('bots')}>{#each [1, 2, 3, 4, 5] as n}<button class:on={botCount === n} onclick={() => (botCount = n)}>{n}</button>{/each}</div>
+          </div>
+        {/if}
+        <button class="btn primary" onclick={() => takeSeat()} disabled={!(Math.min(buyIn, wallet.balance) >= view.bb * 10)}>{t('bj.sit')} · {fmt(Math.max(0, Math.min(buyIn || 0, Math.floor(wallet.balance))))}</button>
+      </div>
+    {/if}
+
     {#if view.log.length}
       <ol class="log" aria-label="Log">
         {#each view.log.slice(-4) as l, k (view.hand + '-' + (view.log.length - 4 + k))}<li in:fly={{ x: -10, duration: 250 }}>{l.replace(/: (\w+)/, (_, a) => ': ' + (lastLabel(a) || a))}</li>{/each}
@@ -459,7 +480,7 @@
     {/if}
   </div>
 
-  <div class="dock panel">
+  <div class="dock panel" class:none={!mine}>
     {#if myTurn && L}
       <div class="acts" in:fly={{ y: 12, duration: 250 }}>
         {#if L.fold}<button class="btn act fold" onclick={() => send({ type: 'fold' })}>{t('pk.fold')} <kbd>F</kbd></button>{/if}
@@ -484,21 +505,14 @@
           </button>
         {/if}
       </div>
-    {:else}
+    {:else if mine}
       <div class="info">
-        {#if mine}
           <span class="muted">{t('pk.stack')} <strong class="mono">{fmt(mine.stack)}</strong></span>
           {#if mine.stack === 0 && (view.street === 'idle' || view.street === 'showdown')}
             <button class="btn sm primary" onclick={() => { leaveSeat(); setTimeout(() => takeSeat(), 50); }} disabled={wallet.balance < view.bb * 10}>{t('pk.rebuy')}</button>
           {/if}
           <button class="btn sm ghost" disabled={!canStand} onclick={leaveSeat}>{t('pk.stand')}</button>
           {#if view.turn >= 0}<span class="muted">{t('bj.waiting')} {view.seats[view.turn]?.name}</span>{/if}
-        {:else}
-          <label class="field inline">{t('pk.buyin')}
-            <input class="mono" type="number" min={view.bb * 10} step={view.bb} bind:value={buyIn} />
-          </label>
-          <button class="btn sm primary" onclick={() => takeSeat()} disabled={wallet.balance < view.bb * 10}>{t('bj.sit')}</button>
-        {/if}
       </div>
     {/if}
     {#if help && mine && (myHand || preflop) && !mine.folded}
@@ -536,6 +550,10 @@
   .ttl { display: flex; align-items: baseline; gap: 12px; }
   h1 { margin: 0; font-size: clamp(1.6rem, 3.4vw, 2.4rem); letter-spacing: -0.04em; }
   .blinds { color: var(--muted); font-size: 0.9rem; }
+  .setup { position: absolute; left: 50%; top: 47%; translate: -50% -50%; z-index: 20; display: grid; gap: 12px; justify-items: center; padding: 18px 20px; width: max-content; max-width: 94%; box-shadow: 0 30px 60px -20px rgba(0,0,0,.7); }
+  .setup .row { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; font-size: 0.85rem; }
+  .setup input { width: 7.5em; }
+  .dock.none { display: none; }
   .seg { display: flex; border: 1px solid var(--line-2); border-radius: 999px; overflow: hidden; }
   .seg button { border: 0; background: none; min-width: 34px; height: 32px; padding: 0 10px; font-size: 0.78rem; transition: background-color 0.25s var(--ease-snap), color 0.25s var(--ease-snap); }
   .seg button.on { background: var(--text); color: var(--bg); }
@@ -620,8 +638,6 @@
   .raise input { width: 100%; accent-color: var(--accent); }
   kbd { font: 500 0.7rem 'Geist Mono Variable', monospace; opacity: 0.5; border: 1px solid var(--line-2); border-radius: 4px; padding: 0 4px; }
   .info { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
-  .field.inline { display: flex; align-items: center; gap: 8px; }
-  .field.inline input { width: 110px; min-height: 36px; }
   .muted { color: var(--muted); font-size: 0.85rem; }
   .helper { display: grid; gap: 2px; justify-items: end; text-align: right; }
   .helper strong { font-size: 0.95rem; }
