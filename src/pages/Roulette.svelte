@@ -13,7 +13,6 @@
   import { sfx, rolling } from '../lib/sfx';
   import { drop, pop } from '../lib/motion';
   import { t } from '../lib/i18n';
-  import { recordFeat } from '../lib/achievements.svelte';
 
   type Player = { id: string; name: string; bot?: boolean; stake: number; net: number | null; bets?: { nums: number[]; amt: number }[] };
   const BET_MS = 15000, RESULT_MS = 3400;
@@ -304,7 +303,6 @@
       settle(back, back);
       lastBets = mine;
       lastWin = back;
-      if (result === 0 && mine.some((b) => payout(b, result, partage) > 0 && b.nums.includes(0))) recordFeat('roulette-feat-zero');
       sfx(back >= stake * 10 && back > 0 ? 'big' : back > 0 ? 'win' : 'lose');
     }
     bets = [];

@@ -67,19 +67,6 @@ export async function claimAchievement(id: string): Promise<string | null> {
   }
 }
 
-/** Reports a special in-game feat to the server (idempotent, silent on offline). */
-export async function recordFeat(id: string) {
-  if (!account.user) return;
-  try {
-    const { data, error } = await (await sb()).rpc('record_feat', { p_id: id });
-    if (!error && data) {
-      await loadAchievements(true);
-      const a = achievements.list.find((x) => x.id === id);
-      if (a) say(L(`Erfolg freigeschaltet: ${a.name_de}`, `Achievement unlocked: ${a.name_en}`));
-    }
-  } catch { /* offline / not yet migrated */ }
-}
-
 /** Boards where a lower value is better (time, moves, guesses): done when the best value is at most the goal. */
 export const ASC = new Set(['ms-easy', 'ms-medium', 'ms-hard', 'memory-16-normal', 'memory-24-normal', 'memory-36-normal', 'words-daily']);
 /** Bar fill 0..1; on lower-is-better boards it fills as the best value comes down to the goal. */
@@ -88,7 +75,7 @@ export const fill = (a: Achievement) =>
 /** Progress label, e.g. "42/100" or, on lower-is-better boards, "best 180 s / goal 150 s". */
 export const progressText = (a: Achievement) =>
   a.kind === 'multi' ? `×${a.progress} / ×${a.goal}`
-  : a.kind === 'feat' ? (a.done ? '1/1' : '0/1')
+  : a.kind === 'feat' && a.goal <= 1 ? (a.done ? '1/1' : '0/1')
   : !ASC.has(a.board ?? '') ? `${Math.min(a.progress, a.goal)}/${a.goal}`
   : a.progress ? `${a.progress} → ${a.goal}` : `– → ${a.goal}`;
 

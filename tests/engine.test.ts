@@ -2655,6 +2655,9 @@ import { newRun as crNewRun, tick as crTick, type CInput, type Run as CrRun } fr
     const res = TR.play(r);
     assert.ok(res.ok, board + ' ok: ' + res.reason);
     assert.equal(res.score, score, board + ' Score'); assert.equal(res.ticks, r.ticks);
+    assert.ok((res.kills ?? 0) > 0, board + ' kills tracked in replay: ' + res.kills);
+    if (board === 'tanks-rush') assert.deepEqual(res.feats, ['tanks-feat-boss'], 'tanks-rush clears boss');
+    else assert.equal(res.feats, undefined, 'tanks-campaign < 5 has no boss feat yet');
     assert.ok(same(TR.play(r), res) && same(playReplay(r), res), board + ' deterministisch, Dispatcher');
     assert.ok(same(TR.play(await RP.decode(await RP.encode(r))), res), board + ' Roundtrip');
     assert.equal(TR.play({ ...r, checks: [[100, 0], [r.ticks >> 1, 0]] }).hashes.length, 3, board + ' Prüfwerte');

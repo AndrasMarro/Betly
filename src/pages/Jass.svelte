@@ -20,7 +20,6 @@
   import DeckSelect from '../components/DeckSelect.svelte';
   import { sfx } from '../lib/sfx';
   import { pop } from '../lib/motion';
-  import { recordFeat } from '../lib/achievements.svelte';
 
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
   const load = (k: string, d: string) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
@@ -295,8 +294,6 @@
     const st = [0, 0];
     if (stSeat >= 0) st[stSeat % 2] = 20;
     const match = tricks.every((t) => t.winner % 2 === 0) ? 0 : tricks.every((t) => t.winner % 2 === 1) ? 1 : -1;
-    if (stSeat >= 0 && stSeat % 2 === 0) recordFeat('jass-feat-stoeck');
-    if (match === 0) recordFeat('jass-feat-match');
     summary = { cards, weis: wp, stoeck: st, match };
     total = [0, 1].map((t) => total[t] + cards[t] + wp[t] + st[t]);
     if (total[0] >= target || total[1] >= target) {

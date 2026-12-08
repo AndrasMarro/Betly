@@ -5,11 +5,12 @@ Auch für andere Agenten (Codex, Antigravity …): erst `CLAUDE.md` lesen (Regel
 Offene Punkte, die noch nicht umgesetzt sind. Nach jedem Auftrag werden sie als Vorschläge genannt; Erledigtes wird gestrichen.
 
 ## Offen
-- [ ] **[Andras]** Migration `031_claim_overflow_quests_lotto.sql` im SQL Editor ausführen, danach Erfolg bei vollem Speicher abholen und Tagesaufgaben-Credits ansehen.
+- [ ] **[Andras]** Erfolg bei vollem Speicher abholen und Tagesaufgaben-Credits ansehen (Migration 031 ist ausgeführt).
 - [ ] **[extern ok, Plan zuerst]** Bank mit Zinsen (Spielgeld anlegen, Zins pro Tag, Obergrenze gegen Ausnutzen) und Börse mit Anleihen/Aktien in Betly – vorher Konzept in `docs/` und Ökonomie-Rechnung (economist), dann Migration + UI.
-- [ ] **[extern ok]** Neue Kartensets (Serie 3 …): Motive, Raritäten, Packs; Bilder-Pipeline wie Serie 1.
-- [ ] **[Andras] DRINGEND** Migration `030_feats_server_only.sql` im SQL Editor ausführen, **falls 029 schon lief** (sperrt `record_feat`, sonst kann sich jedes Konto Spezial-Erfolge samt Credits/Titeln selbst freischalten). Danach bzw. sonst `029_special_achievements_titles_profiles.sql` (jetzt ohne Freigabe von `record_feat`) und dann 030 ausführen.
-- [ ] **[extern ok, Migration: Andras]** Spezial-Erfolge (`kind 'feat'`, z. B. Natürlicher 21er, Monsterblatt, 100 Panzer-Abschüsse) serverseitig begründen: aus `ledger`/Server-Spielzustand bzw. geprüften Läufen (Abschuss-Zähler in der Replay-Prüfung), nicht per Client-Meldung. Bis dahin sind sie nicht erreichbar.
+- [ ] **[Andras]** Neue Kartensets (Serie 3 …): Motive, Raritäten, Packs; erstellt Andras selbst.
+- [ ] **[Andras]** Wortjagd-Erfolgskarte `src/assets/cards/ach-words.webp` ist das falsche Motiv; das richtige Bild liegt weder im Repo noch in Downloads. Ersatz liefern (600 × 840 WebP, unter 60 KB).
+- [ ] **[Andras]** Migration `032_server_feats.sql` im SQL Editor ausführen und die 6 Replay-Spezial-Erfolge testen (Crossy 15 Münzen, 2048 1024/2048, Tetris Vierer-Reihe, Tanks Boss & 100 Abschüsse).
+- [ ] **[extern ok, Migration: Andras]** Übrige Casino-/Party-Feats (Roulette 0, Blackjack 21er/Double/Charlie, Hold'em Monster, Jass Stöck/Match, Durak Clean/Lawine, Wortjagd Octo, Schiffe, SLF, Kritzelpost, Tetris Versus) serverseitig begründen (brauchen eigene Server-Runden/Seed-Replays oder Room-Logs statt Client-State; bleiben solange über `032` deaktiviert).
 - [ ] **[Andras]** Nach Einspielen von Migration 029 im Browser testen: Wortjagd-Erfolg (Tageswort), neue Spezial-Erfolge (`feat`/`multi`/`highwin`/`highstake`), freischaltbare Nametags im Shop anlegen, `CardZoom`-Top-Layer über Konto/Showcase und das Schliessen-X.
 - [ ] **[Andras]** Überarbeitete Besitz-/Neu-Abzeichen (Black Market ohne Check, Showroom ohne Marker, dezentes `Neu`), Trade-Log (`Verlauf`-Tab, Kartenklick, Profilklick, Hover-`#Code` kopieren, direkter Freund-Tausch-Link) sowie den `Leertaste`-Hinweis im Pack-Öffnen prüfen.
 - [ ] **[Andras]** Zerlegen-Übersicht im Album einmal echt durchlaufen lassen (Fortschritt, Splitter, Sammlung danach; nur mit Testdaten geprüft).

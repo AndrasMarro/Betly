@@ -19,7 +19,6 @@
   import { sfx } from '../lib/sfx';
   import { drop, pop } from '../lib/motion';
   import { t, type Key } from '../lib/i18n';
-  import { recordFeat } from '../lib/achievements.svelte';
 
   const BLINDS: [number, number][] = [[5, 10], [25, 50], [100, 200]];
   const BOTS = ['Mila', 'Jonas', 'Lea', 'Finn', 'Ava', 'Noah', 'Emma', 'Luca'];
@@ -311,7 +310,6 @@
       if (board > seenBoard) { seenBoard = board; sfx('card'); }
       if (street === 'showdown' && view.winners.some((w) => w.seat === myIndex)) {
         sfx('win');
-        if (myHand && (myHand.cat === 'quads' || myHand.cat === 'straightFlush' || myHand.cat === 'royal')) recordFeat('holdem-feat-monster');
       }
     });
   });

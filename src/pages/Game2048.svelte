@@ -14,7 +14,6 @@
   import { rng } from '../lib/daily';
   import { recorder } from '../games/replay';
   import { VERSION } from '../lib/version';
-  import { recordFeat } from '../lib/achievements.svelte';
 
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
   const saved = (() => { try { return JSON.parse(localStorage.getItem('betly:2048') || '{}'); } catch { return {}; } })();
@@ -84,9 +83,6 @@
     score += r.gained;
     best = Math.max(best, score);
     bestTile = Math.max(bestTile, top(tiles));
-    const mx = top(tiles);
-    if (mx >= 1024) recordFeat('g2048-feat-1024');
-    if (mx >= 2048) recordFeat('g2048-feat-2048');
     sfx(r.gained ? (top(tiles) > before && top(tiles) >= 128 ? 'gem' : 'bounce') : 'click');
     // merged pairs disappear once they have slid onto their target
     clearTimeout(cleanup);

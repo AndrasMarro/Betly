@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 // Prüfer-Kern mit gemocktem Client: Fixture ok, manipuliert, fehlender Tag, kein Replay, Tagesbrett.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -81,6 +82,33 @@ assert.deepEqual(filter, [['status', 'pending'], ['reason', null]], 'only pendin
   verdict = () => 'verified';
 }
 
+// replay feats & kills are forwarded to record_run_feats only when the replay verdict is ok
+{
+  const rpcCalls: { fn: string; a: any }[] = [];
+  const client: Client = {
+    from: ((t: string) => (t === 'boards'
+      ? { select: async () => ({ data: [{ id: 'tanks-rush', timed: false }], error: null }) }
+      : { select: () => ({ eq: () => ({ is: () => ({ order: () => ({ limit: async () => ({ data: [fakeRush, fakeReview, fakeBad], error: null }) }) }) }) }) })) as Client['from'],
+    rpc: async (fn, a) => { rpcCalls.push({ fn, a }); return { data: a.p_id === 'rev1' ? 'pending' : 'verified', error: null }; },
+  };
+  const featEngine: Engine = {
+    decode,
+    playReplay: (r) => ({ ok: true, score: r.board === 'tanks-rush' ? 1 : 20, feats: r.board === 'tanks-rush' ? ['tanks-feat-boss'] : [], kills: r.board === 'tanks-rush' ? 7 : 0 }),
+  };
+  const rushFx = { ...snake, replay: { ...snake.replay, board: 'tanks-rush' } };
+  const fakeRush = await run('rush1', rushFx, { score: 1 });
+  const fakeReview = await run('rev1', rushFx, { score: 1 });
+  const fakeBad = await run('bad1', rushFx, { score: 99 }); // score mismatch -> rejected!
+  await verifyAll(client, async () => featEngine, () => {});
+  assert.deepEqual(rpcCalls, [
+    { fn: 'verify_run', a: { p_id: 'rush1', p_ok: true, p_score: 1, p_reason: null } },
+    { fn: 'record_run_feats', a: { p_id: 'rush1', p_feats: ['tanks-feat-boss'], p_kills: 7 } },
+    { fn: 'verify_run', a: { p_id: 'rev1', p_ok: true, p_score: 1, p_reason: null } },
+    { fn: 'record_run_feats', a: { p_id: 'rev1', p_feats: ['tanks-feat-boss'], p_kills: 7 } },
+    { fn: 'verify_run', a: { p_id: 'bad1', p_ok: false, p_score: 1, p_reason: 'score' } },
+  ]);
+}
+
 // the real loader: the current version comes from the checkout, a tag that does not exist gives null
 const cur = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 const e = await loadEngine(cur);
@@ -89,7 +117,7 @@ assert.equal(await loadEngine('0.0.0-nope'), null);
 // real worktree path with a temporary local tag on HEAD
 {
   const { execFileSync } = await import('node:child_process');
-  const root = new URL('..', import.meta.url).pathname;
+  const root = fileURLToPath(new URL('..', import.meta.url));
   execFileSync('git', ['tag', 'v9.9.9', 'HEAD'], { cwd: root });
   try {
     const w = await loadEngine('9.9.9');

@@ -47,6 +47,8 @@ export function play(r: Replay): Result {
   if (r.ticks > MAX_TICKS) return fail('zu lang');
   const camp = r.board === 'tanks-campaign', rnd = rng(r.seed), ins = r.inputs;
   let t = 0, k = 0, lives = 3, cleared = 0, mission = camp ? 0 : 1, gone: number[] = [], waiting = false, w: World | null = null;
+  let kills = 0, bossCleared = false;
+  const drainKills = (world: World) => { for (const e of world.events.splice(0)) if (e === 'kill') kills++; };
   const cur: Input = { mx: 0, my: 0, aim: 0, fire: false, mine: false, alt: false };
   const T = tracker(r, () => {
     const o: number[] = [];
@@ -58,7 +60,11 @@ export function play(r: Replay): Result {
   const end = (): Result => {
     if (k < ins.length) return bad('Eingabe nach Ende');
     T.at(t, true);
-    return { score: cleared, ticks: t, hashes: T.hashes, ok: true };
+    return {
+      score: cleared, ticks: t, hashes: T.hashes, ok: true,
+      ...(kills > 0 ? { kills } : {}),
+      ...(bossCleared ? { feats: ['tanks-feat-boss'] } : {}),
+    };
   };
   /** Ende nach Sieg oder letztem Leben: der Lauf muss genau hier aufhören. */
   const over = () => (t === r.ticks ? end() : bad('Ticks nach Ende'));
@@ -98,8 +104,13 @@ export function play(r: Replay): Result {
       }
       if (k < ins.length && ins[k][0] < t) return bad('tick');
       step(w, DT, { a: i }, rnd); t++;
-      if (isCleared(w)) { cleared++; if (camp && bonusLife(cleared)) lives++; out = 'clear'; }
-      else if (wiped(w)) out = 'boom';
+      drainKills(w);
+      if (isCleared(w)) {
+        cleared++;
+        if (w.tanks.some((x) => x.team === 'e' && x.kind === 'boss')) bossCleared = true;
+        if (camp && bonusLife(cleared)) lives++;
+        out = 'clear';
+      } else if (wiped(w)) out = 'boom';
     }
     if (!out) return end(); // Lauf mitten im Spiel beendet
     // ---- Halten: ohne Eingaben, die Ticks zählen
@@ -108,6 +119,7 @@ export function play(r: Replay): Result {
       T.at(t);
       if (k < ins.length && ins[k][0] <= t) return bad('Eingabe im Halt');
       step(w, DT, {}, rnd); t++;
+      drainKills(w);
     }
     freezeWorld(w);
     if (out === 'boom') {

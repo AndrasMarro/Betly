@@ -36,13 +36,13 @@ export const ITEM_NAMES: Record<string, [string, string]> = {
   'title-architect': ['Baumeister', 'Block Architect'],
   'frame-silver': ['Silberrahmen', 'Silver frame'], 'frame-gold': ['Goldrahmen', 'Gold frame'], 'frame-neon': ['Neonrahmen', 'Neon frame'],
 };
-export const UNLOCK_TITLES: { id: string; game: string }[] = [
+export const UNLOCK_TITLES: { id: string; game: string; pending?: true }[] = [
   { id: 'title-eagle-eye', game: 'cups' }, { id: 'title-master-sketcher', game: 'doodle' },
   { id: 'title-bullseye', game: 'roulette' }, { id: 'title-card-counter', game: 'blackjack' },
-  { id: 'title-21-ace', game: 'blackjack' }, { id: 'title-reel-king', game: 'slots' },
-  { id: 'title-unbeatable', game: 'holdem' }, { id: 'title-poker-shark', game: 'holdem' },
+  { id: 'title-21-ace', game: 'blackjack', pending: true }, { id: 'title-reel-king', game: 'slots' },
+  { id: 'title-unbeatable', game: 'holdem' }, { id: 'title-poker-shark', game: 'holdem', pending: true },
   { id: 'title-punto-banco', game: 'baccarat' }, { id: 'title-straight-flush', game: 'threecard' },
-  { id: 'title-table-lord', game: 'jass' }, { id: 'title-match-maker', game: 'jass' },
+  { id: 'title-table-lord', game: 'jass' }, { id: 'title-match-maker', game: 'jass', pending: true },
   { id: 'title-long-shot', game: 'derby' }, { id: 'title-never-fool', game: 'durak' },
   { id: 'title-lotto-king', game: 'lotto' }, { id: 'title-orbit', game: 'rocket' },
   { id: 'title-prototype', game: 'cases' }, { id: 'title-mine-master', game: 'mines' },

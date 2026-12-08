@@ -12,7 +12,6 @@
   import RankNote from '../components/RankNote.svelte';
   import { startRun, submitRun, type Run, type Outcome } from '../lib/ranks.svelte';
   import { boardFor } from '../games/ranks';
-  import { recordFeat } from '../lib/achievements.svelte';
 
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
   type Saved = {
@@ -133,7 +132,6 @@
     phase = all ? 'won' : 'lost';
     if (mode === 'daily') finishDaily(all, silent);
     else {
-      if (all && n === 8) recordFeat('words-feat-octo');
       const coins = all && staked ? Math.round(staked * multFor(n, maxRows - rows.length) * 100) / 100 : 0;
       if (staked) settle(coins, coins, true);
       staked = 0;

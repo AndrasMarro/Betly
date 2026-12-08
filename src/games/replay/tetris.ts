@@ -13,7 +13,7 @@ export function play(r: Replay): Result {
   if (r.board !== 'tetris') return fail('board');
   const g = newGame(r.seed, 1), c = newCtl();
   const T = tracker(r, () => [g.score, g.lines, g.level, g.cur.x, g.cur.y, g.cur.r, g.board.reduce((a, b) => a + b, 0)]);
-  let k = 0;
+  let k = 0, quad = false;
   for (let t = 0; t < r.ticks; t++) {
     T.at(t);
     if (g.over) return fail('tot vor Ende', t, T.hashes);
@@ -25,9 +25,10 @@ export function play(r: Replay): Result {
     }
     if (k < r.inputs.length && r.inputs[k][0] < t) return fail('input', t, T.hashes);
     tick(g, c, ins);
+    if (g.cleared.length === 4) quad = true;
   }
   if (k !== r.inputs.length) return fail('Eingabe nach Ende', r.ticks, T.hashes);
   if (!g.over) return fail('nicht beendet', r.ticks, T.hashes);
   T.at(r.ticks, true);
-  return { score: g.score, ticks: r.ticks, hashes: T.hashes, ok: true };
+  return { score: g.score, ticks: r.ticks, hashes: T.hashes, ok: true, ...(quad ? { feats: ['tetris-feat-quad'] } : {}) };
 }

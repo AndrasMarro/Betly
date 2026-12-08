@@ -20,7 +20,6 @@
   import { sfx } from '../lib/sfx';
   import { drop, pop } from '../lib/motion';
   import { t, type Key } from '../lib/i18n';
-  import { recordFeat } from '../lib/achievements.svelte';
 
   let st = $state<BJ>(newTable(PRESETS.vegas));
   /** Cards slide out of the shoe (top right), spinning flat as they travel. */
@@ -253,9 +252,6 @@
       const back = Math.max(0, Math.round((net + taken) * 100) / 100); // all that comes back, insurance included
       const won = seats.reduce((a, s) => a + s.hands.reduce((x, h) => x + (h.payout ?? 0), 0), 0); // as before: hands only
       settle(back, won);
-      if (seats.some((s) => s.hands.some((h) => h.result === 'bj'))) recordFeat('blackjack-feat-natural');
-      if (seats.some((s) => s.hands.some((h) => h.doubled && (h.result === 'win' || h.result === 'bj')))) recordFeat('blackjack-feat-double');
-      if (seats.some((s) => s.hands.some((h) => h.cards.length >= 5 && (h.result === 'win' || h.result === 'push')))) recordFeat('blackjack-feat-charlie');
       sfx(seats.some((s) => s.hands.some((h) => h.result === 'bj')) ? 'big' : net > 0 ? 'win' : net < 0 ? 'lose' : 'stop');
     });
   });

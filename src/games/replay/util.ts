@@ -1,7 +1,7 @@
 // Gemeinsames für die play()-Module: Ergebnisform und Prüfwert-Hash. Rein, kein DOM.
 import type { Replay } from '../replay.ts';
 
-export type Result = { score: number; ticks: number; hashes: [number, number][]; ok: boolean; reason?: string };
+export type Result = { score: number; ticks: number; hashes: [number, number][]; ok: boolean; reason?: string; feats?: string[]; kills?: number };
 
 export const fail = (reason: string, ticks = 0, hashes: [number, number][] = []): Result => ({ score: 0, ticks, hashes, ok: false, reason });
 

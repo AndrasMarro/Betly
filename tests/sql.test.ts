@@ -1759,7 +1759,7 @@ async function best(db: PGlite, uid: string, score: number) {
 
 // ---------- 029 special achievements, unlock-only titles, avatars in ranks/trades, trade log ----------
 {
-  const db = await fresh(true);
+  const db = await fresh('030z');
   await db.exec(readFileSync(new URL('029_special_achievements_titles_profiles.sql', dir), 'utf8')); // repeat safe
   const call = (uid: string | null, sql: string, args: unknown[] = []) => as(db, uid, () => db.query(sql, args));
   const a = await user(db);
@@ -1939,6 +1939,106 @@ async function best(db: PGlite, uid: string, score: number) {
   await led(a, 'dice', Array.from({ length: 100 }, () => ['stake', -1] as [string, number]));
   const b3 = await bal(a);
   assert.equal((await claim(a, 'dice-rounds-2')).balance, b3 + 5000);
+}
+
+// ---------- 032 server-backed replay feats & abuse protection ----------
+{
+  const db = await fresh(true);
+  await db.exec(readFileSync(new URL('032_server_feats.sql', dir), 'utf8')); // repeat safe
+  const call = (uid: string | null, sql: string, args: unknown[] = []) => as(db, uid, () => db.query(sql, args));
+  const a = await user(db);
+  const b = await user(db);
+  const c = await user(db);
+  const mkRun = async (uid: string, board: string, score: number, status: 'open' | 'pending' | 'verified' | 'rejected' = 'pending', reason: string | null = null) =>
+    (await db.query<{ id: string }>(
+      `insert into public.runs (user_id, board, seed, version, finished_at, score, status, reason) values ($1, $2, 1, '3.31.0', $3, $4, $5, $6) returning id`,
+      [uid, board, status === 'open' ? null : new Date().toISOString(), status === 'open' ? null : score, status, reason],
+    )).rows[0].id;
+  type Ach = { id: string; goal: number; progress: number; done: boolean; claimed: boolean };
+  const myAch = async (uid: string) => (await call(uid, `select * from public.my_achievements()`)).rows as Ach[];
+  const byId = async (uid: string, id: string) => (await myAch(uid)).find((x) => x.id === id);
+
+  // Abuse 1: neither anon nor authenticated can call record_feat or record_run_feats
+  await assert.rejects(call(null, `select public.record_feat('blackjack-feat-natural')`), /permission denied/);
+  await assert.rejects(call(a, `select public.record_feat('crossy-feat-highway')`), /permission denied/);
+  const rCrossy = await mkRun(a, 'crossy', 40, 'pending');
+  await assert.rejects(call(null, `select public.record_run_feats($1, array['crossy-feat-highway'], 0)`, [rCrossy]), /permission denied/);
+  await assert.rejects(call(a, `select public.record_run_feats($1, array['crossy-feat-highway'], 0)`, [rCrossy]), /permission denied/);
+
+  // Abuse 2: client/P2P feats are disabled & hidden from my_achievements and unclaimable
+  assert.equal(await byId(a, 'blackjack-feat-natural'), undefined);
+  await assert.rejects(call(a, `select public.claim_achievement('blackjack-feat-natural')`), /notyet/);
+  assert.ok(await byId(a, 'crossy-feat-highway'));
+
+  // Abuse 3: open or rejected runs, or mismatched board/feat combinations, never unlock anything
+  const rOpen = await mkRun(a, 'tanks-rush', 1, 'open');
+  await call('service', `select public.record_run_feats($1, array['tanks-feat-boss'], 50)`, [rOpen]);
+  const rBad = await mkRun(a, 'crossy', 40, 'pending');
+  await call('service', `select public.verify_run($1, false, 40, 'replay')`, [rBad]);
+  await call('service', `select public.record_run_feats($1, array['crossy-feat-highway'], 0)`, [rBad]);
+  const rWrongGame = await mkRun(a, 'crossy', 40, 'pending');
+  await call('service', `select public.verify_run($1, true, 40, null)`, [rWrongGame]);
+  await call('service', `select public.record_run_feats($1, array['tetris-feat-quad', 'blackjack-feat-natural'], 99)`, [rWrongGame]);
+  assert.equal((await byId(a, 'crossy-feat-highway'))!.done, false);
+  assert.equal((await byId(a, 'tetris-feat-quad'))!.done, false);
+  assert.equal((await byId(a, 'tanks-feat-boss'))!.done, false);
+  assert.equal((await byId(a, 'tanks-feat-kills'))!.progress, 0);
+
+  // Normal case 1: verified crossy run unlocks crossy-feat-highway and claims once
+  await call('service', `select public.verify_run($1, true, 40, null)`, [rCrossy]);
+  await call('service', `select public.record_run_feats($1, array['crossy-feat-highway'], 0)`, [rCrossy]);
+  assert.equal((await byId(a, 'crossy-feat-highway'))!.done, true);
+  await call(a, `select public.claim_achievement('crossy-feat-highway')`);
+  await assert.rejects(call(a, `select public.claim_achievement('crossy-feat-highway')`), /claimed/);
+
+  // Normal case 2 + review outlier gating for tanks kills & boss
+  const rRush = await mkRun(a, 'tanks-rush', 1, 'pending');
+  assert.equal((await call('service', `select public.verify_run($1, true, 1, null) v`, [rRush])).rows[0].v, 'verified');
+  await call('service', `select public.record_run_feats($1, array['tanks-feat-boss'], 45)`, [rRush]);
+  assert.equal((await byId(a, 'tanks-feat-boss'))!.done, true);
+  assert.deepEqual([(await byId(a, 'tanks-feat-kills'))!.progress, (await byId(a, 'tanks-feat-kills'))!.goal, (await byId(a, 'tanks-feat-kills'))!.done], [45, 100, false]);
+
+  // Seed user b with low score on tanks-campaign (2) so user a's score 6 triggers 'review'
+  const rB = await mkRun(b, 'tanks-campaign', 2, 'pending');
+  await call('service', `select public.verify_run($1, true, 2, null)`, [rB]);
+  const rOutRej = await mkRun(a, 'tanks-campaign', 6, 'pending');
+  assert.equal((await call('service', `select public.verify_run($1, true, 6, null) v`, [rOutRej])).rows[0].v, 'pending');
+  await call('service', `select public.record_run_feats($1, array[]::text[], 60)`, [rOutRej]);
+  // While pending review, kills must NOT count!
+  assert.equal((await byId(a, 'tanks-feat-kills'))!.progress, 45);
+  // Abuse 4: rejected outlier clears kills/feats
+  assert.equal((await call('service', `select public.release_run($1, false) v`, [rOutRej])).rows[0].v, 'rejected');
+  assert.equal((await byId(a, 'tanks-feat-kills'))!.progress, 45);
+
+  // Release approved outlier -> cumulative kills hit 100 and claim succeeds!
+  const rOutOk = await mkRun(a, 'tanks-campaign', 6, 'pending');
+  assert.equal((await call('service', `select public.verify_run($1, true, 6, null) v`, [rOutOk])).rows[0].v, 'pending');
+  await call('service', `select public.record_run_feats($1, array[]::text[], 55)`, [rOutOk]);
+  assert.equal((await call('service', `select public.release_run($1, true) v`, [rOutOk])).rows[0].v, 'verified');
+  assert.deepEqual([(await byId(a, 'tanks-feat-kills'))!.progress, (await byId(a, 'tanks-feat-kills'))!.done], [100, true]);
+  await call(a, `select public.claim_achievement('tanks-feat-kills')`);
+
+  // Pending review with non-empty feats: staged on run until release_run(true), cleared on release_run(false)
+  const rCRevRej = await mkRun(c, 'crossy', 40, 'pending');
+  await call('service', `select public.verify_run($1, true, 40, null)`, [rCRevRej]);
+  const rARevRej = await mkRun(c, 'crossy', 100, 'pending'); // > 2 * 40 -> review
+  assert.equal((await call('service', `select public.verify_run($1, true, 100, null) v`, [rARevRej])).rows[0].v, 'pending');
+  await call('service', `select public.record_run_feats($1, array['crossy-feat-highway'], 0)`, [rARevRej]);
+  assert.equal((await byId(c, 'crossy-feat-highway'))!.done, false); // not unlocked before approval
+  assert.equal((await call('service', `select public.release_run($1, false) v`, [rARevRej])).rows[0].v, 'rejected');
+  assert.equal((await byId(c, 'crossy-feat-highway'))!.done, false);
+
+  const rARevOk = await mkRun(c, 'crossy', 100, 'pending'); // > 2 * 40 -> review
+  assert.equal((await call('service', `select public.verify_run($1, true, 100, null) v`, [rARevOk])).rows[0].v, 'pending');
+  await call('service', `select public.record_run_feats($1, array['crossy-feat-highway'], 0)`, [rARevOk]);
+  assert.equal((await byId(c, 'crossy-feat-highway'))!.done, false);
+  assert.equal((await call('service', `select public.release_run($1, true) v`, [rARevOk])).rows[0].v, 'verified');
+  assert.equal((await byId(c, 'crossy-feat-highway'))!.done, true);
+
+  // Retroactive tanks-feat-boss check from verified run/best_scores on user b (score >= 5 on tanks-campaign)
+  const rB2 = await mkRun(b, 'tanks-campaign', 5, 'verified');
+  await db.query(`insert into public.best_scores (board, period, user_id, score, run_id, achieved_at) values ('tanks-campaign', 'all', $1, 5, $2, now()) on conflict (board, period, user_id) do update set score = 5`, [b, rB2]);
+  assert.equal((await byId(b, 'tanks-feat-boss'))!.done, true);
 }
 
 console.log('sql checks passed');

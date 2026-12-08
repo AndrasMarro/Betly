@@ -16,7 +16,6 @@
   import { tr, type DLang, type TKey } from '../lib/durakText';
   import { sfx } from '../lib/sfx';
   import { pop } from '../lib/motion';
-  import { recordFeat } from '../lib/achievements.svelte';
 
   // ---------- language (this game alone also speaks Russian) ----------
   const LS = (k: string, v?: string) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch {} return null; };
@@ -36,7 +35,6 @@
   let g = $state<Durak | null>(null);
   let lastLoser = -1;
   let match = $state(0);
-  let tookAny = false;
   let staked = $state(0);
   let bubbles = $state<string[]>(Array(6).fill(''));
   let lastChange = performance.now();
@@ -113,7 +111,6 @@
     if (isGuest || bet > wallet.balance || bet < 1) return;
     stake(bet); staked = bet;
     match++;
-    tookAny = false;
     g = D.newGame(players, $state.snapshot(opts), lastLoser);
     bubbles = Array(6).fill('');
     lastChange = performance.now();
@@ -125,12 +122,8 @@
   }
   function doAct(p: number, a: Action) {
     if (!g) return false;
-    const was = g.log, tblN = g.table.length;
+    const was = g.log;
     if (!D.act(g, p, a)) return false;
-    if (a.t === 'take') {
-      if (p === me) tookAny = true;
-      else if (tblN >= 6) recordFeat('durak-feat-dump');
-    }
     lastChange = performance.now();
     sfx(a.t === 'take' ? 'stop' : 'card');
     if (a.t === 'take') say(p, t('sayTake'));
@@ -140,7 +133,6 @@
     return true;
   }
   function finish() {
-    if (g && g.loser !== -1 && g.loser !== me && !tookAny) recordFeat('durak-feat-clean');
     if (!g || !staked) return;
     const won = g.loser === -1 ? staked : g.loser === me ? 0 : Math.round(staked * D.payout(g.n) * 100) / 100;
     settle(won, won); // the stake already left the wallet at the start

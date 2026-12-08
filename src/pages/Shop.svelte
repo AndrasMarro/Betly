@@ -134,7 +134,7 @@
     <h2 class="subh">{L('Freischaltbare Titel (Erfolge)', 'Unlockable titles (Achievements)')}</h2>
     <p class="subp">{L('Diese Nametags können nicht gekauft werden — du schaltest sie über spezielle Erfolge frei.', 'These nametags cannot be bought — unlock them through special achievements.')}</p>
     <div class="grid">
-      {#each UNLOCK_TITLES as u, i (u.id)}
+      {#each UNLOCK_TITLES.filter((u) => !u.pending || owns(u.id)) as u, i (u.id)}
         {@const eq = cur.title === u.id}
         {@const have = owns(u.id)}
         {@const g = byId(u.game)}

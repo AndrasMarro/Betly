@@ -16,7 +16,7 @@ export function play(r: Replay): Result {
   const run = newRun(rng(r.seed));
   run.phase = 'play';
   const T = tracker(r, () => [run.score, run.row, Math.round(run.x * 1000), Math.round(run.cam * 1000), PHASES.indexOf(run.phase)]);
-  let k = 0, ended = false;
+  let k = 0, ended = false, coins = 0;
   for (let t = 0; t < r.ticks; t++) {
     T.at(t);
     if (ended) return fail('tot vor Ende', t, T.hashes);
@@ -27,10 +27,10 @@ export function play(r: Replay): Result {
       ins.push(d);
     }
     if (k < r.inputs.length && r.inputs[k][0] < t) return fail('input', t, T.hashes);
-    tick(run, ins, (e) => { if (e.k === 'end') ended = true; });
+    tick(run, ins, (e) => { if (e.k === 'end') ended = true; else if (e.k === 'coin') coins++; });
   }
   if (k !== r.inputs.length) return fail('Eingabe nach Ende', r.ticks, T.hashes);
   if (!ended) return fail('nicht beendet', r.ticks, T.hashes);
   T.at(r.ticks, true);
-  return { score: run.score, ticks: r.ticks, hashes: T.hashes, ok: true };
+  return { score: run.score, ticks: r.ticks, hashes: T.hashes, ok: true, ...(coins >= 15 ? { feats: ['crossy-feat-highway'] } : {}) };
 }

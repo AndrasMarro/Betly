@@ -8,14 +8,14 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { Replay } from '../src/games/replay.ts';
 import { dayKey } from '../src/games/ranks.ts';
 
-type Verdict = { ok: boolean; score: number; reason?: string };
+type Verdict = { ok: boolean; score: number; reason?: string; feats?: string[]; kills?: number };
 export type Engine = { decode(b: Uint8Array): Promise<Replay>; playReplay(r: Replay, day?: number): Verdict; dispose?(): void };
 export type Run = { id: string; board: string; seed: number | string; version: string; score: number | null; replay: string | null; started_at: string };
 /** The slice of supabase-js that is used (so tests can inject a fake). */
 export type Client = {
   from(t: 'runs'): { select(c: string): { eq(c: string, v: string): { is(c: string, v: null): { order(c: string): { limit(n: number): PromiseLike<{ data: Run[] | null; error: unknown }> } } } } };
   from(t: 'boards'): { select(c: string): PromiseLike<{ data: { id: string; timed: boolean }[] | null; error: unknown }> };
-  rpc(fn: 'verify_run', a: { p_id: string; p_ok: boolean; p_score: number | null; p_reason: string | null }): PromiseLike<{ data?: string | null; error: unknown }>;
+  rpc(fn: 'verify_run' | 'record_run_feats', a: { p_id: string; p_ok?: boolean; p_score?: number | null; p_reason?: string | null; p_feats?: string[]; p_kills?: number }): PromiseLike<{ data?: string | null; error: unknown }>;
 };
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -68,9 +68,13 @@ export async function verifyAll(client: Client, load: (version: string) => Promi
   const byVersion = new Map<string, Run[]>();
   for (const r of data ?? []) byVersion.set(r.version, [...(byVersion.get(r.version) ?? []), r]);
   const n = { verified: 0, rejected: 0, review: 0 };
-  const report = async (id: string, ok: boolean, score: number | null, reason: string | null) => {
+  const report = async (id: string, ok: boolean, score: number | null, reason: string | null, res?: Verdict) => {
     const { data: status, error } = await client.rpc('verify_run', { p_id: id, p_ok: ok, p_score: score, p_reason: reason });
     if (error) { log(`verify_run ${id}: ${JSON.stringify(error)}`); return; }
+    if (ok && res && ((res.feats?.length ?? 0) > 0 || (res.kills ?? 0) > 0)) {
+      const fr = await client.rpc('record_run_feats', { p_id: id, p_feats: res.feats ?? [], p_kills: res.kills ?? 0 });
+      if (fr.error) log(`record_run_feats ${id}: ${JSON.stringify(fr.error)}`);
+    }
     if (status === 'pending') { n.review++; log(`review ${id}`); return; } // outlier: waits for release_run
     if (ok) n.verified++; else { n.rejected++; log(`rejected ${id}: ${reason}`); }
   };
@@ -95,8 +99,8 @@ export async function verifyAll(client: Client, load: (version: string) => Promi
           if (timed.has(run.board)) { // run.score is the server time; the recording only has to be valid and not much longer than that
             if (!res.ok) await report(run.id, false, run.score, res.reason ?? 'replay');
             else if (res.score > (run.score ?? 0) + 5) await report(run.id, false, run.score, 'too_long');
-            else await report(run.id, true, run.score, null);
-          } else if (res.ok && res.score === run.score) await report(run.id, true, res.score, null);
+            else await report(run.id, true, run.score, null, res);
+          } else if (res.ok && res.score === run.score) await report(run.id, true, res.score, null, res);
           else await report(run.id, false, res.score, res.reason ?? 'score');
         } catch { await report(run.id, false, null, 'crash'); }
       }
