@@ -1,6 +1,7 @@
 <script lang="ts">
   // Leaderboard overview: one tile per board with this week's leader; a click opens the full list.
   import RankPanel from '../components/RankPanel.svelte';
+  import Tournament from '../components/Tournament.svelte';
   import { topScores, rankTick, type ScoreRow } from '../lib/ranks.svelte';
   import { boardName, fmtScore } from '../lib/rankLabels';
   import { BOARDS, type BoardId } from '../games/ranks';
@@ -30,6 +31,7 @@
   <p class="eyebrow">{L('Diese Woche', 'This week')}</p>
   <h1>{L('Ranglisten', 'Leaderboards')}</h1>
   <p class="sub">{L('Es zählen nur Runden mit Standard-Einstellungen. Gäste sind mit 👤 markiert.', 'Only rounds with standard settings count. Guests are marked with 👤.')}</p>
+  <Tournament />
   <div class="grid">
     {#each shown as b (b)}
       <button class="tile" onclick={() => pick(b)}>

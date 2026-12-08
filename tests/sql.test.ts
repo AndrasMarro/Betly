@@ -2041,4 +2041,91 @@ async function best(db: PGlite, uid: string, score: number) {
   assert.equal((await byId(b, 'tanks-feat-boss'))!.done, true);
 }
 
+// ---------- 033 weekly tournaments ----------
+{
+  const db = await fresh(true);
+  await db.exec(readFileSync(new URL('033_tournaments.sql', dir), 'utf8')); // repeat safe
+  const call = (uid: string | null, sql: string) => as(db, uid, () => db.query<Record<string, any>>(sql));
+  const bal = async (u: string) => Number((await db.query<{ balance: string }>(`select balance from public.wallets where user_id = $1`, [u])).rows[0].balance);
+  const join = (u: string | null) => call(u, `select public.join_tournament()`);
+  const [a, b, c, d] = [await user(db), await user(db), await user(db), await user(db)];
+
+  // guests, visitors and empty wallets stay out; the fee is taken once
+  await assert.rejects(join(await user(db, { anon: true })), /guest/);
+  await assert.rejects(join(null), /permission denied/);
+  const b0 = await bal(a);
+  await join(a);
+  await assert.rejects(join(a), /joined/);
+  assert.equal(await bal(a), b0 - 5000);
+  for (const u of [b, c, d]) await join(u);
+  await db.query(`update public.wallets set balance = 4999 where user_id = $1`, [await user(db)]);
+  await assert.rejects(join((await db.query<{ user_id: string }>(`select user_id from public.wallets where balance = 4999`)).rows[0].user_id), /funds/);
+  await assert.rejects(call(a, `select public.pay_tournaments()`), /permission denied/);
+  const st = (await call(a, `select public.tournament_state() s`)).rows[0].s;
+  assert.deepEqual([st.joined, st.entrants, Number(st.pot), st.top.length], [true, 4, 14000, 0]);
+
+  // nothing to pay while the week runs
+  assert.equal((await db.query<{ n: number }>(`select public.pay_tournaments() n`)).rows[0].n, 0);
+
+  // move the whole week 14 days back; runs: only verified ones started after joining count
+  const wk = (await db.query<{ w: string }>(`select public.week_key(now() - interval '14 days') w`)).rows[0].w;
+  await db.query(`update public.tournament_entries set week = $1, joined_at = now() - interval '14 days 1 minute'`, [wk]);
+  const board = (await db.query<{ b: string }>(`select public.tournament_board($1) b`, [wk])).rows[0].b;
+  const run = (u: string, score: number, status = 'verified', before = false) => db.query(
+    `insert into public.runs (user_id, board, seed, version, started_at, finished_at, score, status)
+     values ($1, $2, 1, 'x', now() - interval '14 days' - $5::interval, now() - interval '14 days', $3, $4)`,
+    [u, board, score, status, before ? '1 hour' : '0 seconds']);
+  await run(a, 50); await run(b, 40); await run(c, 30); await run(d, 20);
+  await run(d, 999, 'rejected'); await run(d, 998, 'verified', true);
+  const before = [await bal(a), await bal(b), await bal(c), await bal(d)];
+  assert.equal((await db.query<{ n: number }>(`select public.pay_tournaments() n`)).rows[0].n, 1);
+  const got = async () => [await bal(a) - before[0], await bal(b) - before[1], await bal(c) - before[2], await bal(d) - before[3]];
+  assert.deepEqual(await got(), [7000, 4200, 2800, 0]); // 70 % of 4 x 5000
+  assert.equal((await db.query<{ n: number }>(`select public.pay_tournaments() n`)).rows[0].n, 0);
+  assert.deepEqual(await got(), [7000, 4200, 2800, 0]);
+  const last = (await call(a, `select public.tournament_state() s`)).rows[0].s.last;
+  assert.deepEqual(last.winners.map((w: any) => Number(w.prize)), [7000, 4200, 2800]);
+
+  // alone: the fee comes back
+  const e = await user(db), e0 = await bal(e);
+  await join(e);
+  const wk2 = (await db.query<{ w: string }>(`select public.week_key(now() - interval '21 days') w`)).rows[0].w;
+  await db.query(`update public.tournament_entries set week = $1 where user_id = $2`, [wk2, e]);
+  assert.equal((await db.query<{ n: number }>(`select public.pay_tournaments() n`)).rows[0].n, 1);
+  assert.equal(await bal(e), e0);
+}
+{
+  const db = await fresh(true);
+  const enter = async () => { const u = await user(db); await as(db, u, () => db.query(`select public.join_tournament()`)); return u; };
+  const bal = async (u: string) => Number((await db.query<{ balance: string }>(`select balance from public.wallets where user_id = $1`, [u])).rows[0].balance);
+  const pay = async () => (await db.query<{ n: number }>(`select public.pay_tournaments() n`)).rows[0].n;
+  const move = async (days: number) => {
+    await db.query(`update public.tournament_entries set week = public.week_key(now() - $1 * interval '1 day'), joined_at = now() - $1 * interval '1 day' - interval '1 minute' where prize is null`, [days]);
+    return (await db.query<{ b: string }>(`select public.tournament_board(public.week_key(now() - $1 * interval '1 day')) b`, [days])).rows[0].b;
+  };
+  const run = (u: string, board: string, days: number, score: number, status = 'verified') => db.query(
+    `insert into public.runs (user_id, board, seed, version, started_at, finished_at, score, status)
+     values ($1, $2, 1, 'x', now() - $3 * interval '1 day', now() - $3 * interval '1 day', $4, $5)`, [u, board, days, score, status]);
+
+  // three entrants, two scored, one run still unverified: wait while the week is fresh
+  const [a, b, c] = [await enter(), await enter(), await enter()];
+  let board = await move(8);
+  await run(a, board, 8, 9); await run(b, board, 8, 7); await run(c, board, 8, 99, 'pending');
+  const before = [await bal(a), await bal(b), await bal(c)];
+  assert.equal(await pay(), 0);
+  // eight days after the week it pays anyway; two scorers split the whole pot 50 : 30
+  await db.query(`delete from public.runs`);
+  board = await move(21);
+  await run(a, board, 21, 9); await run(b, board, 21, 7); await run(c, board, 21, 99, 'pending');
+  assert.equal(await pay(), 1);
+  assert.deepEqual([await bal(a) - before[0], await bal(b) - before[1], await bal(c) - before[2]], [6562, 3937, 0]);
+
+  // nobody played: everybody gets the fee back
+  const [d, e] = [await enter(), await enter()];
+  await move(35);
+  const had = [await bal(d), await bal(e)];
+  assert.equal(await pay(), 1);
+  assert.deepEqual([await bal(d) - had[0], await bal(e) - had[1]], [5000, 5000]);
+}
+
 console.log('sql checks passed');
