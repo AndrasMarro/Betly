@@ -5,7 +5,7 @@ Auch für andere Agenten (Codex, Antigravity …): erst `CLAUDE.md` lesen (Regel
 Offene Punkte, die noch nicht umgesetzt sind. Nach jedem Auftrag werden sie als Vorschläge genannt; Erledigtes wird gestrichen.
 
 ## Offen
-- [ ] **[Andras]** Läufe sofort prüfen: auf github.com einen Fine-grained-Token nur für Betly mit «Actions: Read and write» erstellen und im Supabase SQL Editor `select vault.create_secret('<Token>', 'github_dispatch_token');` ausführen (nie ins Repo oder in den Chat). Danach einen Crossy- oder Snake-Lauf spielen und unter GitHub → Actions prüfen, dass «Verify runs» startet.
+- [ ] **[Andras]** Läufe sofort prüfen: In der Datenbank steht noch der Platzhalter statt des Tokens. Im Supabase SQL Editor `select vault.update_secret((select id from vault.secrets where name = 'github_dispatch_token'), 'PASTE_YOUR_TOKEN_HERE');` mit dem echten Token ausführen (nie ins Repo oder in den Chat). Danach einen Crossy- oder Snake-Lauf spielen und unter GitHub → Actions prüfen, dass «Verify runs» sofort startet.
 - [ ] **[Andras]** v3.35.0 angemeldet ansehen: Hold'em-Startauswahl, Versicherung mit J/N, Tagesbonus bei Wortjagd, Snake, Slot des Tages und Lotto.
 - [ ] **[Andras]** v3.34.0 angemeldet ansehen: Tauschfrage bei vollem Speicher (Erfolge, Tagesaufgaben), Aufgaben-Felder, Erfolgsliste im Spiel bis unten scrollen, Zerlegen-Übersicht im Arsenal, Tagesspiel-Bonus nach einem Gewinn (Migration 034 ist ausgeführt).
 - [ ] **[Andras]** Erfolg bei vollem Speicher abholen und Tagesaufgaben-Credits ansehen (Migration 031 ist ausgeführt).
