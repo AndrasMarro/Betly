@@ -5,6 +5,9 @@ Auch für andere Agenten (Codex, Antigravity …): erst `CLAUDE.md` lesen (Regel
 Offene Punkte, die noch nicht umgesetzt sind. Nach jedem Auftrag werden sie als Vorschläge genannt; Erledigtes wird gestrichen.
 
 ## Offen
+- [ ] **[Andras]** v3.34.0 angemeldet ansehen: Tauschfrage bei vollem Speicher (Erfolge, Tagesaufgaben), Aufgaben-Felder, Erfolgsliste im Spiel bis unten scrollen, Zerlegen-Übersicht im Arsenal, Tagesspiel-Bonus nach einem Gewinn (Migration 034 ist ausgeführt).
+- [ ] **[extern ok]** Texas Hold'em: beim Öffnen nicht sofort mit 1'000 am Tisch sitzen, sondern zuerst wählen, was und mit wie viel gespielt wird.
+- [ ] **[extern ok]** Blackjack Versicherung: für alle Hände auf einmal Ja/Nein und Tastenkürzel (z. B. N = Nein), damit man nicht zur Maus muss.
 - [ ] **[Andras]** Erfolg bei vollem Speicher abholen und Tagesaufgaben-Credits ansehen (Migration 031 ist ausgeführt).
 - [ ] **[extern ok, Plan zuerst]** Bank mit Zinsen (Spielgeld anlegen, Zins pro Tag, Obergrenze gegen Ausnutzen) und Börse mit Anleihen/Aktien in Betly – vorher Konzept in `docs/` und Ökonomie-Rechnung (economist), dann Migration + UI.
 - [ ] **[Andras]** Neue Kartensets (Serie 3 …): Motive, Raritäten, Packs; erstellt Andras selbst.

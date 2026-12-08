@@ -4,11 +4,12 @@
   import { account } from '../lib/account.svelte';
   import { supplies } from '../lib/market.svelte';
   import { collection } from '../lib/cards.svelte';
-  import { WEAPONS, WCASES, WODDS, WPITY, RCOLOR, RNAME, wvalue, armory, loadArmory, buyKey, openCase, disenchantWeapon, disenchantWeaponDupes, craftWeapon, type Weapon } from '../lib/weapons.svelte';
+  import { WEAPONS, WCASES, WODDS, WPITY, RCOLOR, RNAME, wvalue, armory, loadArmory, buyKey, openCase, disenchantWeapon, craftWeapon, type Weapon } from '../lib/weapons.svelte';
   import { sfx, reveal, sampler } from '../lib/sfx';
   import caseUrl from '../assets/case-open.mp3';
   import CardIcon from '../components/CardIcon.svelte';
   import CrateOpening from '../components/CrateOpening.svelte';
+  import WeaponDisenchantPanel from '../components/WeaponDisenchantPanel.svelte';
 
   let { page = 'armory' }: { page?: string } = $props();
   const slug = (g: Record<string, unknown>) => Object.fromEntries(Object.entries(g).map(([k, v]) => [k.split('/').pop()!.replace('.webp', ''), v as string]));
@@ -144,6 +145,7 @@
 
   // ---- arsenal (collection) ----
   let sel = $state<Weapon | null>(null);
+  let panel = $state(false);
   const dupes = $derived(WEAPONS.reduce((n, w) => n + Math.max(0, own(w.id) - 1), 0));
   const dupeDust = $derived(WEAPONS.reduce((n, w) => n + Math.max(0, own(w.id) - 1) * wvalue(w), 0));
   const have = $derived(WEAPONS.filter((w) => own(w.id) > 0).length);
@@ -229,7 +231,7 @@
       </div>
       <div class="side">
         <span class="cprice dust"><CardIcon name="shard" size={18} /> {dust}</span>
-        <button class="btn" disabled={busy || dupes === 0} onclick={() => confirm(L('Alle Waffen-Dubletten zerlegen? Von jeder bleibt eine.', 'Break down all weapon duplicates? One of each stays.')) && run(disenchantWeaponDupes)}>
+        <button class="btn" disabled={busy || dupes === 0} onclick={() => (panel = true)}>
           <CardIcon name="shard" size={16} /> {L(`Dubletten zerlegen (${dupes})`, `Break down duplicates (${dupes})`)}
           {#if dupes}<span class="cprice dust">+{dupeDust}</span>{/if}
         </button>
@@ -289,6 +291,8 @@
 {#if phase !== 'idle'}
   <CrateOpening id={box.id} color={box.color} show={phase === 'unlock'} onopened={() => lidWait?.()}>{@render stage()}</CrateOpening>
 {/if}
+
+{#if panel}<WeaponDisenchantPanel art={ART} onclose={() => (panel = false)} />{/if}
 
 {#if sel}
   {@const w = sel}

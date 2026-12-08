@@ -14,7 +14,8 @@
   import Avatar from './Avatar.svelte';
   import AvatarPicker from './AvatarPicker.svelte';
 
-  let credits: HTMLDialogElement, prefs: HTMLDialogElement, gate: HTMLDialogElement;
+  let credits: HTMLDialogElement, prefs: HTMLDialogElement, gate: HTMLDialogElement, question: HTMLDialogElement;
+  $effect(() => { if (ui.ask) { if (!question.open) question.showModal(); } else question.close(); });
   let draft = $state('');
   let now = $state(Date.now());
   $effect(() => { if (!ui.account) editing = false; });
@@ -252,6 +253,19 @@
   </div>
 </dialog>
 
+<dialog bind:this={question} class="question" oncancel={(e) => { e.preventDefault(); ui.ask?.done(false); }}>
+  {#if ui.ask}
+    <div class="dlg">
+      <h2>{ui.ask.title}</h2>
+      <p class="muted">{ui.ask.text}</p>
+      <div class="nbtn">
+        <button class="btn primary" onclick={() => ui.ask?.done(true)}>{ui.ask.yes}</button>
+        <button class="btn ghost" onclick={() => ui.ask?.done(false)}>{ui.ask.no}</button>
+      </div>
+    </div>
+  {/if}
+</dialog>
+
 <dialog bind:this={gate} oncancel={(e) => { e.preventDefault(); if (!ui.welcome) ui.nameAsk?.(false); }}>
   <form class="dlg" onsubmit={confirmName}>
     {#if ui.welcome}
@@ -284,6 +298,7 @@
 </dialog>
 
 <style>
+  .question { width: min(420px, 94vw); }
   .vol { display: grid; grid-template-columns: 1fr minmax(120px, 1.4fr) 30px; align-items: center; gap: 10px; font-size: 0.85rem; color: var(--muted); padding-left: 12px; }
   .vol input { accent-color: var(--accent); width: 100%; }
   .vol b { font-weight: 500; font-size: 0.78rem; text-align: right; }

@@ -157,6 +157,7 @@ function payOut(net: number, localCut: number) {
   op(async () => {
     const r = row(await rpc('pay', { p_game: g, p_amt: amt }));
     const cut = round2(amt - Number(r.paid));
+    if (Number(r.bonus) > 0) say(L(`Tagesspiel-Bonus: +${fmt(Number(r.bonus))}`, `Daily game bonus: +${fmt(Number(r.bonus))}`));
     if (cut - localCut > 0.005) say(L(`Gewinnfenster der Stunde erreicht: ${fmt(cut)} nicht ausgezahlt.`, `Hourly win window reached: ${fmt(cut)} not paid.`));
     return Number(r.balance);
   });
@@ -237,7 +238,10 @@ export const fmt = (n: number, full = false) => {
   return nf(Math.trunc((n / div) * 100) / 100, 2) + suf;
 };
 
-export const ui = $state({ search: false, credits: false, settings: false, account: false, signedIn: false, friendUid: null as string | null, tradeTo: null as string | null, nameAsk: null as null | ((ok: boolean) => void), welcome: false, capped: null as null | { amt: number; id: number } });
+export const ui = $state({ search: false, credits: false, settings: false, account: false, signedIn: false, friendUid: null as string | null, tradeTo: null as string | null, nameAsk: null as null | ((ok: boolean) => void), welcome: false, capped: null as null | { amt: number; id: number }, ask: null as null | { title: string; text: string; yes: string; no: string; done: (ok: boolean) => void } });
+/** In-app yes/no question (rendered by Dialogs.svelte). A second question answers the first with no. */
+export const ask = (q: { title: string; text: string; yes: string; no: string }) =>
+  new Promise<boolean>((resolve) => { ui.ask?.done(false); ui.ask = { ...q, done: (ok) => { ui.ask = null; resolve(ok); } }; });
 
 let pending: Promise<boolean> | null = null;
 /** Show the name dialog. welcome = first screen of a session (cannot be cancelled). Concurrent calls share one dialog. */

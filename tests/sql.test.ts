@@ -11,8 +11,11 @@ async function fresh(all: boolean | string = false): Promise<PGlite> {
   const db = new PGlite();
   await db.exec(readFileSync(new URL('./sql/auth-stub.sql', import.meta.url), 'utf8'));
   for (const f of readdirSync(dir).filter((n) => n.endsWith('.sql') && (typeof all === 'string' ? n <= all : (all || n < '005'))).sort()) await db.exec(readFileSync(new URL(f, dir), 'utf8'));
+  await noDaily(db);
   return db;
 }
+/** The daily game bonus (034) depends on the calendar day: the older blocks run without daily games, the 034 block loads 034 again. */
+const noDaily = (db: PGlite) => db.exec(`create or replace function public.daily_games(d int) returns text[] language sql immutable security definer set search_path = '' as $$ select '{}'::text[] $$`);
 /** Run `fn` as a signed-in user (uid), as a visitor without login (null) or as the service role ('service'). Role and claim are reset afterwards. */
 async function as<T>(db: PGlite, uid: string | null | 'service', fn: () => Promise<T>): Promise<T> {
   await db.query(`select set_config('request.jwt.claim.sub', $1, false)`, [uid && uid !== 'service' ? uid : '']);
@@ -520,8 +523,12 @@ async function best(db: PGlite, uid: string, score: number) {
   // start: 10 000 and the ledger adds up
   assert.equal(await bal(a), 10000);
   assert.equal(await sum(a), 10000);
+  await db.exec(`drop function public.pay(text, numeric)`); // 034 widened its return type
   await db.exec(readFileSync(new URL('007_wallet.sql', dir), 'utf8')); // running it twice changes nothing
   await db.exec(readFileSync(new URL('031_claim_overflow_quests_lotto.sql', dir), 'utf8')); // re-running an old migration must not undo 031 here
+  await db.exec(`drop function public.pay(text, numeric)`);
+  await db.exec(readFileSync(new URL('034_quest_exchange_daily_bonus.sql', dir), 'utf8'));
+  await noDaily(db);
   assert.equal(await sum(a), 10000);
   assert.deepEqual((await call(a, `select balance, imported from public.my_wallet()`)).rows, [{ balance: '10000.00', imported: false }]);
   // nobody without a login, no direct access to the tables
@@ -541,7 +548,7 @@ async function best(db: PGlite, uid: string, score: number) {
   await assert.rejects(call(a, `select * from public.pay('roulette', 3601)`), /payout/);
   await assert.rejects(call(a, `select * from public.pay('roulette', -1)`), /amount/);
   await assert.rejects(call(a, `select * from public.pay('slots', 1)`), /round/);
-  assert.deepEqual((await call(a, `select * from public.pay('roulette', 3600)`)).rows, [{ paid: '3600.00', balance: '13500.00' }]);
+  assert.deepEqual((await call(a, `select * from public.pay('roulette', 3600)`)).rows, [{ paid: '3600.00', balance: '13500.00', bonus: '0' }]);
   await assert.rejects(call(a, `select * from public.pay('roulette', 1)`), /payout/);
   assert.equal(await sum(a), await bal(a));
   // skill pays without a stake up to free_max, then the hourly window (6000 net) clamps
@@ -2126,6 +2133,68 @@ async function best(db: PGlite, uid: string, score: number) {
   const had = [await bal(d), await bal(e)];
   assert.equal(await pay(), 1);
   assert.deepEqual([await bal(d) - had[0], await bal(e) - had[1]], [5000, 5000]);
+}
+
+// ---------- 034 quest exchange and daily game bonus ----------
+{
+  const { dailyGame, dailyClassic } = await import('../src/lib/daily.ts');
+  const db = await fresh(true);
+  await db.exec(readFileSync(new URL('034_quest_exchange_daily_bonus.sql', dir), 'utf8')); // repeat safe
+  // the server picks the same two games as the client
+  for (let i = 0; i < 800; i++) {
+    const d = new Date(Date.UTC(2026, 0, 1 + i)), n = d.getUTCFullYear() * 10000 + (d.getUTCMonth() + 1) * 100 + d.getUTCDate();
+    const got = (await db.query<{ g: string[] }>(`select public.daily_games($1) g`, [n])).rows[0].g;
+    assert.deepEqual(got, [dailyGame(n), dailyClassic(n)], String(n));
+  }
+  const call = (uid: string, sql: string, args: unknown[] = []) => as(db, uid, () => db.query<Record<string, any>>(sql, args));
+  const bal = async (u: string) => Number((await db.query<{ balance: string }>(`select balance from public.wallets where user_id = $1`, [u])).rows[0].balance);
+  const today = (await db.query<{ g: string[] }>(`select public.daily_games(replace(public.day_key(), '-', '')::int) g`)).rows[0].g;
+  const [arcade, classic] = today;
+  const other = ['roulette', 'blackjack', 'slots'].find((x) => x !== classic)!;
+  const u = await user(db);
+  const play = async (game: string, stake: number, win: number) => {
+    await call(u, `select public.bet($1, $2)`, [game, stake]);
+    return Number((await call(u, `select * from public.pay($1, $2)`, [game, win])).rows[0].bonus);
+  };
+  assert.equal(await play(other, 100, 200), 0);          // not a daily game
+  assert.equal(await play(classic, 1000, 1000), 0);      // money back is no profit
+  const b0 = await bal(u);
+  assert.equal(await play(classic, 1000, 2000), 80);     // 8 % of 1 000 net
+  assert.equal(await bal(u), b0 + 1000 + 80);
+  assert.equal(await play(classic, 1000, 0), 0);         // lose it ...
+  assert.equal(await play(classic, 1000, 2000), 0);      // ... and win it back: nothing twice
+  await db.query(`insert into public.ledger (user_id, delta, reason, game) values ($1, 2400, 'reward', $2)`, [u, arcade]);
+  assert.equal(await play(classic, 1000, 2000), 20);     // 2 500 per day over both games
+  assert.equal(await play(classic, 1000, 2000), 0);
+
+  // over midnight: yesterday's buy-in cashed out unchanged today is no profit, also in later rounds of the day
+  {
+    const v = await user(db);
+    const bonus = async (win: number) => Number((await call(v, `select * from public.pay($1, $2)`, [classic, win])).rows[0].bonus);
+    await call(v, `select public.bet($1, 3000)`, [classic]).catch(async () => { await db.query(`update public.wallets set balance = 100000 where user_id = $1`, [v]); await call(v, `select public.bet($1, 3000)`, [classic]); });
+    await db.query(`update public.ledger set created_at = created_at - interval '1 day' where user_id = $1 and reason = 'stake'`, [v]);
+    assert.equal(await bonus(3000), 0);
+    await db.query(`update public.rounds set status = 'closed' where user_id = $1`, [v]);
+    await call(v, `select public.bet($1, 100)`, [classic]);
+    assert.equal(await bonus(200), 8);
+  }
+
+  // full storage: the quest pays 2 500 credits instead of the energy or token
+  const q = await user(db);
+  const first = (await db.query<{ quest: string }>(`select quest from public.quests_for(public.card_day()) order by ord`)).rows;
+  const idx = first.findIndex((x) => ['pack', 'bonus3', 'stake5k', 'win2k'].includes(x.quest)), quest = first[idx].quest;
+  if (quest === 'pack') await db.query(`insert into public.pack_opens (user_id, pack, cards) values ($1, 'basis', '{}')`, [q]);
+  if (quest === 'bonus3') for (let i = 0; i < 3; i++) await db.query(`insert into public.ledger (user_id, delta, reason) values ($1, 1, 'bonus')`, [q]);
+  if (quest === 'stake5k') await db.query(`insert into public.ledger (user_id, delta, reason, game) values ($1, -5000, 'stake', 'lotto')`, [q]);
+  if (quest === 'win2k') await db.query(`insert into public.ledger (user_id, delta, reason, game) values ($1, 2000, 'payout', 'lotto')`, [q]);
+  await call(q, `select * from public.my_supplies()`);
+  await db.query(`update public.dust set energy = 3, tokens = 3 where user_id = $1`, [q]);
+  const credits = (await db.query<{ c: number }>(`select public.quest_credits($1) c`, [quest])).rows[0].c;
+  const had = await bal(q);
+  const r = (await call(q, `select * from public.claim_quest($1)`, [quest])).rows[0];
+  assert.deepEqual([r.energy, r.tokens], [3, 3]);
+  assert.equal(await bal(q), had + credits + 2500);
+  await assert.rejects(call(q, `select * from public.claim_quest($1)`, [quest]), /claimed/);
 }
 
 console.log('sql checks passed');

@@ -8,6 +8,9 @@
   import AchievementRow from '../components/AchievementRow.svelte';
   import PackOpening from '../components/PackOpening.svelte';
   import TankIcon from '../components/TankIcon.svelte';
+  import { supplies, loadSupplies } from '../lib/market.svelte';
+  import { take } from '../lib/overflow';
+  import { askExchange } from '../lib/exchange.svelte';
 
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
   let filter = $state<'all' | 'claim' | 'open'>('all');
@@ -22,7 +25,14 @@
   async function claimAll() {
     if (claiming) return;
     claiming = true; fails = [];
-    for (const a of achievements.list.filter((x) => x.done && !x.claimed)) {
+    let list = achievements.list.filter((x) => x.done && !x.claimed);
+    await loadSupplies();
+    if (supplies.v) {
+      const stock = { ...supplies.v }, all = { energy: 0, tokens: 0 };
+      const fits = list.filter((a) => { const o = take(stock, a); all.energy += o.energy; all.tokens += o.tokens; return !o.energy && !o.tokens; });
+      if ((all.energy || all.tokens) && !(await askExchange(all, L('Nur abholen, was passt', 'Only claim what fits')))) list = fits;
+    }
+    for (const a of list) {
       if (!alive) break;
       const err = await claimAchievement(a.id);
       if (!alive) break;
@@ -62,7 +72,7 @@
       <b class="mono">{done} / {total}</b><small>{L('erledigt', 'done')}</small>
       <div class="bar" aria-hidden="true"><i style:transform="scaleX({done / total})"></i></div>
     </div>
-    {#if claimable()}<button class="btn primary" disabled={claiming} onclick={claimAll}>{claiming ? L('Hole ab …', 'Claiming …') : L(`Alle abholen (${claimable()})`, `Claim all (${claimable()})`)}</button>{/if}
+    {#if filter === 'claim' && claimable()}<button class="btn primary" disabled={claiming} onclick={claimAll}>{claiming ? L('Hole ab …', 'Claiming …') : L(`Alle abholen (${claimable()})`, `Claim all (${claimable()})`)}</button>{/if}
     <div class="seg" role="group" aria-label={L('Filter', 'Filter')}>
       {#each [['all', 'Alle', 'All'], ['claim', 'Abholbar', 'Claimable'], ['open', 'Offen', 'Open']] as [id, de, en]}
         <button class:on={filter === id} aria-pressed={filter === id} onclick={() => (filter = id as typeof filter)}>{L(de, en)}{#if id === 'claim' && claimable()}<span class="mk">{claimable()}</span>{/if}</button>

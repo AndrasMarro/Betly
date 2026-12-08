@@ -73,11 +73,6 @@ export async function disenchantWeapon(id: string, n = 1) {
   const r = await rpc('weapon_disenchant', { p_weapon: id, p_n: n });
   collection.dust = r.dust; armory.qty[id] = r.qty; loadSupplies();
 }
-export async function disenchantWeaponDupes() {
-  collection.dust = (await rpc('weapon_disenchant_dupes')).dust;
-  for (const k in armory.qty) armory.qty[k] = Math.min(1, armory.qty[k]);
-  loadSupplies();
-}
 export async function craftWeapon(id: string) {
   const r = await rpc('weapon_craft', { p_weapon: id });
   collection.dust = r.dust; armory.qty[id] = r.qty; loadSupplies();

@@ -3,7 +3,9 @@
   import { onDestroy } from 'svelte';
   import { settings } from '../lib/state.svelte';
   import { account } from '../lib/account.svelte';
-  import { quests, loadQuests, claimQuest } from '../lib/market.svelte';
+  import { quests, loadQuests, claimQuest, supplies, loadSupplies } from '../lib/market.svelte';
+  import { take } from '../lib/overflow';
+  import { askExchange } from '../lib/exchange.svelte';
 
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
   let alive = true;
@@ -29,6 +31,10 @@
   async function claim(id: string) {
     if (qbusy) return;
     qbusy = true;
+    await loadSupplies();
+    const kind = quests.list.find((x) => x.quest === id)?.reward === 'energy' ? 'energy' : 'tokens';
+    const over = supplies.v ? take({ ...supplies.v }, { reward_kind: kind, reward: 1 }) : { energy: 0, tokens: 0 };
+    if ((over.energy || over.tokens) && !(await askExchange(over))) { if (alive) qbusy = false; return; }
     try { await claimQuest(id); } catch { /* message already shown */ }
     if (alive) qbusy = false;
   }
@@ -51,7 +57,10 @@
           <span class="qn">{QT[q.quest] ? L(QT[q.quest][0], QT[q.quest][1]) : q.quest}</span>
           <span class="qb"><span class="bar" role="progressbar" aria-valuemin="0" aria-valuemax={q.goal} aria-valuenow={pr}><i style:width="{pr / q.goal * 100}%"></i></span><small class="mono">{pr}/{q.goal}</small></span>
         </div>
-        <span class="rw {q.reward === 'energy' ? 're' : 'rt'}"><CardIcon name={q.reward === 'energy' ? 'energy' : 'token'} size={14} />+1{#if q.credits} · +{q.credits.toLocaleString('de-CH')}{/if}</span>
+        <span class="rws">
+          <span class="rw {q.reward === 'energy' ? 're' : 'rt'}" title={q.reward === 'energy' ? L('Energie', 'Energy') : L('Tauschmarke', 'Trade token')}><CardIcon name={q.reward === 'energy' ? 'energy' : 'token'} size={14} />+1</span>
+          {#if q.credits}<span class="rw rc" title="Credits"><CardIcon name="credits" size={14} />+{q.credits.toLocaleString('de-CH')}</span>{/if}
+        </span>
         <button class="btn" onclick={() => claim(q.quest)} disabled={qbusy || q.claimed || q.progress < q.goal}>{q.claimed ? L('Abgeholt', 'Claimed') : L('Abholen', 'Claim')}</button>
       </div>
     {/each}
@@ -113,7 +122,8 @@
   .bar i { display: block; height: 100%; background: var(--accent); border-radius: inherit; }
   .q.ready .bar i, .q.fin .bar i { background: #34c77b; }
   .rw { display: inline-flex; align-items: center; gap: 3px; padding: 3px 8px; border-radius: 999px; font: 700 .76rem/1 'Geist Mono Variable', monospace; color: var(--c); background: color-mix(in srgb, var(--c) 16%, transparent); border: 1px solid color-mix(in srgb, var(--c) 35%, transparent); }
-  .re { --c: var(--c-e); } .rt { --c: var(--c-t); }
+  .re { --c: var(--c-e); } .rt { --c: var(--c-t); } .rc { --c: var(--text); }
+  .rws { display: grid; gap: 4px; justify-items: end; }
   .q .btn { padding: 6px 12px; font-size: .82rem; }
   .guide { display: inline-flex; align-items: center; gap: 6px; margin-top: 12px; font-size: .8rem; color: var(--muted); text-decoration: none; }
   @media (hover: hover) { .guide:hover { color: var(--text); } .qbtn:hover { border-color: var(--accent); } }

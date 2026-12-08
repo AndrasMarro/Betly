@@ -30,7 +30,7 @@
     if (!btn || !pop) return;
     const r = btn.getBoundingClientRect(), h = pop.offsetHeight, w = pop.offsetWidth;
     const below = innerHeight - r.bottom - 12 >= h || r.top < h + 12;
-    pop.style.top = Math.max(8, below ? r.bottom + 6 : r.top - h - 6) + 'px';
+    pop.style.top = Math.max(8, Math.min(innerHeight - h - 8, below ? r.bottom + 6 : r.top - h - 6)) + 'px';
     pop.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.right - w)) + 'px';
     pop.style.transformOrigin = `${below ? 'top' : 'bottom'} right`;
   }
@@ -50,8 +50,8 @@
 <style>
   .ga { gap: 6px; }
   .ga.hot { border-color: var(--accent); color: var(--accent); }
-  [popover] { inset: auto; margin: 0; top: 0; left: 0; width: min(480px, calc(100vw - 16px)); max-height: calc(100vh - 24px); overflow: hidden auto; padding: 12px; border: 1px solid var(--line-2); border-radius: 16px; background: var(--surface); color: var(--text); box-shadow: 0 20px 44px -12px rgba(0, 0, 0, .65); }
-  [popover]:popover-open { display: grid; gap: 10px; animation: ga .22s var(--ease-snap) both; }
+  [popover] { inset: auto; margin: 0; top: 0; left: 0; width: min(480px, calc(100vw - 16px)); max-height: calc(100dvh - 24px); overflow: hidden auto; padding: 12px; border: 1px solid var(--line-2); border-radius: 16px; background: var(--surface); color: var(--text); box-shadow: 0 20px 44px -12px rgba(0, 0, 0, .65); }
+  [popover]:popover-open { display: grid; align-content: start; gap: 10px; animation: ga .22s var(--ease-snap) both; }
   @keyframes ga { from { opacity: 0; transform: scale(.96) translateY(-4px); } }
   h3 { margin: 0; font-size: 1rem; }
   .list { display: grid; gap: 8px; }

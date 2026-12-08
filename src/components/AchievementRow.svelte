@@ -4,6 +4,9 @@
   import { itemName } from '../lib/shop.svelte';
   import { say } from '../lib/ranks.svelte';
   import CardIcon from './CardIcon.svelte';
+  import { supplies, loadSupplies } from '../lib/market.svelte';
+  import { take } from '../lib/overflow';
+  import { askExchange } from '../lib/exchange.svelte';
   import PackOpening from './PackOpening.svelte';
 
   let { a }: { a: Achievement } = $props();
@@ -16,6 +19,9 @@
   async function claim(e: MouseEvent) {
     (e.currentTarget as HTMLElement).closest<HTMLElement>('[popover]')?.hidePopover();
     busy = true;
+    await loadSupplies();
+    const over = supplies.v ? take({ ...supplies.v }, a) : { energy: 0, tokens: 0 };
+    if ((over.energy || over.tokens) && !(await askExchange(over))) { busy = false; return; }
     const had = a.hidden_card;
     const err = await claimAchievement(a.id);
     busy = false;
