@@ -6,6 +6,7 @@ Offene Punkte, die noch nicht umgesetzt sind. Nach jedem Auftrag werden sie als 
 
 ## Offen
 - [ ] **[Andras]** Neues Quartett-Duell angemeldet spielen: Decks bauen, Kampagne, erschöpfte Karten, Belohnungen und Boss-Pack, Schwierigkeit (nur simuliert abgestimmt), neue Tresor-Navigation. Danach Stufe 2: Duell gegen Freunde mit Einsatz.
+- [ ] **[extern ok]** Freundes-Duell fertigstellen (v3.38.0): `040_friend_duel.sql` samt Tests liegt lokal und ist grün, noch nicht committet und nicht ausgeführt; die Oberfläche (`FriendDuel.svelte`, Umschalter in `Duel.svelte`) wurde mitten im Bau abgebrochen.
 - [ ] **[Andras]** Pappkameraden Endlos anspielen: Schwierigkeit, Erfolgsziele (10 und 25 Räume), Koop, 3D-Ansicht; der Lauf soll in der Rangliste erscheinen.
 - [ ] **[Andras: Entscheid]** Kartenset Serie 3 (`docs/konzept-kartenset-3.md`): Bleiglas oder Risodruck, 42 Karten, und auf welchem Rechner mit welcher Grafikkarte erzeugt wird (der Windows-Rechner hat nur integrierte AMD-Grafik).
 - [ ] **[Andras]** Läufe sofort prüfen (Token hinterlegt, Start aus der Datenbank geprüft): einmal Crossy oder Snake spielen und schauen, dass der Lauf nach etwa einer Minute bestätigt ist. Läuft der Token ab, ihn mit `vault.update_secret` ersetzen.
@@ -26,6 +27,4 @@ Offene Punkte, die noch nicht umgesetzt sind. Nach jedem Auftrag werden sie als 
 - [ ] **[Andras]** Waffen-Kisten (`Armory` / `CrateOpening`): neuen dunklen Hintergrund und flüssigere Canvas-Deckelanimation im Browser testen; für `arsenal` und `prototype` zusätzlich `scripts/blender/crates.py` (+ `crate_strip.py`) in Blender neu rendern (`ONLY = {'arsenal', 'prototype'}`), damit der alte weisse Boden/Schatten verschwindet wie bei der Feldkiste.
 - [ ] **[Andras]** Arcade-Kisten (`Cases`): Lichtstrahlen ab Rarität 2, Schnell-Modus und reduzierte Bewegung noch nicht im Browser gesehen.
 - [ ] **[Andras]** Crossy-Vollbild im echten Browser-Vollbild und auf dem Handy ansehen (nur simuliert geprüft).
-- [ ] **[extern ok]** Typprüfung: drei Fehler in `JassSteps.svelte`, `PokerSteps.svelte`, `DrawSteps.svelte` (Snippet-Typ bei `scene`). Vermutlich weil `svelte-check` nicht im Projekt installiert ist und `npx` eigene Typen mitbringt; lokal installieren scheiterte an der TypeScript-Version.
-- [ ] **[extern ok]** Kopfzeile auf schmalen Handys (375 px) ist 12 px zu breit, das Zahnrad ist angeschnitten.
 - [ ] **[Andras]** Auf der Ranglisten-Seite am Wochenturnier teilnehmen und prüfen, Migration 033 ist ausgeführt (Anmeldung, Wertung, Auszahlung am Dienstag).

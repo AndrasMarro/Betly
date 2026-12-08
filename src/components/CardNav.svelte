@@ -110,7 +110,7 @@
   @media (hover: hover) { .tabs a:not(.on):hover, .seg a:not(.on):hover, .sub a:not(.on):hover { color: var(--text); } }
   @media (max-width: 760px) { .tabs a { padding: 10px 11px 12px; gap: 6px; } .seg, .aux { margin-top: 6px; } .tabs { order: 1; flex-basis: 100%; } .sub { order: 2; } }
   @media (max-width: 520px) {
-    .full { display: none; } .short { display: inline; font-size: .85rem; } .tabs a { padding: 9px 10px 11px; }
+    .full { display: none; } .short { display: inline; font-size: .85rem; } .tabs a { padding: 9px 10px 11px; } .tabs a :global(svg) { display: none; }
   }
   @media (prefers-reduced-motion: reduce) { .tabs:global([data-ready]) .ind { transition: none; } .tabs a, .seg a { transition: none; } }
 </style>

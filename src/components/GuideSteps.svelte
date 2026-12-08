@@ -2,7 +2,8 @@
   // Step-by-step guide: a little felt stage with a looping card animation, a heading and a short text per step.
   // Scenes use the shared animation classes below (.fly, .cover, .out, .glow, .rise, .take, .pop) with --d as delay.
   import type { Snippet } from 'svelte';
-  export type Step = { h: string; p: string; scene: Snippet };
+  // `() => any` statt Snippet: svelte-check bringt eigene Svelte-Typen mit, zwei Snippet-Typen passen nie zusammen
+  export type Step = { h: string; p: string; scene: () => any };
   let { steps, lang = 'de', ondone }: { steps: Step[]; lang?: string; ondone?: () => void } = $props();
   const L = (de: string, en: string) => (lang === 'de' ? de : en);
   let i = $state(0);
@@ -11,7 +12,7 @@
 
 <div class="steps">
   <nav class="dots">{#each steps as s, k}<button class:on={k === i} onclick={() => (i = k)} aria-label={s.h}></button>{/each}</nav>
-  {#key i}<div class="gscene">{@render S.scene()}</div>{/key}
+  {#key i}<div class="gscene">{@render (S.scene as Snippet)()}</div>{/key}
   <h3>{i + 1}. {S.h}</h3>
   <p class="txt">{S.p}</p>
   <div class="nav">

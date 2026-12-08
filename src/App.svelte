@@ -136,7 +136,7 @@
 {#if note.msg}<div class="toast" role="status" aria-live="polite" transition:fade>{note.msg}</div>{/if}
 {#if capMsg}<div class="toast" role="status" aria-live="polite" transition:fade>{capMsg}</div>{/if}
 
-<nav class="nav">
+<nav class="nav" class:rich={wallet.balance >= 1_000_000}>
   <div class="wrap row">
     <a class="logo" href="#/" aria-label="Betly">
       <span class="mark" aria-hidden="true"></span>Betly
@@ -286,5 +286,8 @@
   @media (max-width: 420px) {
     .tools .music { display: none; }
     .tools { gap: 4px; }
+    .balance { gap: 8px; padding-left: 12px; }
+    .balance :global(.chip) { display: none; }
+    .rich .row .logo { font-size: 0; gap: 0; } /* Millionen brauchen den Platz */
   }
 </style>
