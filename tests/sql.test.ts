@@ -2298,4 +2298,87 @@ async function best(db: PGlite, uid: string, score: number) {
   assert.equal((await finish(db, b, fast.id, 30)).reason, 'too_fast');
 }
 
+// ---------- 039 card duel ----------
+{
+  const { CARD_SET_1, CARD_ACH } = await import('../src/lib/cardSet1.ts');
+  const { total, values } = await import('../src/games/duel.ts');
+  const db = await fresh(true);
+  await db.exec(readFileSync(new URL('039_duel.sql', dir), 'utf8')); // repeat safe
+  const all = [...CARD_SET_1, ...CARD_ACH];
+  const rows = (await db.query<{ id: string; power: number; s1: number; s2: number; grp: string }>(`select id, power, s1, s2, grp from public.cards`)).rows;
+  assert.equal(rows.length, all.length);
+  for (const c of all) {
+    const r = rows.find((x) => x.id === c.id)!;
+    assert.deepEqual([r.power, r.s1, r.s2, r.grp], [...values(c), c.group], c.id);
+  }
+  // server and page count the same, with synergy and field
+  const deck = all.filter((c) => c.group === 'tank').slice(0, 3).concat(all.filter((c) => c.group === 'slot').slice(0, 3));
+  for (const c of deck) {
+    const v = (await db.query<{ v: number }>(`select public.duel_value($1, 1, $2, 'slot') v`, [c.id, deck.map((x) => x.id)])).rows[0].v;
+    assert.equal(v, total(c, 1, deck, 'slot'), c.id);
+  }
+
+  const call = (uid: string, sql: string, args: unknown[] = []) => as(db, uid, () => db.query<Record<string, any>>(sql, args));
+  const j = async (uid: string, sql: string, args: unknown[] = []) => (await call(uid, `select ${sql} r`, args)).rows[0].r;
+  const u = await user(db);
+  await call(u, `select * from public.my_wallet()`);
+  const strong = [...CARD_SET_1].sort((a, b) => values(b).reduce((x, y) => x + y) - values(a).reduce((x, y) => x + y)).slice(0, 6).map((c) => c.id);
+  await assert.rejects(j(u, `public.duel_save_deck(1, 'A', $1)`, [strong]), /deck/); // not owned
+  await db.query(`insert into public.inventory (user_id, card_id, qty) select $1, c, 1 from unnest($2::text[]) c`, [u, strong]);
+  await assert.rejects(j(u, `public.duel_save_deck(1, 'A', $1)`, [[...strong.slice(0, 5), strong[0]]]), /deck/); // twice the same card
+  await assert.rejects(j(u, `public.duel_save_deck(6, 'A', $1)`, [strong]), /deck/);
+  await j(u, `public.duel_save_deck(1, 'A', $1)`, [strong]);
+  await assert.rejects(j(u, `public.duel_start(2, 1)`), /locked/);
+  await assert.rejects(call(u, `select * from public.duels`), /permission denied/);
+  await assert.rejects(call(u, `insert into public.duel_clears (user_id, stage) values ($1, 11)`, [u]), /permission denied/);
+
+  const bal = async () => Number((await db.query<{ balance: string }>(`select balance from public.wallets where user_id = $1`, [u])).rows[0].balance);
+  const playOut = async (slot: number, stage: number) => {
+    let d = await j(u, `public.duel_start($1, $2)`, [stage, slot]);
+    while (d.status === 'open') {
+      assert.ok(!('bot_card' in d) && !('bot_hand' in d), 'the bot hand stays hidden');
+      assert.equal(d.value === null, d.attack === 'me');
+      const hand = d.hand as string[];
+      await assert.rejects(j(u, `public.duel_play('nope', 0)`), /card/);
+      if (d.attack === 'me') await assert.rejects(j(u, `public.duel_play($1, 3)`, [hand[0]]), /value/);
+      d = await j(u, `public.duel_play($1, 0, true)`, [hand[0]]);
+    }
+    assert.equal(d.hand.length, 0);
+    await assert.rejects(j(u, `public.duel_play($1, 0)`, [strong[0]]), /duel/);
+    return d;
+  };
+  // the strongest six cards beat the kitchen table sooner or later; the reward comes exactly once
+  const before = await bal();
+  let d: any, tries = 0;
+  do { await db.exec(`delete from public.duel_tired`); d = await playOut(1, 1); } while (d.status !== 'won' && ++tries < 20);
+  assert.equal(d.status, 'won');
+  assert.equal(d.reward.credits, 500);
+  assert.equal(await bal(), before + 500);
+  do { await db.exec(`delete from public.duel_tired`); d = await playOut(1, 1); } while (d.status !== 'won' && ++tries < 40);
+  assert.equal(d.reward, null);
+  assert.equal(await bal(), before + 500);
+
+  // a card that lost is tired and its deck cannot start; the loan deck never tires
+  await db.query(`insert into public.duel_tired (user_id, card_id, until) values ($1, $2, now() + interval '5 minutes') on conflict (user_id, card_id) do update set until = excluded.until`, [u, strong[0]]);
+  await assert.rejects(j(u, `public.duel_start(1, 1)`), /tired/);
+  await db.exec(`delete from public.duel_tired`);
+  await playOut(0, 1);
+  assert.equal(Object.keys((await j(u, `public.duel_state()`)).tired).length, 0);
+  // unbeatable home advantage: every round is lost, so every card of the deck ends up tired
+  await db.exec(`update public.duel_stages set edge = 200 where n = 2`);
+  assert.equal((await playOut(1, 2)).status, 'lost');
+  const st = await j(u, `public.duel_state()`);
+  assert.deepEqual(Object.keys(st.tired).sort(), [...strong].sort());
+  await assert.rejects(j(u, `public.duel_start(1, 1)`), /tired/);
+  assert.equal(st.stages.length, 12);
+  for (const s of st.stages) assert.equal(new Set(s.bot).size, 6, 'six different cards per bot deck');
+
+  // a boss stage gives a pack with five cards
+  await db.query(`insert into public.duel_clears (user_id, stage) values ($1, 2), ($1, 3) on conflict do nothing`, [u]);
+  await db.exec(`update public.duel_stages set bot = (select array_agg(id) from (select id from public.cards where series = 1 order by power + s1 + s2 limit 6) x), skill = 0 where n = 4`);
+  tries = 0;
+  do { await db.exec(`delete from public.duel_tired`); d = await playOut(1, 4); } while (d.status !== 'won' && ++tries < 20);
+  assert.equal(d.reward.cards.length, 5);
+}
+
 console.log('sql checks passed');

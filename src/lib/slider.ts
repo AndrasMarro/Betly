@@ -5,7 +5,7 @@ export function slider(node: HTMLElement, _active?: unknown) {
   let ready = false;
   const run = (scroll: boolean) => {
     const a = node.querySelector<HTMLElement>('.on');
-    if (!a) return;
+    if (!a) { node.style.setProperty('--w', '0'); return; }
     node.style.setProperty('--x', a.offsetLeft + 'px');
     node.style.setProperty('--w', String(a.offsetWidth)); // unitless: used in scaleX()
     if (scroll && node.scrollWidth > node.clientWidth) node.scrollTo({ left: a.offsetLeft - (node.clientWidth - a.offsetWidth) / 2, behavior: reduce() ? 'auto' : 'smooth' });
