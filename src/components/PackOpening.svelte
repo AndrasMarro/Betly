@@ -121,12 +121,12 @@
   }
 
   // ---- revealing ----
-  function flip() {
+  function flip(charged = false) {
     if (turning) return;
     const l = lvl(cur);
-    if (l >= 2 && !still && building < 0) { // rare: glow and shiver first, then turn
+    if (l >= 2 && !still && !charged) { // rare: glow and shiver first, then turn
       turning = true; building = cur; sfx('shuffle');
-      later(() => { building = -1; turning = false; flip(); }, 650);
+      later(() => { building = -1; turning = false; flip(true); }, 650);
       return;
     }
     turning = true; later(() => (turning = false), still ? 0 : 700);
