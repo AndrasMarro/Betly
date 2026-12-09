@@ -9,6 +9,7 @@ Betly folgt [Semantic Versioning](https://semver.org/lang/de/): `MAJOR.MINOR.PAT
 
 Jede Version gehört zu einem Commit (Kurz-Hash in der Liste); `bash scripts/tag-versions.sh` setzt dafür die Git-Tags `vX.Y.Z` und pusht sie. Die Version steht auch in `package.json` und klein im Footer der Seite. Die drei Commits mit dem vorläufigen Präfix `v2.1.10a` sind nachträglich als 2.20.0, 2.20.1 und 2.21.0 eingeordnet.
 
+- **3.37.2** (2026-12-09) Erfolgskarte «Wortlupe» (Wortjagd) mit dem richtigen Motiv
 - **3.37.1** (2026-12-08) Kopfzeile und Tresor-Reiter passen auf schmale Handys; die drei Typfehler sind behoben
 - **3.37.0** (2026-12-08) Quartett-Duell neu: bis zu 5 eigene Decks, Wert- und Kartenwahl, Gruppen- und Feldbonus, Trumpf, besiegte Karten 30 Minuten erschöpft; Kampagne mit 12 Stufen und Belohnungen (Credits, Splitter, Packs bei den Bossen), alles auf dem Server; Tresor aufgeräumt: kleiner Karten/Kisten-Umschalter, Tausch, Wonder Pick und Schwarzmarkt unter «Handel», Showroom, Erfolge, Laden und Anleitung als Symbole (Migration `039_duel.sql`)
 - **3.36.0** (2026-12-08) Quartett-Duell, erste Version (Tresor → Duell, gegen den Bot, ohne Einsatz); Pappkameraden mit Endlos-Modus (Zufallsräume, jeder 5. mit Boss, eigene Rangliste, Erfolge «Raumläufer» und «Ohne Ende», Replays bis 1 MB); Tagesbonus in drei Stufen (8 / 5 / 3 %) ohne Erklärtext; Konzept für Kartenset Serie 3 «Bleiglas» (Migrationen `037_daily_bonus_tiers.sql`, `038_tanks_endless.sql`)
