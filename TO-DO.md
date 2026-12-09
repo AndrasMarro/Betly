@@ -5,8 +5,8 @@ Auch für andere Agenten (Codex, Antigravity …): erst `CLAUDE.md` lesen (Regel
 Offene Punkte, die noch nicht umgesetzt sind. Nach jedem Auftrag werden sie als Vorschläge genannt; Erledigtes wird gestrichen.
 
 ## Offen
-- [ ] **[Andras]** Neues Quartett-Duell angemeldet spielen: Decks bauen, Kampagne, erschöpfte Karten, Belohnungen und Boss-Pack, Schwierigkeit (nur simuliert abgestimmt), neue Tresor-Navigation. Danach Stufe 2: Duell gegen Freunde mit Einsatz.
-- [ ] **[extern ok]** Freundes-Duell fertigstellen (v3.38.0): `040_friend_duel.sql` samt Tests liegt lokal und ist grün, noch nicht committet und nicht ausgeführt; die Oberfläche (`FriendDuel.svelte`, Umschalter in `Duel.svelte`) wurde mitten im Bau abgebrochen.
+- [ ] **[Andras]** Neues Quartett-Duell angemeldet spielen: Decks bauen, Kampagne, erschöpfte Karten, Belohnungen und Boss-Pack, Schwierigkeit (nur simuliert abgestimmt), neue Tresor-Navigation.
+- [ ] **[Andras]** Freundes-Duell (v3.38.0) mit zwei angemeldeten Konten durchspielen: einladen mit Einsatz, annehmen, sechs Runden, Aufdecken, Aufgeben; neue Einladungen erscheinen erst nach Neuladen der Seite (kein Abruf im Hintergrund).
 - [ ] **[Andras]** Pappkameraden Endlos anspielen: Schwierigkeit, Erfolgsziele (10 und 25 Räume), Koop, 3D-Ansicht; der Lauf soll in der Rangliste erscheinen.
 - [ ] **[Andras: Entscheid]** Kartenset Serie 3 (`docs/konzept-kartenset-3.md`): Bleiglas oder Risodruck, 42 Karten, und auf welchem Rechner mit welcher Grafikkarte erzeugt wird (der Windows-Rechner hat nur integrierte AMD-Grafik).
 - [ ] **[Andras]** Läufe sofort prüfen (Token hinterlegt, Start aus der Datenbank geprüft): einmal Crossy oder Snake spielen und schauen, dass der Lauf nach etwa einer Minute bestätigt ist. Läuft der Token ab, ihn mit `vault.update_secret` ersetzen.

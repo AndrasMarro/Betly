@@ -1137,9 +1137,11 @@ async function best(db: PGlite, uid: string, score: number) {
   // swap deal: 3 duplicate holos for the full-art, nothing else counts
   const swap = (u: string, cards: string[]) => call(u, `select public.market_swap(5, $1) r`, [cards]).then((x) => x.rows[0].r as { card: string });
   const f = await mk(); const H = ['tank-phantom', 'tank-boss', 'arc-train'];
+  // a full-art that is not today's swap card (else the check stops at 'owned' on the day it is offered)
+  const R3 = (await q<{ id: string }>(db, `select id from public.cards where series = 1 and rarity = 3 and id <> $1 order by id limit 1`, [ta[4].card_id]))[0].id;
   await assert.rejects(swap(f, [H[0], H[0], H[0]]), /cards/); // has nothing
-  await stock(f, H[0], 3); await stock(f, H[1], 1); await stock(f, H[2], 2); await stock(f, 'tank-hunter', 9); await stock(f, 'rank-hall', 9);
-  for (const bad of [[H[0], H[0], H[0]], [H[0], H[1], H[2]], [H[0], H[0]], [H[0], H[0], H[0], H[0]], ['tank-hunter', 'tank-hunter', 'tank-hunter'], ['rank-hall', 'rank-hall', 'rank-hall'], [H[0], H[0], 'nope'], []]) {
+  await stock(f, H[0], 3); await stock(f, H[1], 1); await stock(f, H[2], 2); await stock(f, 'tank-hunter', 9); await stock(f, R3, 9);
+  for (const bad of [[H[0], H[0], H[0]], [H[0], H[1], H[2]], [H[0], H[0]], [H[0], H[0], H[0], H[0]], ['tank-hunter', 'tank-hunter', 'tank-hunter'], [R3, R3, R3], [H[0], H[0], 'nope'], []]) {
     await assert.rejects(swap(f, bad), /cards/, bad.join());
   }
   await stock(f, H[0], 3); await assert.rejects(swap(f, [H[0], H[0], H[0]]), /cards/); // same card three times with qty 3: grouped, none would stay
@@ -2379,6 +2381,102 @@ async function best(db: PGlite, uid: string, score: number) {
   tries = 0;
   do { await db.exec(`delete from public.duel_tired`); d = await playOut(1, 4); } while (d.status !== 'won' && ++tries < 20);
   assert.equal(d.reward.cards.length, 5);
+}
+
+// ---------- 040 friend duel with stake ----------
+{
+  const { CARD_SET_1 } = await import('../src/lib/cardSet1.ts');
+  const db = await fresh(true);
+  await db.exec(readFileSync(new URL('040_friend_duel.sql', dir), 'utf8')); // repeat safe
+  await db.exec(`create or replace function public.trade_start() returns timestamptz language sql stable set search_path = '' as $$ select now() - interval '30 days' $$`);
+  const call = (uid: string, sql: string, args: unknown[] = []) => as(db, uid, () => db.query<Record<string, any>>(sql, args));
+  const j = async (uid: string, sql: string, args: unknown[] = []) => (await call(uid, `select ${sql} r`, args)).rows[0].r;
+  const mk = async (o: { guest?: boolean; young?: boolean } = {}) => {
+    const id = await user(db);
+    await db.query(`update public.profiles set guest = $2, created_at = now() - interval '${o.young ? 1 : 10} days' where id = $1`, [id, !!o.guest]);
+    await call(id, `select * from public.my_wallet()`);
+    const deck = CARD_SET_1.slice(0, 6).map((c) => c.id);
+    await db.query(`insert into public.inventory (user_id, card_id, qty) select $1, c, 1 from unnest($2::text[]) c`, [id, deck]);
+    await j(id, `public.duel_save_deck(1, 'A', $1)`, [deck]);
+    return id;
+  };
+  const befriend = (x: string, y: string) => db.query(`insert into public.friends (from_id, to_id, accepted) values ($1, $2, true)`, [x, y]);
+  const bal = async (u: string) => Number((await db.query<{ balance: string }>(`select balance from public.wallets where user_id = $1`, [u])).rows[0].balance);
+  const a = await mk(), b = await mk(), c = await mk(), y = await mk({ young: true });
+  await befriend(a, b); await befriend(a, y);
+  const sum0 = (await bal(a)) + (await bal(b));
+  // only friends, valid stake, own deck; money only between grown-up accounts
+  await assert.rejects(j(a, `public.fd_invite($1, 1, 100)`, [c]), /friend/);
+  await assert.rejects(j(a, `public.fd_invite($1, 1, 100)`, [a]), /self/);
+  await assert.rejects(j(a, `public.fd_invite($1, 1, -5)`, [b]), /stake/);
+  await assert.rejects(j(a, `public.fd_invite($1, 2, 100)`, [b]), /deck/);
+  await assert.rejects(j(a, `public.fd_invite($1, 1, 100)`, [y]), /account/);
+  await assert.rejects(j(a, `public.fd_invite($1, 1, 100000)`, [b]), /funds/);
+  await j(a, `public.fd_invite($1, 1, 0)`, [y]); // free duels are fine for young accounts
+  await assert.rejects(call(a, `select * from public.friend_duels`), /permission denied/);
+  let da = await j(a, `public.fd_invite($1, 1, 200)`, [b]);
+  assert.equal(await bal(a), sum0 / 2 - 200);
+  assert.deepEqual([da.status, da.turn, da.invited_by_me], ['invited', 'opp', true]);
+  await assert.rejects(j(c, `public.fd_accept($1, 1)`, [da.id]), /duel/); // not mine
+  await assert.rejects(j(a, `public.fd_accept($1, 1)`, [da.id]), /duel/); // inviter cannot accept
+  let db_ = await j(b, `public.fd_accept($1, 1)`, [da.id]);
+  await assert.rejects(j(b, `public.fd_accept($1, 1)`, [da.id]), /duel/); // twice
+  assert.equal(await bal(b), sum0 / 2 - 200);
+  assert.deepEqual([db_.status, db_.attack, db_.turn], ['open', 'opp', 'opp']);
+  // a attacks: b only sees the value, not the card; wrong side or out of turn fails
+  await assert.rejects(j(b, `public.fd_play($1, $2, 0)`, [da.id, db_.hand[0]]), /turn/);
+  await assert.rejects(j(c, `public.fd_play($1, $2, 0)`, [da.id, db_.hand[0]]), /duel/);
+  await assert.rejects(j(a, `public.fd_play($1, $2, 3)`, [da.id, da.hand[0]]), /value/);
+  da = await j(a, `public.fd_play($1, $2, 1, true)`, [da.id, da.hand[0]]);
+  assert.deepEqual([da.turn, da.played, da.boost], ['opp', CARD_SET_1[0].id, false]);
+  db_ = (await j(b, `public.fd_list()`)).find((x: { id: string }) => x.id === da.id);
+  assert.deepEqual([db_.turn, db_.value, db_.played], ['me', 1, null]);
+  assert.ok(!JSON.stringify(db_).includes('atk_card'));
+  await assert.rejects(j(b, `public.fd_play($1, 'tank-boss', 0)`, [da.id]), /card/); // not in hand
+  // play it out: every round the attacker lays first, then the defender answers
+  for (let r = 1; r <= 6; r++) {
+    for (const u of r % 2 ? [a, b] : [b, a]) {
+      const d = (await j(u, `public.fd_list()`)).find((x: { id: string }) => x.id === da.id);
+      if (d.status !== 'open' || d.turn !== 'me') continue;
+      await j(u, `public.fd_play($1, $2, 0)`, [da.id, d.hand[0]]);
+    }
+  }
+  const fa = (await j(a, `public.fd_list()`)).find((x: { id: string }) => x.id === da.id), fb = (await j(b, `public.fd_list()`)).find((x: { id: string }) => x.id === da.id);
+  assert.ok(['won', 'lost', 'draw'].includes(fa.status));
+  assert.equal(fa.score[0], fb.score[1]);
+  assert.equal(fa.status === 'draw' ? 'draw' : fa.status === 'won' ? 'lost' : 'won', fb.status);
+  assert.equal((await bal(a)) + (await bal(b)), sum0); // the pot goes to the winner, nothing made or lost
+  await assert.rejects(j(a, `public.fd_play($1, $2, 0)`, [da.id, fa.deck[0]]), /duel/);
+  await assert.rejects(j(a, `public.fd_leave($1)`, [da.id]), /duel/);
+  // withdraw an invitation: stake back; give up: the other gets the pot; a silent opponent loses after 24 h
+  const s1 = await bal(a);
+  const d2 = await j(a, `public.fd_invite($1, 1, 50)`, [b]);
+  await j(a, `public.fd_leave($1)`, [d2.id]);
+  assert.equal(await bal(a), s1);
+  const d3 = await j(a, `public.fd_invite($1, 1, 50)`, [b]); await j(b, `public.fd_accept($1, 1)`, [d3.id]);
+  const sb0 = await bal(b);
+  assert.equal((await j(a, `public.fd_leave($1)`, [d3.id])).status, 'lost');
+  assert.equal(await bal(b), sb0 + 100);
+  const d4 = await j(a, `public.fd_invite($1, 1, 50)`, [b]); await j(b, `public.fd_accept($1, 1)`, [d4.id]);
+  await db.query(`update public.friend_duels set moved_at = now() - interval '25 hours' where id = $1`, [d4.id]);
+  assert.equal((await j(a, `public.fd_leave($1)`, [d4.id])).status, 'lost'); // a is to move: a idles, a cannot claim
+  const d5 = await j(a, `public.fd_invite($1, 1, 50)`, [b]); await j(b, `public.fd_accept($1, 1)`, [d5.id]);
+  await db.query(`update public.friend_duels set moved_at = now() - interval '25 hours' where id = $1`, [d5.id]);
+  const sa5 = await bal(a);
+  await j(a, `public.fd_play($1, $2, 0)`, [d5.id, CARD_SET_1[0].id]);
+  await db.query(`update public.friend_duels set moved_at = now() - interval '25 hours' where id = $1`, [d5.id]);
+  assert.equal((await j(a, `public.fd_leave($1)`, [d5.id])).status, 'won'); // b had 24 h to answer
+  assert.equal(await bal(a), sa5 + 100);
+  // two invitations accepted at once with money for only one: one fails with funds, the balance never goes below zero
+  const d6 = await j(a, `public.fd_invite($1, 1, 0)`, [b]), d7 = await j(a, `public.fd_invite($1, 1, 0)`, [b]);
+  await db.query(`update public.friend_duels set stake = 600 where id in ($1, $2)`, [d6.id, d7.id]);
+  await db.query(`update public.wallets set balance = 1000 where user_id = $1`, [b]);
+  const res = await Promise.allSettled([j(b, `public.fd_accept($1, 1)`, [d6.id]), j(b, `public.fd_accept($1, 1)`, [d7.id])]);
+  assert.equal(res.filter((r) => r.status === 'fulfilled').length, 1);
+  assert.equal(await bal(b), 400);
+  // at most 10 running duels (3 are running already: the free one with y, d6 and d7)
+  for (let i = 0; i < 7; i++) await j(a, `public.fd_invite($1, 1, 0)`, [b]);
+  await assert.rejects(j(a, `public.fd_invite($1, 1, 0)`, [b]), /limit/);
 }
 
 console.log('sql checks passed');

@@ -3,6 +3,7 @@
   import { onDestroy } from 'svelte';
   import BetlyCard from '../components/BetlyCard.svelte';
   import CardIcon from '../components/CardIcon.svelte';
+  import FriendDuel from '../components/FriendDuel.svelte';
   import { ALL_CARDS, CARD_GROUPS, STAT_LABELS, type CardGroup, type SetCardDef } from '../lib/cardSet1';
   import { collection, loadCollection, toCard, PACKS } from '../lib/cards.svelte';
   import { account, sb } from '../lib/account.svelte';
@@ -32,6 +33,7 @@
   const stageName = (s: Stage) => L(s.name_de, s.name_en);
   const packName = (id: string) => { const p = PACKS.find((x) => x.id === id); return p ? L(p.name[0], p.name[1]) + '-Pack' : id; };
 
+  let mode = $state<'camp' | 'friends'>('camp');
   let view = $state<'map' | 'prep' | 'edit' | 'fight'>('map');
   let data = $state<State | null>(null);
   let d = $state<Duel | null>(null);
@@ -174,6 +176,13 @@
 
 {#snippet back(fn: () => void)}<button class="btn sm back" onclick={fn}>← {L('Zurück', 'Back')}</button>{/snippet}
 
+<div class="modes" role="group" aria-label={L('Spielart', 'Mode')}>
+  <button class="btn sm" class:primary={mode === 'camp'} aria-pressed={mode === 'camp'} onclick={() => (mode = 'camp')}>{L('Kampagne', 'Campaign')}</button>
+  <button class="btn sm" class:primary={mode === 'friends'} aria-pressed={mode === 'friends'} onclick={() => (mode = 'friends')}>{L('Freunde', 'Friends')}</button>
+</div>
+{#if mode === 'friends'}
+  {#if data}<FriendDuel decks={data.decks} />{:else if account.user}<p class="muted">{L('Lädt …', 'Loading …')}</p>{:else}<p class="muted">{L('Melde dich an, um dich zu duellieren.', 'Sign in to duel.')}</p>{/if}
+{:else}
 <section class="duel" bind:this={root} bind:clientWidth={width}>
   {#if !account.user}
     <p class="muted">{L('Melde dich an, um dich zu duellieren.', 'Sign in to duel.')}</p>
@@ -342,8 +351,10 @@
     {/if}
   {/if}
 </section>
+{/if}
 
 <style>
+  .modes { display: flex; justify-content: center; gap: 8px; margin-bottom: 14px; }
   .duel { display: flex; flex-direction: column; align-items: center; gap: 14px; scroll-margin-top: 80px; }
   .chead { align-self: stretch; margin: 6px 0 0; }
   h2 { margin: 0; }
