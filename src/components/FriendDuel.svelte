@@ -3,7 +3,7 @@
   import { onDestroy, onMount } from 'svelte';
   import BetlyCard from './BetlyCard.svelte';
   import CardIcon from './CardIcon.svelte';
-  import { ALL_CARDS, STAT_LABELS, type SetCardDef } from '../lib/cardSet1';
+  import { ALL_CARDS, type SetCardDef } from '../lib/cardSet1';
   import { toCard } from '../lib/cards.svelte';
   import { account, sb } from '../lib/account.svelte';
   import { settings, syncWallet, wallet } from '../lib/state.svelte';
@@ -11,7 +11,7 @@
   import { sfx } from '../lib/sfx';
   import { total, synergies, DECK, SYNERGY } from '../games/duel';
   import DeckPicker from './duel/DeckPicker.svelte';
-  import { BUDGET, cardFinal, deckCost } from './duel/rules';
+  import { BUDGET, cardFinal, deckCost, statLabel } from './duel/rules';
 
   type Deck = { slot: number; name: string; cards: string[]; cost?: number };
   type Last = { mine: string; theirs: string; value: number; a: number; b: number; won: 'me' | 'opp' | null; double?: boolean };
@@ -26,7 +26,7 @@
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
   const DEF: Record<string, SetCardDef> = Object.fromEntries(ALL_CARDS.map((c) => [c.id, c]));
   const nm = (c: SetCardDef) => L(c.name[0], c.name[1]);
-  const label = (c: SetCardDef, k: number) => (k === 0 ? L('Kraft', 'Power') : STAT_LABELS[c.group] ? L(...STAT_LABELS[c.group]![k - 1]) : L(`Wert ${k}`, `Value ${k}`));
+  const label = statLabel;
   const fmt = (n: number) => n.toLocaleString('de-CH');
   const DAY = 24 * 3600 * 1000;
   const MAX_STAKE = 1000; // server cap (migration 041)
@@ -305,7 +305,8 @@
           <small class="muted">{L(`${d.opp.name} ist am Zug …`, `Waiting for ${d.opp.name} …`)}</small>
         {:else if d.attack === 'opp'}
           <small class="muted">{L(`${d.opp.name} greift an mit`, `${d.opp.name} attacks with`)}</small>
-          <strong class="call">{d.value === 0 ? L('Kraft', 'Power') : L(`${d.value}. Wert`, `Value ${d.value}`)}</strong>
+          <strong class="call">{d.value === 0 ? L('Kraft', 'Power') : L(`Wert ${d.value}`, `Value ${d.value}`)}</strong>
+          {#if d.value}<span class="ui-badge neutral">{[...new Set((d.hand ?? []).map((id) => label(DEF[id], d.value!)))].join(' / ')}</span>{/if}
           <small class="muted">{L('Wähle deine Karte.', 'Pick your card.')}</small>
         {:else if picked}
           <small class="muted">{nm(DEF[picked])}: {L('Wähle den Wert.', 'Pick the value.')}</small>

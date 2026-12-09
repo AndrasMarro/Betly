@@ -130,7 +130,7 @@
   <div class="mini">
     {#each its as it}
       {@const d = byId.get(it.card)}
-      {#if d}<button type="button" class="m" onclick={() => (zoom = toCard(d))} aria-label={L(d.name[0], d.name[1])}><BetlyCard card={toCard(d)} width={60} strength={0} />{#if it.qty > 1}<b>×{it.qty}</b>{/if}</button>{/if}
+      {#if d}<button type="button" class="m" onclick={() => (zoom = toCard(d))} aria-label={L(d.name[0], d.name[1])}><BetlyCard card={toCard(d)} width={84} strength={0} />{#if it.qty > 1}<b>×{it.qty}</b>{/if}</button>{/if}
     {:else}<span class="none">{L('nichts', 'nothing')}</span>{/each}
   </div>
 {/snippet}
@@ -149,7 +149,7 @@
 
 {#snippet empty(text: string)}
   <div class="cpanel empty rise">
-    <CardIcon name="trade" size={30} />
+    <span class="eico"><CardIcon name="trade" size={34} /></span>
     <p>{text}</p>
     <a href="#/cards-guide/trades" class="lnk"><CardIcon name="guide" size={15} /> {L('So funktioniert Tauschen', 'How trading works')}</a>
   </div>
@@ -162,7 +162,7 @@
     {@render empty(L('Melde dich an, um zu tauschen.', 'Sign in to trade.'))}
   {:else if st && !st.ok}
     <div class="cpanel empty rise">
-      <CardIcon name="lock" size={30} />
+      <span class="eico"><CardIcon name="lock" size={34} /></span>
       <p>
         {#if st.reason === 'guest'}
           {L('Tauschen geht nur mit einem Google-Konto.', 'Trading needs a Google account.')}
@@ -180,15 +180,13 @@
     </div>
     {#if trades.list.length}{@render history()}{/if}
   {:else}
-    <div class="note cpanel rise">
-      <span class="tk"><CardIcon name="token" size={20} /></span>
-      <p>{L('Jeder Tausch kostet beiden 1 Tauschmarke.', 'Every trade costs both players 1 trade token.')}</p>
-      <span class="cprice tok">{tokens ?? '–'} <small>{L('Marken', 'tokens')}</small></span>
-    </div>
     {#if mode === 'list'}
       <div class="bar">
         <SegTabs items={[{ id: 'in', label: L('Eingang', 'Inbox'), badge: inbox || '' }, { id: 'out', label: L('Ausgang', 'Outbox'), badge: outbox || '' }, { id: 'log', label: L('Verlauf', 'Log') }]} value={tab} onpick={(id) => (tab = id as 'in' | 'out' | 'log')} />
-        <button class="btn primary" onclick={() => (mode = 'friend')}><CardIcon name="gift" size={16} /> {L('Neuer Tausch', 'New trade')}</button>
+        <div class="rt">
+          <span class="tokpill" title={L('Jeder Tausch kostet beide Spieler 1 Tauschmarke. Maximal 3 Marken.', 'Every trade costs both players 1 trade token. Max 3 tokens.')}><CardIcon name="token" size={18} /><b class="mono">{tokens ?? '–'}</b></span>
+          <button class="btn primary" onclick={() => (mode = 'friend')}><CardIcon name="token" size={16} /> {L('Neuer Tausch', 'New trade')}</button>
+        </div>
       </div>
       {@render history()}
     {:else if mode === 'friend'}
@@ -202,7 +200,7 @@
           </div>
         {:else}
           <div class="cpanel empty rise">
-            <CardIcon name="trade" size={30} />
+            <span class="eico"><CardIcon name="trade" size={34} /></span>
             <p>{L('Noch keine bestätigten Freunde. Freunde fügst du im Konto-Fenster hinzu (Menü oben rechts).', 'No confirmed friends yet. Add friends in the account dialog (menu, top right).')}</p>
             <a href="#/cards-guide/trades" class="lnk"><CardIcon name="guide" size={15} /> {L('So funktioniert Tauschen', 'How trading works')}</a>
           </div>
@@ -246,8 +244,9 @@
         </span>
       </div>
       <div class="sides">
-        <div><small>{L('Du gibst', 'You give')}</small>{@render cards(left_)}</div>
-        <div><small>{L('Du bekommst', 'You get')}</small>{@render cards(right_)}</div>
+        <div class="gv"><small>{L('Du gibst', 'You give')}</small>{@render cards(left_)}</div>
+        <span class="swap" aria-hidden="true"><CardIcon name="trade" size={26} /></span>
+        <div class="gv get"><small>{L('Du bekommst', 'You get')}</small>{@render cards(right_)}</div>
       </div>
       {#if t.status === 'open'}
         <div class="row">
@@ -263,7 +262,7 @@
   {:else}
     {#if trades.loaded}
       <div class="cpanel empty rise">
-        <CardIcon name="trade" size={30} />
+        <span class="eico"><CardIcon name="trade" size={34} /></span>
         <p>{tab === 'in' ? L('Keine offenen Angebote im Eingang.', 'No open offers in your inbox.') : tab === 'out' ? L('Keine offenen Angebote im Ausgang. Starte einen neuen Tausch mit einem Freund.', 'No open outgoing offers. Start a new trade with a friend.') : L('Noch keine abgeschlossenen oder abgelehnten Angebote im Verlauf.', 'No completed or declined trades in your log yet.')}</p>
         <a href="#/cards-guide/trades" class="lnk"><CardIcon name="guide" size={15} /> {L('So funktioniert Tauschen', 'How trading works')}</a>
       </div>
@@ -277,15 +276,13 @@
   .cd { display: block; margin-top: 8px; font-size: 2rem; font-variant-numeric: tabular-nums; letter-spacing: .04em; color: var(--text); }
   .pg { padding: 6px 0 0; --c-t: #2dd4bf; }
   :global([data-theme='ivory']) .pg { --c-t: #0f8f84; }
-  .note { margin-top: 18px; display: flex; align-items: center; gap: 12px; border-color: color-mix(in srgb, var(--c-t) 35%, var(--line)); background: color-mix(in srgb, var(--c-t) 7%, var(--surface)); }
-  .note p { margin: 0; flex: 1; font-size: .9rem; }
-  .tk { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; color: var(--c-t); background: color-mix(in srgb, var(--c-t) 20%, transparent); flex: none; }
-  .tok { color: var(--c-t); font-size: 1.2rem; }
-  .tok small { font: 500 .7rem var(--font, inherit); color: var(--muted); }
+  .tokpill { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px; color: var(--c-t); font-size: 1.05rem; cursor: help; border: 1px solid color-mix(in srgb, var(--c-t) 35%, var(--line)); background: color-mix(in srgb, var(--c-t) 10%, var(--surface)); }
+  .rt { display: flex; align-items: center; gap: 10px; }
+  .eico { width: 64px; height: 64px; border-radius: 50%; display: grid; place-items: center; color: var(--c-t); background: color-mix(in srgb, var(--c-t) 14%, transparent); border: 1px dashed color-mix(in srgb, var(--c-t) 45%, var(--line)); }
   .bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0 0 12px; }
   .bar :global(.seg) { margin-top: 0; }
   .bar .btn { display: inline-flex; align-items: center; gap: 8px; }
-  .note + .bar { margin-top: 14px; }
+  .bar { margin-top: 14px; }
   h2 { margin: 0; font-size: 1.05rem; font-weight: 650; letter-spacing: -0.01em; }
   h3 { margin: 0 0 12px; font-size: 1.02rem; font-weight: 650; letter-spacing: -0.01em; display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; align-items: baseline; }
   h3 small { color: var(--muted); font-weight: 400; font-size: .72rem; }
@@ -310,10 +307,12 @@
   .mid { color: var(--muted); display: grid; place-items: center; }
   .st { grid-column: 1 / -1; display: flex; justify-content: center; align-items: center; gap: 8px; }
   .tm { display: inline-flex; align-items: center; gap: 4px; font-size: .75rem; color: var(--muted); }
-  .sides { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-  .sides > div { padding: 10px; border-radius: 14px; background: var(--bg-2); border: 1px solid var(--line); }
+  .sides { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 10px; }
+  .gv { padding: 12px; min-height: 150px; border-radius: 14px; background: var(--bg-2); border: 1px solid var(--line); display: flex; flex-direction: column; align-items: center; }
+  .gv.get { border-color: color-mix(in srgb, var(--c-t) 40%, var(--line)); background: color-mix(in srgb, var(--c-t) 6%, var(--bg-2)); }
+  .swap { color: var(--c-t); display: grid; place-items: center; }
   small { color: var(--muted); }
-  .mini { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+  .mini { display: flex; flex-wrap: wrap; justify-content: center; align-content: center; flex: 1; gap: 10px; margin-top: 8px; }
   .m { position: relative; border: 0; background: none; padding: 0; line-height: 0; cursor: zoom-in; border-radius: 8px; transition: transform .2s var(--spring-snappy); }
   @media (hover: hover) { .m:hover { transform: translateY(-2px); } }
   .m b, .sel { position: absolute; top: -5px; right: -5px; background: var(--accent); color: var(--accent-ink); font-size: .7rem; padding: 1px 6px; border-radius: 999px; }
@@ -328,9 +327,12 @@
   @media (hover: hover) { .cell:not(.on):hover { transform: translateY(-3px); } .fr:hover { border-color: var(--accent); } }
   @media (max-width: 560px) {
     .cols, .sides { grid-template-columns: 1fr; }
-    .note { flex-wrap: wrap; }
+    .swap { transform: rotate(90deg); }
+    .gv { min-height: 0; }
+    .rt { width: 100%; }
+    .rt .btn { flex: 1; }
     .bar :global(.seg) { max-width: 100%; }
-    .bar .btn { width: 100%; justify-content: center; }
+    .bar .btn { justify-content: center; }
     .row .btn { flex: 1; justify-content: center; }
   }
   @media (prefers-reduced-motion: reduce) { .cell, .fr { transition: none; } }

@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  export type IconName = 'energy' | 'token' | 'shard' | 'credits' | 'pack' | 'album' | 'trade' | 'market' | 'lucky' | 'quest' | 'clock' | 'guide' | 'check' | 'lock' | 'gift' | 'spark' | 'weapon' | 'key' | 'showroom' | 'trophy' | 'duel';
+  export type IconName = 'energy' | 'token' | 'shard' | 'credits' | 'pack' | 'album' | 'trade' | 'market' | 'lucky' | 'quest' | 'clock' | 'guide' | 'check' | 'lock' | 'gift' | 'spark' | 'weapon' | 'key' | 'showroom' | 'trophy' | 'duel' | 'bazaar';
 </script>
 
 <script lang="ts">
@@ -28,6 +28,7 @@
   {:else if name === 'trophy'}<path d="M8 4h8v5a4 4 0 0 1-8 0V4Z" fill="currentColor" fill-opacity=".16" /><path d="M8 6H4.5c0 3 1.5 4.5 3.7 4.8M16 6h3.5c0 3-1.5 4.5-3.7 4.8M12 13v4M8.5 20h7M10 17h4v3h-4z" />
   {:else if name === 'showroom'}<path d="M7 21h10M9 21v-3h6v3" /><path d="M12 3v3M6.5 6.5l1.8 1.8M17.5 6.5l-1.8 1.8" /><rect x="8.5" y="9" width="7" height="9" rx="1.2" fill="currentColor" fill-opacity=".14" />
   {:else if name === 'duel'}<path d="M4 4l11 11M20 4 9 15M6 14l4 4M18 14l-4 4M5 19l3-3M19 19l-3-3" />
+  {:else if name === 'bazaar'}<path d="M4 9 5.5 4h13L20 9" /><path d="M4 9c0 1.4 1.1 2.5 2.5 2.5S9 10.4 9 9c0 1.4 1.1 2.5 3 2.5s3-1.1 3-2.5c0 1.4 1.1 2.5 2.5 2.5S20 10.4 20 9M6 11.5V14M18 11.5V14" /><path d="M3 14h18v2H3zM5 16v4M19 16v4" fill="currentColor" fill-opacity=".14" /><path d="M9 18.5h6" />
   {:else if name === 'spark'}<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M18 6l-2.5 2.5M8.5 15.5 6 18" />
   {/if}
 </svg>

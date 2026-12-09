@@ -73,6 +73,13 @@ export async function mockRpc(fn: string, a: any = {}): Promise<unknown> {
       st.duel = bump({ kind: fn === 'cup_next' ? 'cup' : 'campaign', stage: s.n, field: s.field, edge: s.edge, loan: !mine, deck, hand: [...deck], round: 1, attack: 'me', value: null, score: [0, 0], margin: [0, 0], status: 'open', last: null, reward: null });
       return structuredClone(st.duel);
     }
+    case 'duel_leave': {
+      if (!d || d.status !== 'open') throw new Error('duel');
+      d.status = 'lost'; d.reward = null;
+      if (d.kind === 'cup' && cup.entry) cup.entry = entry(cup.entry.round, cup.entry.results, 'out', 0);
+      else st.decks[0].rest_until = new Date(Date.now() + 15 * 60000).toISOString();
+      const out = structuredClone(st); st.duel = null; return out;
+    }
     case 'duel_play': {
       if (!d) throw new Error('duel');
       const dbl = !!a.p_double && d.can_double;

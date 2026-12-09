@@ -3,11 +3,13 @@
   // A card may sit in one deck only: cards in another slot are greyed ("in Deck X").
   import { onMount, untrack } from 'svelte';
   import BetlyCard from '../BetlyCard.svelte';
-  import { ALL_CARDS, CARD_GROUPS, STAT_LABELS, type CardGroup, type SetCardDef } from '../../lib/cardSet1';
+  import RarityMark from '../RarityMark.svelte';
+  import FieldIcon from './FieldIcon.svelte';
+  import { ALL_CARDS, CARD_GROUPS, type CardGroup, type SetCardDef } from '../../lib/cardSet1';
   import { collection, toCard } from '../../lib/cards.svelte';
   import { say } from '../../lib/ranks.svelte';
   import { total as base, synergies, values, DECK, SYNERGY } from '../../games/duel';
-  import { BUDGET, DEF, L, cost, deckCost, type State } from './rules';
+  import { BUDGET, DEF, L, cost, deckCost, statLabel, type State } from './rules';
 
   let { data, slot, busy, onsave, onclose }: {
     data: State; slot: number; busy: boolean; onsave: (slot: number, name: string, cards: string[]) => Promise<boolean>; onclose: () => void;
@@ -19,13 +21,20 @@
   let cards = $state<string[]>(x?.cards.filter((id) => !collection.loaded || collection.qty[id] > 0) ?? []);
   let rar = $state<string | null>(null);
   let grp = $state<CardGroup | null>(null);
-  let sort = $state<'power' | 'best' | 'cost' | 'name'>('power');
+  type Sort = 'power' | 'best' | 'cost' | 'name';
+  let sort = $state<Sort>('power');
+  let desc = $state(true);
+  let q = $state('');
+  let free = $state(false);
+  let menu = $state(false);
+  const SORTS: [Sort, string, string][] = [['power', 'Kraft', 'Power'], ['best', 'Bester Wert', 'Best value'], ['cost', 'Kosten', 'Cost'], ['name', 'Name', 'Name']];
+  function pickSort(k: Sort) { if (k === sort) desc = !desc; else { sort = k; desc = k === 'power' || k === 'best'; } menu = false; }
   let prev = $state<string | null>(null);
   let w = $state(1000);
 
   const nm = (id: string) => L(DEF[id].name[0], DEF[id].name[1]);
   const group = (g: CardGroup) => L(...CARD_GROUPS[g]);
-  const label = (c: SetCardDef, k: number) => (k === 0 ? L('Kraft', 'Power') : STAT_LABELS[c.group] ? L(...STAT_LABELS[c.group]![k - 1]) : L(`Wert ${k}`, `Value ${k}`));
+  const label = statLabel;
   const RAR: [string, string, string][] = [['common', 'Common', 'Common'], ['uncommon', 'Uncommon', 'Uncommon'], ['holo', 'Holo', 'Holo'], ['ultra', 'Full-Art', 'Full-art'], ['gold', 'Gold', 'Gold']];
   const owned = $derived(ALL_CARDS.filter((c) => (collection.qty[c.id] ?? 0) > 0));
   /** Slot of another deck that holds this card (0 = free). */
@@ -36,9 +45,11 @@
   const synergy = $derived(synergies(cards.map((id) => DEF[id])));
 
   const list = $derived.by(() => {
-    const k = (c: SetCardDef) => (sort === 'power' ? -c.power : sort === 'best' ? -Math.max(...values(c)) : sort === 'cost' ? cost(c) : 0);
-    return owned.filter((c) => (!rar || c.rarity === rar) && (!grp || c.group === grp))
-      .sort((a, b) => k(a) - k(b) || L(a.name[0], a.name[1]).localeCompare(L(b.name[0], b.name[1])));
+    const v = (c: SetCardDef) => (sort === 'power' ? c.power : sort === 'best' ? Math.max(...values(c)) : cost(c));
+    const n = (c: SetCardDef) => L(c.name[0], c.name[1]);
+    const needle = q.trim().toLowerCase();
+    return owned.filter((c) => (!rar || c.rarity === rar) && (!grp || c.group === grp) && (!free || !usedIn(c.id)) && (!needle || c.name.some((t) => t.toLowerCase().includes(needle))))
+      .sort((a, b) => (sort === 'name' ? n(a).localeCompare(n(b)) * (desc ? -1 : 1) : (v(a) - v(b)) * (desc ? -1 : 1)) || n(a).localeCompare(n(b)));
   });
   const groups = $derived([...new Set(owned.map((c) => c.group))]);
 
@@ -66,6 +77,8 @@
     if (r) cards = r; else say(L('Mit deinen freien Karten geht kein gültiges Deck.', 'Your free cards cannot make a valid deck.'));
   }
 
+  const onDoc = (e: Event) => { if (menu && !(e.target as Element).closest('.sortw')) menu = false; };
+
   async function save(c: string[]) { if (!busy && (await onsave(slot, name, c))) onclose(); }
 
   onMount(() => {
@@ -82,7 +95,7 @@
   const pbonus = $derived(prev ? synergies((inDeck ? cards : [...cards, prev]).map((i) => DEF[i])).includes(DEF[prev].group) : false);
 </script>
 
-<svelte:window bind:innerWidth={w} onkeydown={(e) => { if (e.key === 'Escape') { if (prev) prev = null; else onclose(); } }} />
+<svelte:window bind:innerWidth={w} onclick={onDoc} onkeydown={(e) => { if (e.key === 'Escape') { if (menu) menu = false; else if (prev) prev = null; else onclose(); } }} />
 
 {#snippet thumb(id: string, ww: number, fade = false)}
   <span class="th" class:fade><BetlyCard card={toCard(DEF[id])} width={ww} strength={0} /><b class="cost mono" class:hi={cost(DEF[id]) >= 4} title={L('Deck-Kosten', 'Deck cost')}>{cost(DEF[id])}</b></span>
@@ -122,22 +135,35 @@
     </div>
 
     <div class="tools">
-      <div class="chips" role="group" aria-label={L('Seltenheit', 'Rarity')}>
-        <button class="ui-badge" class:sel={!rar} aria-pressed={!rar} onclick={() => (rar = null)}>{L('Alle', 'All')}</button>
-        {#each RAR as [r, de, en] (r)}<button class="ui-badge" class:sel={rar === r} aria-pressed={rar === r} onclick={() => (rar = rar === r ? null : r)}>{L(de, en)}</button>{/each}
+      <div class="row">
+        <label class="search"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="2" /><path d="m16 16 4.5 4.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg>
+          <input type="search" bind:value={q} placeholder={L('Karte suchen', 'Search cards')} aria-label={L('Karte suchen', 'Search cards')} /></label>
+        <div class="ui-seg rar" role="group" aria-label={L('Seltenheit', 'Rarity')}>
+          <button class:on={!rar} aria-pressed={!rar} onclick={() => (rar = null)}>{L('Alle', 'All')}</button>
+          {#each RAR as [r, de, en] (r)}<button class:on={rar === r} aria-pressed={rar === r} aria-label={L(de, en)} title={L(de, en)} onclick={() => (rar = rar === r ? null : r)}><RarityMark rarity={r} size={15} /></button>{/each}
+        </div>
       </div>
-      <div class="chips" role="group" aria-label={L('Gruppe', 'Group')}>
-        <button class="ui-badge" class:sel={!grp} aria-pressed={!grp} onclick={() => (grp = null)}>{L('Alle Gruppen', 'All groups')}</button>
-        {#each groups as g (g)}<button class="ui-badge" class:sel={grp === g} aria-pressed={grp === g} onclick={() => (grp = grp === g ? null : g)}>{group(g)}</button>{/each}
+      <div class="row">
+        <div class="grp" role="group" aria-label={L('Gruppe', 'Group')}>
+          <button class="gc" class:sel={!grp} aria-pressed={!grp} onclick={() => (grp = null)}>{L('Alle', 'All')}</button>
+          {#each groups as g (g)}<button class="gc" class:sel={grp === g} aria-pressed={grp === g} aria-label={group(g)} title={group(g)} onclick={() => (grp = grp === g ? null : g)}><FieldIcon name={g} size={18} /><span class="gl">{group(g)}</span></button>{/each}
+        </div>
       </div>
-      <label class="sortl">{L('Sortieren', 'Sort')}
-        <select bind:value={sort}>
-          <option value="power">{L('Höchste Kraft', 'Highest power')}</option>
-          <option value="best">{L('Höchster Wert', 'Highest value')}</option>
-          <option value="cost">{L('Kosten', 'Cost')}</option>
-          <option value="name">{L('Name', 'Name')}</option>
-        </select>
-      </label>
+      <div class="row end">
+        <span class="sortw">
+          <span class="ui-seg">
+            <button class="on" aria-haspopup="menu" aria-expanded={menu} onclick={() => (menu = !menu)}><span class="sl">{L('Sortieren', 'Sort')}: </span>{L(...SORTS.find((x) => x[0] === sort)!.slice(1) as [string, string])} <i class="car">▾</i></button>
+            <button class="dir" aria-label={desc ? L('Absteigend, umkehren', 'Descending, reverse') : L('Aufsteigend, umkehren', 'Ascending, reverse')} onclick={() => (desc = !desc)}><i class="arr" class:up={!desc}>↓</i></button>
+          </span>
+          {#if menu}
+            <div class="menu" role="menu">
+              {#each SORTS as [k, de, en] (k)}<button role="menuitemradio" aria-checked={sort === k} class:on={sort === k} onclick={() => pickSort(k)}>{L(de, en)}{#if sort === k}<i>{desc ? '↓' : '↑'}</i>{/if}</button>{/each}
+            </div>
+          {/if}
+        </span>
+        <button class="ui-badge" class:sel={free} aria-pressed={free} onclick={() => (free = !free)} title={L('Blendet Karten aus, die in einem anderen Deck stecken', 'Hides cards that sit in another deck')}>{L('nur verfügbar', 'available only')}</button>
+        <span class="count mono" aria-live="polite">{list.length} / {owned.length}</span>
+      </div>
     </div>
 
     <div class="grid" style="--w:{gw}px">
@@ -183,9 +209,9 @@
   .ed { position: fixed; inset: 0; z-index: 250; display: grid; grid-template-rows: auto minmax(0, 1fr); background: var(--bg); animation: fade .25s var(--ease-snap) backwards; }
   .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px clamp(10px, 3vw, 24px); background: var(--surface); border-bottom: 1px solid var(--line); }
   .bar input { flex: 1 1 140px; max-width: 260px; }
-  .scroll { overflow-y: auto; display: grid; gap: 14px; align-content: start; padding: 14px clamp(10px, 3vw, 24px) 40px; max-width: 1300px; width: 100%; justify-self: center; box-sizing: border-box; }
-  .deck { display: grid; gap: 10px; justify-items: center; padding: 14px; border-radius: 18px; background: var(--surface); border: 1px solid var(--line); }
-  input, select { min-height: 38px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--line-2); background: var(--bg-2); color: var(--text); font: inherit; font-size: 16px; }
+  .scroll { overflow-y: auto; display: grid; gap: 14px; align-content: start; padding: 0 clamp(10px, 3vw, 24px) 40px; max-width: 1300px; width: 100%; justify-self: center; box-sizing: border-box; }
+  .deck { margin-top: 14px; display: grid; gap: 10px; justify-items: center; padding: 14px; border-radius: 18px; background: var(--surface); border: 1px solid var(--line); }
+  input { min-height: 38px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--line-2); background: var(--bg-2); color: var(--text); font: inherit; font-size: 16px; }
   .budget { position: relative; width: min(560px, 100%); height: 30px; border-radius: 999px; background: var(--bg-2); box-shadow: inset 0 0 0 1px var(--line-2); overflow: hidden; display: grid; place-items: center; }
   .fill { position: absolute; inset: 0 auto 0 0; background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 70%, transparent), var(--accent)); border-radius: inherit; transition: width .45s var(--spring-smooth), background .2s; }
   .budget.over .fill { background: linear-gradient(90deg, #c4452f, #ff5b4a); }
@@ -198,8 +224,32 @@
   .bare :global(.card), .pick :global(.card) { pointer-events: none; }
   .chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
   .small { font-size: .8rem; }
-  .tools { display: grid; gap: 8px; justify-items: center; }
-  .sortl { display: inline-flex; align-items: center; gap: 8px; font-size: .85rem; color: var(--muted); }
+  .tools { position: sticky; top: 0; z-index: 5; display: grid; gap: 8px; margin: 0 calc(-1 * clamp(10px, 3vw, 24px)); padding: 8px clamp(10px, 3vw, 24px); background: var(--bg); border-bottom: 1px solid var(--line); }
+  .row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .row.end { justify-content: flex-end; flex-wrap: wrap; }
+  .search { flex: 1 1 180px; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--line-2); background: var(--bg-2); color: var(--muted); }
+  .search input { flex: 1; min-width: 0; min-height: 36px; padding: 0; border: 0; background: none; border-radius: 0; }
+  .search input:focus { outline: none; }
+  .search:focus-within { border-color: var(--accent); }
+  .rar button { padding: 0 11px; min-width: 40px; }
+  .grp { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 2px; max-width: 100%; }
+  .grp::-webkit-scrollbar { display: none; }
+  .gc { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 36px; min-width: 40px; justify-content: center; padding: 0 10px; border-radius: 999px; border: 1px solid var(--line-2); background: var(--surface); color: var(--text); font: inherit; font-size: .8rem; font-weight: 600; cursor: pointer; white-space: nowrap; transition: transform .25s var(--spring-snappy), background .2s; }
+  .gc.sel { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
+  .gc:active { transform: scale(.94); }
+  .sortw { position: relative; }
+  .sortw .car { font-style: normal; opacity: .7; }
+  .sortw .dir { flex: none; min-width: 34px; padding: 0 10px; background: var(--surface-2); color: var(--text); }
+  .arr { display: inline-block; font-style: normal; transition: transform .3s var(--spring-snappy); }
+  .arr.up { transform: rotate(180deg); }
+  .menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 6; min-width: 190px; display: grid; gap: 2px; padding: 6px; border-radius: 14px; background: var(--surface); border: 1px solid var(--line-2); box-shadow: 0 18px 40px -12px #000d; animation: pop2 .25s var(--spring-snappy) backwards; }
+  .menu button { display: flex; justify-content: space-between; align-items: center; min-height: 38px; padding: 0 12px; border: 0; border-radius: 10px; background: none; color: var(--text); font: inherit; font-size: .9rem; cursor: pointer; text-align: left; }
+  .menu button.on { background: color-mix(in srgb, var(--accent) 16%, transparent); font-weight: 700; }
+  .menu i { font-style: normal; color: var(--accent); }
+  .count { font-size: .8rem; color: var(--muted); min-width: 52px; text-align: right; }
+  @media (max-width: 560px) { .gl { display: none; } .row:first-child { flex-wrap: wrap; } .rar { flex: 1 1 auto; } .rar button { flex: 1; } .row.end { justify-content: space-between; flex-wrap: nowrap; } .sl { display: none; } .count { min-width: 0; } }
+  @media (min-width: 900px) { .tools { grid-template-columns: minmax(0, 1fr) auto; align-items: center; } .row:first-child { grid-column: 1 / -1; } }
+  @keyframes pop2 { from { transform: translateY(-4px) scale(.97); opacity: 0; } }
 
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--w), 1fr)); gap: 12px; justify-items: center; }
   .pick { position: relative; display: grid; justify-items: center; gap: 4px; padding: 4px; border: 2px solid transparent; border-radius: 14px; background: none; color: var(--text); font: inherit; cursor: pointer; transition: transform .25s var(--spring-snappy), border-color .2s; }
@@ -223,5 +273,5 @@
   @keyframes fade { from { opacity: 0; } }
   @keyframes pop { from { transform: translate(-50%, -46%) scale(.96); opacity: 0; } }
   @media (hover: hover) and (pointer: fine) { .pick:hover, .bare:hover { transform: translateY(-3px); } }
-  @media (prefers-reduced-motion: reduce) { .ed, .back, .pv { animation: none; } .pick, .bare, .fill { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { .ed, .back, .pv, .menu { animation: none; } .pick, .bare, .fill, .gc, .arr { transition: none; } }
 </style>

@@ -118,6 +118,17 @@
     refresh();
   }
 
+  /** Give up the running duel: it counts as lost (the server rests the deck, or drops you from the tournament). */
+  async function leave() {
+    if (busy) return;
+    busy = true;
+    const r = await rpc<unknown>('duel_leave');
+    busy = false;
+    if (!alive) return;
+    if (r !== undefined) { await refresh(); loadCup(); }
+    home();
+  }
+
   async function play(card: string, value: number, double: boolean) {
     if (!d || busy) return;
     const played = d.round;
@@ -150,7 +161,7 @@
   {#if !authed}
     <p class="muted">{L('Melde dich an, um dich zu duellieren.', 'Sign in to duel.')}</p>
   {:else if d}
-    <DuelTable {d} {rounds} {reveal} {revealIdx} {busy} {title} onplay={play} onnext={() => (reveal = null)} onleave={() => home()}>
+    <DuelTable {d} {rounds} {reveal} {revealIdx} {busy} {title} onplay={play} onnext={() => (reveal = null)} onleave={leave}>
       {#snippet actions()}
         {#if d?.kind === 'cup'}
           {#if d.status === 'won' && cup?.entry?.status === 'playing'}<button class="btn primary" onclick={nextCup}>{L('Nächste Partie', 'Next match')}</button>{/if}

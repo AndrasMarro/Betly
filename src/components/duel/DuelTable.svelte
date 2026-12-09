@@ -3,13 +3,14 @@
   import { onDestroy, type Snippet } from 'svelte';
   import BetlyCard from '../BetlyCard.svelte';
   import CardIcon from '../CardIcon.svelte';
+  import FullscreenButton from '../FullscreenButton.svelte';
   import DuelTutorial from './DuelTutorial.svelte';
   import FieldIcon from './FieldIcon.svelte';
-  import { CARD_GROUPS, STAT_LABELS, type SetCardDef } from '../../lib/cardSet1';
+  import { CARD_GROUPS, type SetCardDef } from '../../lib/cardSet1';
   import { toCard, PACKS } from '../../lib/cards.svelte';
   import { sfx } from '../../lib/sfx';
   import { synergies, total, DECK, FIELD, SYNERGY } from '../../games/duel';
-  import { DEF, L, bonusOf, cardFinal, finalOf, fmt, values, type Duel, type Last } from './rules';
+  import { DEF, L, bonusOf, cardFinal, finalOf, fmt, statLabel, values, type Duel, type Last } from './rules';
 
   let { d, rounds, reveal, revealIdx, busy, title, onplay, onnext, onleave, actions }: {
     d: Duel; rounds: (Last | null)[]; reveal: Last | null; revealIdx: number; busy: boolean; title: string;
@@ -17,7 +18,7 @@
   } = $props();
 
   const nm = (id: string) => L(DEF[id].name[0], DEF[id].name[1]);
-  const label = (c: SetCardDef, k: number) => (k === 0 ? L('Kraft', 'Power') : STAT_LABELS[c.group] ? L(...STAT_LABELS[c.group]![k - 1]) : L(`Wert ${k}`, `Value ${k}`));
+  const label = statLabel;
   const packName = (id: string) => { const p = PACKS.find((x) => x.id === id); return p ? L(p.name[0], p.name[1]) + '-Pack' : id; };
 
   const TUT = 'betly:duel2-tutorial';
@@ -27,23 +28,12 @@
   let picked = $state<string | null>(null);
   let dbl = $state(false);
   let width = $state(340);
-  let root: HTMLElement | undefined;
+  let root = $state<HTMLElement>();
+  let askLeave = $state(false);
+  const cup = $derived(d.kind === 'cup');
+  /** Name of value k as it is called on the cards in your hand (the groups differ: Armor on a tank, Stamina on a horse). */
+  const handNames = (k: number) => [...new Set(d.hand.map((id) => statLabel(DEF[id], k)))].join(' / ');
 
-  // fullscreen: the real Fullscreen API where it works, otherwise a fixed overlay (class fs)
-  let fs = $state(false);
-  let native = false;
-  async function toggleFs() {
-    if (fs) { await leaveFs(); return; }
-    fs = true;
-    try { await root?.requestFullscreen?.(); native = !!document.fullscreenElement; } catch { native = false; }
-  }
-  async function leaveFs() {
-    fs = false;
-    if (document.fullscreenElement) { try { await document.exitFullscreen(); } catch { /* already out */ } }
-    native = false;
-  }
-  function onFsChange() { if (native && !document.fullscreenElement) { fs = false; native = false; } }
-  onDestroy(() => { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); });
   const armed = $derived(dbl && !!d.can_double);
 
   // reveal: a short "thinking" pause, both cards flip together, the numbers count up, the winner glows
@@ -110,10 +100,7 @@
   </figure>
 {/snippet}
 
-<svelte:document onfullscreenchange={onFsChange} />
-<svelte:window onkeydown={(e) => { if (e.key === 'Escape' && fs && !native) leaveFs(); }} />
-
-<section class="dt" class:fs bind:this={root}>
+<section class="dt" bind:this={root}>
   <div class="felt" bind:clientWidth={width} style="--field-ico:1">
     {#if d.field}<span class="motif" aria-hidden="true"><FieldIcon name={d.field} size={360} /></span>{/if}
 
@@ -121,8 +108,8 @@
       <div class="bar">
         <small class="ttl">{title}</small>
         <span class="acts">
-          <button class="btn sm ghost" onclick={toggleFs} aria-pressed={fs} title={L('Vollbild', 'Fullscreen')}>{fs ? L('Vollbild beenden', 'Exit fullscreen') : L('Vollbild', 'Fullscreen')}</button>
-          {#if d.status === 'open' && !reveal}<button class="btn sm ghost" onclick={onleave}>{L('Unterbrechen', 'Pause')}</button>{/if}
+          {#if d.status === 'open' && !reveal}<button class="btn sm ghost" disabled={busy} onclick={() => (askLeave = true)}>{L('Duell verlassen', 'Leave duel')}</button>{/if}
+          <FullscreenButton target={root} />
         </span>
       </div>
       <div class="foe-side">
@@ -193,7 +180,8 @@
       <div class="table zone">
         {#if d.attack === 'bot'}
           <small class="muted">{L('Gegner greift an mit', 'Opponent attacks with')}</small>
-          <strong class="call">{d.value === 0 ? L('Kraft', 'Power') : L(`${d.value}. Wert`, `Value ${d.value}`)}</strong>
+          <strong class="call">{d.value === 0 ? L('Kraft', 'Power') : L(`Wert ${d.value}`, `Value ${d.value}`)}</strong>
+          {#if d.value}<span class="ui-badge neutral">{handNames(d.value)}</span>{/if}
           <small class="muted">{L('Wähle deine Karte.', 'Pick your card.')}</small>
         {:else if picked}
           <small class="muted">{nm(picked)}: {L('Wähle den Wert.', 'Pick the value.')}{armed ? ' ×2' : ''}</small>
@@ -233,23 +221,41 @@
     {/if}
   </div>
 
+  {#if askLeave}
+    <div class="ask" role="presentation" onclick={() => (askLeave = false)}></div>
+    <div class="dlg" role="alertdialog" aria-modal="true" aria-label={L('Duell verlassen', 'Leave duel')}>
+      <h3>{L('Duell verlassen?', 'Leave the duel?')}</h3>
+      <p>{cup ? L('Du scheidest aus.', 'You are out of the tournament.') : L('Das Duell zählt als verloren, das Deck ruht 15 Minuten.', 'The duel counts as lost, the deck rests for 15 minutes.')}</p>
+      <div class="chips">
+        <button class="btn" onclick={() => (askLeave = false)}>{L('Weiterspielen', 'Keep playing')}</button>
+        <button class="btn primary danger" disabled={busy} onclick={() => { askLeave = false; onleave(); }}>{L('Verlassen', 'Leave')}</button>
+      </div>
+    </div>
+  {/if}
   {#if tut}<DuelTutorial onclose={closeTut} />{/if}
 </section>
 
 <style>
   .dt { display: block; min-width: 0; max-width: 100%; }
-  .dt.fs { position: fixed; inset: 0; z-index: 500; overflow-y: auto; background: #0b0d12; }
+  .dt:fullscreen { overflow-y: auto; background: #0b0d12; }
+  .dt:fullscreen .felt { border-radius: 0; min-height: 100dvh; }
+  .ask { position: fixed; inset: 0; z-index: 600; background: #000a; animation: fade .2s var(--ease-snap) backwards; }
+  .dlg { position: fixed; z-index: 601; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(380px, calc(100% - 24px)); display: grid; gap: 12px; padding: 20px; border-radius: 20px; background: var(--surface); color: var(--text); border: 1px solid var(--line-2); box-shadow: 0 30px 80px -20px #000d; text-align: center; animation: pop .4s var(--spring-snappy) backwards; }
+  .dlg h3 { margin: 0; } .dlg p { margin: 0; color: var(--muted); }
+  .dlg .chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+  .dlg .danger { background: #c4452f; border-color: transparent; color: #fff; }
+  @keyframes fade { from { opacity: 0; } }
+  @keyframes pop { from { transform: translate(-50%, -46%) scale(.96); opacity: 0; } }
   .felt { position: relative; isolation: isolate; display: flex; flex-direction: column; align-items: center; gap: 14px; padding: clamp(10px, 2.4vw, 26px); min-height: 100%; box-sizing: border-box; border-radius: 22px; overflow: hidden;
     background: radial-gradient(120% 90% at 50% 45%, #2c7a54 0%, #1d5a3d 45%, #0d2c1f 100%); box-shadow: inset 0 0 0 5px #5b3a1f, inset 0 0 0 7px #8a5e32, inset 0 0 120px 20px #000a; color: #f3f1e6; }
   .felt::before { content: ''; position: absolute; inset: 0; z-index: -1; background: repeating-linear-gradient(45deg, #ffffff06 0 2px, transparent 2px 5px); }
-  .dt.fs .felt { border-radius: 0; min-height: 100dvh; }
   .motif { position: absolute; z-index: -1; left: 50%; top: 50%; transform: translate(-50%, -50%); color: #ffffff; opacity: .07; pointer-events: none; }
   .felt :global(.muted), .felt .score small, .felt .rounds small { color: #cfe3d6; }
 
   .top { align-self: stretch; display: grid; justify-items: center; gap: 8px; }
   .bar { align-self: stretch; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .ttl { font-size: .85rem; color: #cfe3d6; }
-  .acts { display: flex; gap: 6px; }
+  .acts { display: flex; align-items: center; gap: 6px; }
   .acts .btn { background: #0006; color: #f3f1e6; border-color: #fff4; }
   .foe-side { display: grid; justify-items: center; gap: 4px; }
   .foe-lbl { font-size: .72rem; text-transform: uppercase; letter-spacing: .08em; color: #cfe3d6; }
@@ -343,6 +349,7 @@
   @media (hover: hover) and (pointer: fine) { .val:hover, .pick:hover:not(:disabled) { transform: translateY(-4px); } }
   @media (max-width: 560px) { .felt { border-radius: 16px; gap: 10px; } .call { font-size: 2rem; } .versus { gap: 10px; } figcaption { font-size: 1.7rem; } }
   @media (prefers-reduced-motion: reduce) {
+    .ask, .dlg { animation: none; }
     figure, figure .face, .x2, .botdbl, .loot span, .think i { animation: none; }
     figure, .val, .pick, .mark, .rounds li, .bk { transition: none; }
   }

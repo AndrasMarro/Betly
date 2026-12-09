@@ -28,7 +28,7 @@
     market: ['market', 'Schwarzmarkt', 'Black market', 'Markt', 'Market'],
     lucky: ['lucky', 'Wonder Pick', 'Wonder Pick', 'Wonder', 'Wonder'],
     duel: ['duel', 'Duell', 'Duel', 'Duell', 'Duel'],
-    handel: ['trade', 'Basar', 'Bazaar', 'Basar', 'Bazaar'],
+    handel: ['bazaar', 'Basar', 'Bazaar', 'Basar', 'Bazaar'],
     armory: ['weapon', 'Kisten öffnen', 'Open crates', 'Kisten', 'Crates'],
     arsenal: ['album', 'Arsenal', 'Arsenal', 'Arsenal', 'Arsenal'],
     showroom: ['showroom', 'Showroom', 'Showroom', 'Show', 'Show'],

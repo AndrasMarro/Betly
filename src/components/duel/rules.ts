@@ -1,5 +1,5 @@
 // Duell 2.0, shared by the duel page and its parts: types of the server state, the deck budget and the RPC call.
-import { ALL_CARDS, type CardGroup, type SetCardDef } from '../../lib/cardSet1';
+import { ALL_CARDS, STAT_LABELS, type CardGroup, type SetCardDef } from '../../lib/cardSet1';
 import { sb } from '../../lib/account.svelte';
 import { say } from '../../lib/ranks.svelte';
 import { settings } from '../../lib/state.svelte';
@@ -29,6 +29,8 @@ export const cardFinal = (id: string, deck: readonly string[], field: CardGroup 
   return { ...c, power: f[0], stats: c.stats.map((s, i) => [s[0], s[1], f[i + 1]] as [string, string, number]) };
 };
 export { values, FIELD, SYNERGY };
+/** Name of value k on a card, as printed on it: Power, then the two group stats; cards without own stats say Power for all three. */
+export const statLabel = (c: SetCardDef, k: number) => (k > 0 && STAT_LABELS[c.group] ? L(...STAT_LABELS[c.group]![k - 1]) : L('Kraft', 'Power'));
 
 export type Stage = {
   n: number; name_de: string; name_en: string; field: CardGroup | null; skill?: number; edge: number;

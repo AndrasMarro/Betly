@@ -2834,6 +2834,62 @@ async function best(db: PGlite, uid: string, score: number) {
 }
 
 
+// ---------- 048 leave a running bot duel ----------
+{
+  const { CARD_SET_1 } = await import('../src/lib/cardSet1.ts');
+  const { cost, CUP } = await import('../src/games/duel.ts');
+  const db = await fresh(true);
+  await db.exec(readFileSync(new URL('048_duel_leave.sql', dir), 'utf8')); // repeat safe
+  await db.exec(`create or replace function public.trade_start() returns timestamptz language sql stable set search_path = '' as $$ select now() - interval '30 days' $$`);
+  const call = (uid: string | null, sql: string, args: unknown[] = []) => as(db, uid, () => db.query<Record<string, any>>(sql, args));
+  const j = async (uid: string, sql: string, args: unknown[] = []) => (await call(uid, `select ${sql} r`, args)).rows[0].r;
+  const bal = async (u: string) => Number((await db.query<{ balance: string }>(`select balance from public.wallets where user_id = $1`, [u])).rows[0].balance);
+  const cheap = CARD_SET_1.filter((c) => cost(c) === 1).slice(0, 6).map((c) => c.id);
+  const mk = async () => {
+    const id = await user(db);
+    await db.query(`update public.profiles set created_at = now() - interval '10 days' where id = $1`, [id]);
+    await call(id, `select * from public.my_wallet()`);
+    await db.query(`insert into public.inventory (user_id, card_id, qty) select $1, id, 1 from public.cards`, [id]);
+    await j(id, `public.duel_save_deck(1, 'A', $1)`, [cheap]);
+    return id;
+  };
+  const u = await mk();
+  await assert.rejects(j(u, `public.duel_leave()`), /duel/); // nothing open
+  await assert.rejects(call(null, `select public.duel_leave()`), /permission denied/);
+
+  // campaign: lost, deck rests, no reward
+  const b0 = await bal(u);
+  const d0 = await j(u, `public.duel_start(1, 1)`);
+  assert.equal(d0.status, 'open');
+  const st = await j(u, `public.duel_leave()`);
+  assert.equal(st.duel.status, 'lost');
+  assert.equal(st.duel.reward, null);
+  assert.ok(st.decks[0].rest_until);
+  assert.equal(await bal(u), b0);
+  await assert.rejects(j(u, `public.duel_leave()`), /duel/); // second call changes nothing
+  assert.equal((await j(u, `public.duel_state()`)).duel.status, 'lost');
+  await assert.rejects(j(u, `public.duel_start(1, 1)`), /rest/); // the resting deck cannot start again
+
+  // cup: leave in the semi-final, prize paid exactly once
+  const c = await mk();
+  await db.query(`update public.wallets set balance = 10000 where user_id = $1`, [c]);
+  await j(c, `public.cup_enter(1)`);
+  let duel = (await j(c, `public.cup_next()`)).duel;
+  await db.query(`update public.duels set bot_edge = -200, bot_skill = 0 where user_id = $1`, [c]);
+  while (duel.status === 'open') duel = await j(c, `public.duel_play($1, 0)`, [duel.hand[0]]);
+  duel = (await j(c, `public.cup_next()`)).duel;
+  assert.equal(duel.cup_round, 2);
+  const b1 = await bal(c);
+  assert.equal((await j(c, `public.duel_leave()`)).duel.status, 'lost');
+  const e = (await j(c, `public.cup_state()`)).entry;
+  assert.deepEqual([e.status, e.prize], ['out', CUP.semi]);
+  assert.equal(await bal(c), b1 + CUP.semi);
+  await assert.rejects(j(c, `public.duel_leave()`), /duel/);
+  assert.equal(await bal(c), b1 + CUP.semi);
+  assert.equal((await db.query(`select 1 from public.ledger where user_id = $1 and delta = $2 and reason = 'duel'`, [c, CUP.semi])).rows.length, 1);
+}
+
+
 // ---------- 042 wonder pick: 5 offers plus one from a friend's pack ----------
 {
   const db = await fresh(true);
