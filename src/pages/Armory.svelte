@@ -94,10 +94,9 @@
     const center = (viewport?.clientWidth ?? 600) / 2;
     const target = WIN_AT * STEP + ITEM / 2 - center + (Math.random() - 0.5) * ITEM * 0.7;
     const still = reduce();
-    const dur = still ? 300 : quick ? 1600 : 5600;
+    const dur = still ? 300 : quick ? 1600 : 6400;
     const acc = still || quick ? 0 : 500; // soft start: ease-in for 0.5 s, then a long run-out
-    // near miss: glide a bit past the prize, hang there, then creep back onto it (result unchanged)
-    const over = still || quick ? 0 : ITEM * (0.5 + Math.random() * 0.15);
+    const over = 0; // no overshoot: the reel runs out and stops on the prize
     const t0 = performance.now();
     let last = -1;
     await new Promise<void>((done) => {
@@ -115,21 +114,7 @@
       raf = requestAnimationFrame(frame);
     });
     if (!alive) return;
-    if (over) {
-      await wait(450);
-      if (!alive) return;
-      const b0 = performance.now();
-      await new Promise<void>((done) => {
-        const back = (now: number) => {
-          const k = Math.min(1, (now - b0) / 650);
-          offset = target + over * (1 - k * k * (3 - 2 * k));
-          if (k < 1 && alive) raf = requestAnimationFrame(back); else done();
-        };
-        raf = requestAnimationFrame(back);
-      });
-      if (!alive) return;
-      glow = RCOLOR[prize.rarity];
-    }
+    glow = RCOLOR[prize.rarity];
     await wait(quick ? 100 : 700);
     rec.play(7.58, undefined, prize.rarity >= 2 ? 0.8 : 0.55);
     if (prize.rarity >= 1) reveal(prize.rarity);

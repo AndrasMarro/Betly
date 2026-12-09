@@ -27,12 +27,13 @@
   const label = (c: SetCardDef, k: number) => (k === 0 ? L('Kraft', 'Power') : STAT_LABELS[c.group] ? L(...STAT_LABELS[c.group]![k - 1]) : L(`Wert ${k}`, `Value ${k}`));
   const fmt = (n: number) => n.toLocaleString('de-CH');
   const DAY = 24 * 3600 * 1000;
+  const MAX_STAKE = 1000; // server cap (migration 041)
 
   const WHY: Record<string, [string, string]> = {
     login: ['Bitte zuerst anmelden.', 'Please sign in first.'],
     self: ['Du kannst dich nicht selbst einladen.', 'You cannot invite yourself.'],
     friend: ['Nur Freunde können eingeladen werden.', 'Only friends can be invited.'],
-    stake: ['Ungültiger Einsatz (0 bis 100 000).', 'Invalid stake (0 to 100,000).'],
+    stake: ['Ungültiger Einsatz (0 bis 1 000).', 'Invalid stake (0 to 1,000).'],
     account: ['Mit Einsatz geht es erst mit einem älteren, angemeldeten Konto (kein Gast).', 'With a stake you need an older, signed-in account (no guest).'],
     deck: ['Dieses Deck geht nicht (6 verschiedene eigene Karten).', 'This deck does not work (6 different cards you own).'],
     funds: ['Zu wenig Credits für den Einsatz.', 'Not enough credits for the stake.'],
@@ -77,7 +78,7 @@
   const done = $derived(list?.filter((x) => !['invited', 'open'].includes(x.status)) ?? []);
   const deckSlots = $derived(decks.map((x) => x.slot));
   const deckName = (n: number) => decks.find((x) => x.slot === n)?.name ?? `Deck ${n}`;
-  const maxStake = $derived(Math.min(100000, Math.max(0, Math.floor(wallet.balance))));
+  const maxStake = $derived(Math.min(MAX_STAKE, Math.max(0, Math.floor(wallet.balance))));
 
   /** Take over a fresh list; a new round while a duel is on the table triggers the reveal of its last result. */
   function take(l: FD[]) {
@@ -113,7 +114,7 @@
   }
   async function invite() {
     if (!to) return;
-    const r = await act('fd_invite', { p_to: to, p_slot: inSlot, p_stake: Math.max(0, Math.min(100000, Math.floor(stakeIn) || 0)) }, true);
+    const r = await act('fd_invite', { p_to: to, p_slot: inSlot, p_stake: Math.max(0, Math.min(MAX_STAKE, Math.floor(stakeIn) || 0)) }, true);
     if (r) { inviting = false; say(L('Einladung gesendet.', 'Invitation sent.')); load(); }
   }
   async function accept(x: FD) {
@@ -188,7 +189,7 @@
           <input type="number" min="0" max={maxStake} step="10" bind:value={stakeIn} inputmode="numeric" />
         </label>
         <span class="chips">
-          {#each [0, 100, 1000, 10000] as n (n)}<button type="button" class="tag" disabled={n > maxStake} onclick={() => (stakeIn = n)}>{n ? fmt(n) : '0'}</button>{/each}
+          {#each [0, 100, 500, 1000] as n (n)}<button type="button" class="tag" disabled={n > maxStake} onclick={() => (stakeIn = n)}>{n ? fmt(n) : '0'}</button>{/each}
           <button type="button" class="tag" disabled={!maxStake} onclick={() => (stakeIn = maxStake)}>Max</button>
         </span>
         <small class="muted">{L('Der Einsatz wird sofort abgebucht. Wer mehr Punkte holt, bekommt beide Einsätze, bei Gleichstand geht jedem seiner zurück.', 'The stake is taken at once. Most points wins both stakes; on a tie everyone gets theirs back.')}</small>

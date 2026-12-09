@@ -229,7 +229,6 @@ def field(root):
     for x in (-W / 2 - 0.04, W / 2 + 0.04):  # side handles
         cube(f'field-handle{x}', 0.04, 0.5, 0.06, (x, 0, H * 0.72), steel, bevel=0.012, parent=root)
         for y in (-0.22, 0.22): cube(f'field-hb{x}{y}', 0.07, 0.04, 0.1, (x - math.copysign(0.02, x), y, H * 0.72), steel, bevel=0.008, parent=root)
-    art_plane('silver-wing', 1.75, 1.09, (0, 0, T + H * 0.74 + 0.004), (0, 0, math.radians(-6)), root)
     return hinge
 
 def arsenal(root):
@@ -247,7 +246,6 @@ def arsenal(root):
     cube('arsenal-ridge', W - 0.5, 0.36, 0.07, (0, -D / 2, LID * 1.0), plain, bevel=0.03, segs=4, parent=hinge)
     cube('arsenal-plate', 0.8, 0.025, 0.24, (0, -D / 2 - 0.02, H * 0.46), m_metal('arsenal-silver', (0.82, 0.82, 0.86), 0.25), bevel=0.01, parent=root)
     cube('arsenal-hasp', 0.14, 0.04, 0.2, (0, -D - 0.025, LID * 0.1), plain, bevel=0.015, parent=hinge)
-    art_plane('golden-edge', 1.75, 1.09, (0, 0, T + H * 0.74 + 0.004), (0, 0, math.radians(4)), root)
     return hinge
 
 def prototype(root):
@@ -276,7 +274,6 @@ def prototype(root):
     cube('proto-top-strip2', 0.03, D - 0.3, 0.03, (W / 2 - 0.06, -D / 2, 0.205), pink, bevel=0.01, parent=hinge)
     # the weapon floats above a glow pad
     cube('proto-pad', 1.5, 0.55, 0.02, (0, 0, 0.25), m_glow('proto-padglow', (0.15, 0.25, 1.0), 0.8), bevel=0.005, parent=root)
-    art_plane('quantum-edge', 1.8, 1.125, (0, 0.05, 0.56), (math.radians(76), 0, math.radians(-4)), root)
     l = bpy.data.lights.new('proto-inner', 'POINT'); l.energy = 40; l.color = (0.5, 0.6, 1.0); l.shadow_soft_size = 0.4
     lo = link(bpy.data.objects.new('proto-inner', l)); lo.location = (0, 0.25, 0.72); lo.parent = root; lo.visible_camera = lo.visible_glossy = lo.visible_transmission = False
     return hinge

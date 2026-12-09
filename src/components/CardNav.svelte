@@ -45,7 +45,7 @@
   const inbox = $derived(trades.list.filter((t) => t.dir === 'in' && t.status === 'open').length);
   const trading = $derived(TRADE.includes(current));
   const MAIN: Record<Side, string[]> = { cards: ['packs', 'album', 'duel', 'handel'], cases: ['armory', 'arsenal'] };
-  const AUX = ['showroom', 'achievements', 'shop', 'cards-guide'];
+  const AUX = ['showroom', 'achievements', 'shop'];
   const SWITCH: [Side, string, string][] = [['cards', 'Karten', 'Cards'], ['cases', 'Kisten', 'Crates']];
 </script>
 
@@ -69,9 +69,9 @@
   </div>
   <div class="aux">
     {#each AUX as id (id)}
-      {@const [ico, de, en] = T[id]}
-      <a href="#/{id}" class:on={current === id} aria-current={current === id ? 'page' : undefined} aria-label={L(de, en)} title={L(de, en)}>
-        <CardIcon name={ico} size={18} />
+      {@const [ico, de, en, sde, sen] = T[id]}
+      <a href="#/{id}" class:on={current === id} aria-current={current === id ? 'page' : undefined} title={L(de, en)}>
+        <CardIcon name={ico} size={16} /><span class="full">{L(de, en)}</span><span class="short">{L(sde, sen)}</span>
         {#if id === 'achievements' && claimable()}<span class="dot" aria-label={L('Abholbar', 'Claimable')}></span>{/if}
       </a>
     {/each}
@@ -95,8 +95,8 @@
   .tabs::-webkit-scrollbar { display: none; }
   .tabs a { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-weight: 600; padding: 11px 14px 13px; position: relative; white-space: nowrap; text-decoration: none; border-radius: 10px 10px 0 0; transition: color .2s var(--ease-snap), transform .2s var(--ease-snap); }
   .tabs a.on, .sub a.on { color: var(--text); }
-  .aux { display: flex; gap: 2px; margin-left: auto; }
-  .aux a { position: relative; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; color: var(--muted); }
+  .aux { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; padding-block: 5px; }
+  .aux a { position: relative; display: inline-flex; align-items: center; gap: 7px; padding: 7px 12px; border: 1px solid var(--line-2); border-radius: 999px; background: var(--bg-2); color: var(--text); font-size: .84rem; font-weight: 600; text-decoration: none; white-space: nowrap; }
   .aux a.on { background: var(--surface-2); color: var(--accent); }
   .tabs a:active { transform: scale(.97); }
   .ind { position: absolute; left: 0; bottom: 0; width: 1px; height: 3px; border-radius: 3px 3px 0 0; background: var(--accent); transform-origin: 0 0; transform: translateX(var(--x, 0px)) scaleX(var(--w, 0)); pointer-events: none; }
@@ -105,12 +105,12 @@
   .sub a { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; padding: 4px 12px; border-radius: 999px; font-size: .84rem; font-weight: 600; color: var(--muted); text-decoration: none; border: 1px solid var(--line); }
   .sub a.on { background: var(--surface-2); border-color: var(--line-2); }
   .short { display: none; }
-  .dot { position: absolute; top: 4px; right: 4px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--surface); pointer-events: none; }
+  .dot { position: absolute; top: -2px; right: -2px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--surface); pointer-events: none; }
   .mk { background: var(--accent); color: var(--accent-ink); font-size: .72rem; font-weight: 700; padding: 1px 7px; border-radius: 999px; }
   @media (hover: hover) { .tabs a:not(.on):hover, .seg a:not(.on):hover, .sub a:not(.on):hover { color: var(--text); } }
   @media (max-width: 760px) { .tabs a { padding: 10px 11px 12px; gap: 6px; } .seg, .aux { margin-top: 6px; } .tabs { order: 1; flex-basis: 100%; } .sub { order: 2; } }
   @media (max-width: 520px) {
-    .full { display: none; } .short { display: inline; font-size: .85rem; } .tabs a { padding: 9px 10px 11px; } .tabs a :global(svg) { display: none; }
+    .full { display: none; } .short { display: inline; font-size: .85rem; } .tabs a { padding: 9px 10px 11px; } .tabs a :global(svg) { display: none; } .aux { gap: 4px; } .aux a { padding: 6px 9px; gap: 5px; font-size: .8rem; } .aux a :global(svg) { display: inline; }
   }
   @media (prefers-reduced-motion: reduce) { .tabs:global([data-ready]) .ind { transition: none; } .tabs a, .seg a { transition: none; } }
 </style>

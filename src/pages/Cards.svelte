@@ -60,7 +60,7 @@
 
 <section class="wrap shell">
   <header class="head" bind:this={headEl}>
-    <h1>{L('Tresor', 'Vault')}<span class="beta">Beta</span></h1>
+    <h1>{L('Tresor', 'Vault')}<span class="beta">Beta</span><a class="guide" href="#/cards-guide" class:on={page === 'cards-guide'} aria-label={L('Anleitung', 'Guide')}>? Guide</a></h1>
     <div class="tools"><SupplyBar />{#if account.user}<QuestPanel />{/if}</div>
   </header>
   <CardNav current={page} />
@@ -78,6 +78,8 @@
   .head { display: flex; justify-content: space-between; align-items: center; gap: 12px 16px; flex-wrap: wrap; margin-bottom: 8px; }
   h1 { margin: 0; font-size: 1.5rem; letter-spacing: -0.02em; display: flex; align-items: center; gap: 10px; }
   .beta { padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line-2); font-size: .62rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+  .guide { display: inline-flex; align-items: center; gap: 6px; padding: 4px 11px; border: 1px solid var(--line-2); border-radius: 999px; background: var(--bg-2); color: var(--text); font-size: .8rem; font-weight: 600; letter-spacing: 0; text-decoration: none; }
+  .guide.on { color: var(--accent); }
   .tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   .stage { position: relative; min-width: 0; margin-top: 12px; }
   .pane { animation: in .35s var(--spring-snappy) backwards; }

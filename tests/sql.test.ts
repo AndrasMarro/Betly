@@ -2388,6 +2388,7 @@ async function best(db: PGlite, uid: string, score: number) {
   const { CARD_SET_1 } = await import('../src/lib/cardSet1.ts');
   const db = await fresh(true);
   await db.exec(readFileSync(new URL('040_friend_duel.sql', dir), 'utf8')); // repeat safe
+  await db.exec(readFileSync(new URL('041_duel_stake_cap.sql', dir), 'utf8')); // stake at most 1000
   await db.exec(`create or replace function public.trade_start() returns timestamptz language sql stable set search_path = '' as $$ select now() - interval '30 days' $$`);
   const call = (uid: string, sql: string, args: unknown[] = []) => as(db, uid, () => db.query<Record<string, any>>(sql, args));
   const j = async (uid: string, sql: string, args: unknown[] = []) => (await call(uid, `select ${sql} r`, args)).rows[0].r;
@@ -2411,7 +2412,10 @@ async function best(db: PGlite, uid: string, score: number) {
   await assert.rejects(j(a, `public.fd_invite($1, 1, -5)`, [b]), /stake/);
   await assert.rejects(j(a, `public.fd_invite($1, 2, 100)`, [b]), /deck/);
   await assert.rejects(j(a, `public.fd_invite($1, 1, 100)`, [y]), /account/);
-  await assert.rejects(j(a, `public.fd_invite($1, 1, 100000)`, [b]), /funds/);
+  await assert.rejects(j(a, `public.fd_invite($1, 1, 1001)`, [b]), /stake/); // capped at 1000 (041)
+  await assert.rejects(db.query(`insert into public.friend_duels (a, b, stake, a_deck, a_hand) values ($1, $2, 5000, '{}', '{}')`, [a, b]), /friend_duels_stake_max/);
+  await db.query(`update public.wallets set balance = 500 where user_id = $1`, [c]); await befriend(c, b);
+  await assert.rejects(j(c, `public.fd_invite($1, 1, 800)`, [b]), /funds/);
   await j(a, `public.fd_invite($1, 1, 0)`, [y]); // free duels are fine for young accounts
   await assert.rejects(call(a, `select * from public.friend_duels`), /permission denied/);
   let da = await j(a, `public.fd_invite($1, 1, 200)`, [b]);
