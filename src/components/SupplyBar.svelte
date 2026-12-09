@@ -10,7 +10,7 @@
   $effect(() => { const id = setInterval(() => (now = Date.now()), 30000); return () => clearInterval(id); });
   const s = $derived(supplies.v);
   const next = $derived.by(() => {
-    if (!s?.next_refill || s.energy >= 3) return '';
+    if (!s?.next_refill || s.energy >= 4) return '';
     const m = Math.max(0, Math.ceil((new Date(s.next_refill).getTime() - now) / 60000));
     return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
   });
@@ -30,10 +30,10 @@
 
 {#if account.user && s}
   <div class="sup">
-    <div class="sc e" title={L('Energie: jeder Wonder Pick kostet 1. Sie füllt sich mit der Zeit bis 3 auf.', 'Energy: each Wonder Pick costs 1. It refills over time up to 3.') + (next ? L(` Nächste Energie in ${next}`, ` Next energy in ${next}`) : '')}>
+    <div class="sc e" title={L('Energie: jeder Wonder Pick kostet 1. Sie füllt sich mit der Zeit bis 4 auf.', 'Energy: each Wonder Pick costs 1. It refills over time up to 4.') + (next ? L(` Nächste Energie in ${next}`, ` Next energy in ${next}`) : '')}>
       <span class="ic"><CardIcon name="energy" size={18} /></span>
       <span class="tx">{#key pops[0]}<b class="mono n" class:pop={pops[0] > 0}>{s.energy}</b>{/key}<small>{L('Energie', 'Energy')}</small></span>
-      <span class="pips" aria-hidden="true">{#each [0, 1, 2] as i}<i class:f={i < s.energy}></i>{/each}</span>
+      <span class="pips" aria-hidden="true">{#each [0, 1, 2, 3] as i}<i class:f={i < s.energy}></i>{/each}</span>
       {#if next}<span class="eta mono">{next}</span>{/if}
     </div>
     <div class="sc t" title={L('Tauschmarken: begrenzen, wie viel du direkt tauschen darfst. Maximal 3.', 'Trade tokens: limit how much you can trade directly. Max 3.')}>

@@ -317,8 +317,8 @@ import { CLASSIC_CASES, atLeastOneGold, caseRtp as cr } from '../src/games/arcad
 import { newSnake, step, factor, dailyMods, DEFAULT_MODS, multiplier } from '../src/games/snake.ts';
 import { rng, dailyGame } from '../src/lib/daily.ts';
 import { take } from '../src/lib/overflow.ts';
-// full storage: only what does not fit is exchanged, and several claims fill the storage one after another
-{ const s = { energy: 2, tokens: 3 }; assert.deepEqual(take(s, { reward_kind: 'energy', reward: 1, extra_kind: 'tokens', extra: 1 }), { energy: 0, tokens: 1 }); assert.deepEqual(take(s, { reward_kind: 'energy', reward: 1 }), { energy: 1, tokens: 0 }); }
+// full storage: only what does not fit is exchanged, and several claims fill the storage one after another (energy holds 4, tokens 3)
+{ const s = { energy: 3, tokens: 3 }; assert.deepEqual(take(s, { reward_kind: 'energy', reward: 1, extra_kind: 'tokens', extra: 1 }), { energy: 0, tokens: 1 }); assert.deepEqual(take(s, { reward_kind: 'energy', reward: 1 }), { energy: 1, tokens: 0 }); }
 {
   const r = rng(1);
   const s = newSnake({ ...DEFAULT_MODS, rare: false }, r);

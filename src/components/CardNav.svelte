@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  // Two sides of the vault; the icons on the right belong to both. Trading is one tab with three pages.
+  // Two sides of the vault; the icons on the right belong to both. The Bazaar is one tab with three pages (shown as a second row).
   export const SIDES = {
     cards: ['packs', 'album', 'duel', 'trades', 'lucky', 'market'],
     cases: ['armory', 'arsenal'],
@@ -28,7 +28,7 @@
     market: ['market', 'Schwarzmarkt', 'Black market', 'Markt', 'Market'],
     lucky: ['lucky', 'Wonder Pick', 'Wonder Pick', 'Wonder', 'Wonder'],
     duel: ['duel', 'Duell', 'Duel', 'Duell', 'Duel'],
-    handel: ['trade', 'Handel', 'Trading', 'Handel', 'Trade'],
+    handel: ['trade', 'Basar', 'Bazaar', 'Basar', 'Bazaar'],
     armory: ['weapon', 'Kisten öffnen', 'Open crates', 'Kisten', 'Crates'],
     arsenal: ['album', 'Arsenal', 'Arsenal', 'Arsenal', 'Arsenal'],
     showroom: ['showroom', 'Showroom', 'Showroom', 'Show', 'Show'],
@@ -44,8 +44,8 @@
   });
   const inbox = $derived(trades.list.filter((t) => t.dir === 'in' && t.status === 'open').length);
   const trading = $derived(TRADE.includes(current));
-  const MAIN: Record<Side, string[]> = { cards: ['packs', 'album', 'duel', 'handel'], cases: ['armory', 'arsenal'] };
   const AUX = ['showroom', 'achievements', 'shop'];
+  const MAIN: Record<Side, string[]> = { cards: ['packs', 'album', 'duel', 'handel', ...AUX], cases: ['armory', 'arsenal', ...AUX] };
   const SWITCH: [Side, string, string][] = [['cards', 'Karten', 'Cards'], ['cases', 'Kisten', 'Crates']];
 </script>
 
@@ -64,19 +64,12 @@
         <CardIcon name={ico} size={18} />
         <span class="full">{L(de, en)}</span><span class="short">{L(sde, sen)}</span>
         {#if id === 'handel' && inbox}<span class="ui-count">{inbox}</span>{/if}
-      </a>
-    {/each}
-  </div>
-  <div class="aux">
-    {#each AUX as id (id)}
-      {@const [ico, de, en, sde, sen] = T[id]}
-      <a class="ui-pill" href="#/{id}" class:on={current === id} aria-current={current === id ? 'page' : undefined} title={L(de, en)}>
-        <CardIcon name={ico} size={16} /><span class="full">{L(de, en)}</span><span class="short">{L(sde, sen)}</span>
         {#if id === 'achievements' && claimable()}<span class="dot" aria-label={L('Abholbar', 'Claimable')}></span>{/if}
       </a>
     {/each}
   </div>
   {#if trading}
+    <i class="br" aria-hidden="true"></i>
     <div class="ui-seg sub">
       {#each TRADE as id}
         {@const [, de, en] = T[id]}
@@ -92,18 +85,18 @@
   .tabs::-webkit-scrollbar { display: none; }
   .tabs a { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-weight: 600; padding: 11px 14px 13px; position: relative; white-space: nowrap; text-decoration: none; border-radius: 10px 10px 0 0; transition: color .2s var(--ease-snap), transform .2s var(--ease-snap); }
   .tabs a.on { color: var(--text); }
-  .aux { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; padding-block: 5px; }
-  .aux a.on { color: var(--accent); }
   .tabs a:active { transform: scale(.97); }
   .ind { position: absolute; left: 0; bottom: 0; width: 1px; height: 3px; border-radius: 3px 3px 0 0; background: var(--accent); transform-origin: 0 0; transform: translateX(var(--x, 0px)) scaleX(var(--w, 0)); pointer-events: none; }
   .tabs:global([data-ready]) .ind { transition: transform .5s var(--spring-smooth); }
-  .sub { margin: 8px 0; width: fit-content; }
+  .br { flex-basis: 100%; height: 0; order: 1; }
+  .sub { order: 2; margin: 8px 0; }
+  .tabs { order: 0; }
   .short { display: none; }
-  .dot { position: absolute; top: -2px; right: -2px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--surface); pointer-events: none; }
+  .dot { position: absolute; top: 7px; right: 4px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--surface); pointer-events: none; }
   @media (hover: hover) { .tabs a:not(.on):hover  { color: var(--text); } }
-  @media (max-width: 760px) { .tabs a { padding: 10px 11px 12px; gap: 6px; } .cn > .ui-seg:first-child, .aux { margin-top: 6px; } .tabs { order: 1; flex-basis: 100%; } .sub { order: 2; } }
+  @media (max-width: 760px) { .tabs a { padding: 10px 11px 12px; gap: 6px; } .cn > .ui-seg:first-child { margin-top: 6px; } .tabs { flex-basis: 100%; } }
   @media (max-width: 520px) {
-    .full { display: none; } .short { display: inline; font-size: .85rem; } .tabs a { padding: 9px 10px 11px; } .tabs a :global(svg) { display: none; } .aux { gap: 4px; } .aux a { padding: 0 10px; gap: 5px; font-size: .8rem; min-height: 32px; } .aux a :global(svg) { display: inline; }
+    .full { display: none; } .short { display: inline; font-size: .85rem; } .tabs a { padding: 9px 10px 11px; } .tabs a :global(svg) { display: none; }
   }
   @media (prefers-reduced-motion: reduce) { .tabs:global([data-ready]) .ind { transition: none; } .tabs a { transition: none; } }
 </style>

@@ -22,7 +22,8 @@
   const RK = ['common', 'uncommon', 'holo', 'ultra', 'gold'];
   let innerWidth = $state(400);
   let ow = $state(0); // width of the offer grid: 5 small cards must fit inside one tile
-  const mw = $derived(Math.max(44, Math.min(104, Math.floor(((ow > 640 ? (ow - 12) / 2 : ow) - 16 - 4 * 6) / 5))));
+  const cols = $derived(ow > 1000 ? 3 : ow > 640 ? 2 : 1);
+  const mw = $derived(Math.max(44, Math.min(104, Math.floor(((ow - (cols - 1) * 12) / cols - 16 - 4 * 6) / 5))));
   const cw = $derived(Math.max(84, Math.min(190, Math.floor((innerWidth - 56 - 4 * 10) / 5))));
 
   let activeId = $state<string | null>(null);
@@ -44,8 +45,13 @@
   $effect(() => { if (account.user) { loadSupplies(); loadLucky(); } });
   const cards = $derived(phase === 'reveal' ? shown : (active?.cards ?? []));
   const rar = (id: string) => RK.indexOf(DEF[id].rarity);
-  /** Energy per pick, same rule as lucky_cost on the server: Holo 1, Full-Art 2, Gold 3. */
-  const cost = (cs: string[]) => Math.max(1, Math.min(3, Math.max(0, ...cs.map(rar)) - 1));
+  /** Energy per pick, same rule as lucky_cost on the server: Holo 1, Full-Art 2, Gold 3, Gold plus a second good card (rarity >= 2) 4. */
+  const cost = (cs: string[]) => {
+    const m = Math.max(0, ...cs.map(rar));
+    return Math.max(1, Math.min(3, m - 1)) + (m === 4 && cs.filter((c) => rar(c) >= 2).length >= 2 ? 1 : 0);
+  };
+  const srcLabel = (o: Lucky) => o.src_kind === 'friend' ? L(`Wonder Pick von ${o.src_name} (Freund)`, `Wonder Pick from ${o.src_name} (friend)`)
+    : o.src_kind === 'player' ? L(`Wonder Pick von ${o.src_name}`, `Wonder Pick from ${o.src_name}`) : L('Zufallsangebot', 'Random offer');
   const offers = $derived([...lucky.list].sort((a, b) => a.n - b.n));
   const energy = $derived(supplies.v?.energy ?? 0);
   const nextIn = $derived.by(() => {
@@ -113,21 +119,22 @@
     <div class="cpanel head rise">
       <h2 class="chead"><span class="ico"><CardIcon name="lucky" size={18} /></span>Wonder Pick</h2>
       <div class="en">
-        <span class="big"><CardIcon name="energy" size={26} /><b class="mono">{energy}</b><span class="of mono">/3</span></span>
-        <span class="pips" aria-hidden="true">{#each [0, 1, 2] as k}<i class:on={k < energy}></i>{/each}</span>
-        {#if supplies.v && energy < 3}<span class="nxt"><CardIcon name="clock" size={15} />{L('nächste Energie in', 'next energy in')} <b class="mono">{nextIn}</b></span>{/if}
+        <span class="big"><CardIcon name="energy" size={26} /><b class="mono">{energy}</b><span class="of mono">/4</span></span>
+        <span class="pips" aria-hidden="true">{#each [0, 1, 2, 3] as k}<i class:on={k < energy}></i>{/each}</span>
+        {#if supplies.v && energy < 4}<span class="nxt"><CardIcon name="clock" size={15} />{L('nächste Energie in', 'next energy in')} <b class="mono">{nextIn}</b></span>{/if}
         <span class="nxt"><CardIcon name="clock" size={15} />{L('Neue Angebote in', 'New offers in')} <b class="mono">{toMidnight}</b></span>
       </div>
-      <p class="hint">{L('Fünf Angebote am Tag mit je fünf offenen Karten, dazu manchmal ein sechstes aus dem Pack eines Freundes. Ein Griff kostet 1 Energie, mit einer Full-Art 2 und mit einer Gold-Karte 3. Die Karten werden gemischt, du tippst eine an.', 'Five offers a day with five open cards each, sometimes a sixth from a friend\'s pack. A pick costs 1 energy, 2 with a Full-Art and 3 with a Gold card. The cards get shuffled, then you tap one.')}</p>
+      <p class="hint">{L('Sechs Angebote am Tag mit je fünf offenen Karten. Nr. 5 ist das Spitzen-Angebot, Nr. 6 der letzte Wonder Pick eines Freundes oder anderen Spielers. Ein Griff kostet 1 Energie, mit einer Full-Art 2, mit einer Gold-Karte 3 und mit Gold plus einer zweiten guten Karte 4. Die Karten werden gemischt, du tippst eine an.', 'Six offers a day with five open cards each. No. 5 is the top offer, no. 6 is the latest Wonder Pick of a friend or another player. A pick costs 1 energy, 2 with a Full-Art, 3 with a Gold card and 4 with Gold plus a second good card. The cards get shuffled, then you tap one.')}</p>
       {#if energy < 1}<p class="hint">{L('Hol dir Energie über die', 'Get energy from the')} <a href="#/packs">{L('Tagesaufgaben', 'daily quests')}</a>.</p>{/if}
     </div>
 
     {#if !active}
-      <div class="offers" class:one={ow <= 640} bind:clientWidth={ow}>
+      <div class="offers" class:one={cols === 1} class:three={cols === 3} bind:clientWidth={ow}>
         {#each offers as o, k (o.id)}
-          <div class="offer rise" class:done={!!o.picked} class:friend={!!o.src_name} style="--i:{k + 1}">
+          <div class="offer rise" class:done={!!o.picked} class:friend={o.n === 6 && !!o.src_name} class:top={o.n === 5} style="--i:{k + 1}">
             <div class="oh"><b>{L('Angebot', 'Offer')} {o.n}</b>
-              {#if o.src_name}<span class="ui-badge" style="--c:#6fb4ff"><CardIcon name="gift" size={13} />{L('Aus dem Pack von', 'From the pack of')} {o.src_name}</span>{/if}
+              {#if o.n === 5}<span class="ui-badge gold"><CardIcon name="spark" size={13} />{L('Spitzen-Angebot', 'Top offer')}</span>{/if}
+              {#if o.n === 6}<span class="ui-badge" style="--c:{o.src_kind ? '#6fb4ff' : 'var(--muted)'}"><CardIcon name={o.src_kind ? 'gift' : 'lucky'} size={13} />{srcLabel(o)}</span>{/if}
               {#if o.picked}<span class="ui-badge" style="--c:{RC[rar(o.picked)]}">{L('Gezogen', 'Drawn')}: {L(DEF[o.picked].name[0], DEF[o.picked].name[1])}</span>{/if}
             </div>
             <div class="mini">
@@ -146,7 +153,6 @@
             {/if}
           </div>
         {/each}
-        {#if lucky.loaded && !offers.some((o) => o.src_name)}<p class="offer tip"><span class="ui-badge"><CardIcon name="gift" size={13} />{L('Freundes-Angebot', 'Friend offer')}</span><span class="ui-sub">{L('Hier erscheint das Pack eines Freundes, sobald ein Freund eins öffnet.', 'A friend\'s pack shows up here as soon as a friend opens one.')}</span></p>{/if}
         {#if lucky.loaded && !offers.length}<p class="hint">{L('Keine Angebote.', 'No offers.')}</p>{/if}
       </div>
     {:else}
@@ -189,10 +195,11 @@
   .pg { padding: 6px 0 0; }
   .offers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
   .offers.one { grid-template-columns: 1fr; }
+  .offers.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .offer { display: flex; flex-direction: column; gap: 10px; align-items: center; padding: 12px 8px; border-radius: 14px; background: radial-gradient(ellipse at 50% 0%, color-mix(in srgb, #c58bff 10%, var(--surface-2)), var(--bg-2) 80%); border: 1px solid var(--line); }
   .offer.done { border-style: dashed; }
   .offer.friend { border-color: color-mix(in srgb, #6fb4ff 60%, var(--line)); background: radial-gradient(ellipse at 50% 0%, color-mix(in srgb, #6fb4ff 14%, var(--surface-2)), var(--bg-2) 80%); }
-  .offer.tip { border-style: dashed; justify-content: center; text-align: center; margin: 0; }
+  .offer.top { border-color: color-mix(in srgb, var(--gold, #ffc933) 70%, var(--line)); background: radial-gradient(ellipse at 50% 0%, color-mix(in srgb, #ffc933 16%, var(--surface-2)), var(--bg-2) 80%); box-shadow: 0 0 18px -8px #ffc933; }
   .oh { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; justify-content: center; }
   .mini { display: flex; gap: 6px; justify-content: center; }
   .zoomb { display: block; padding: 0; border: 0; background: none; color: inherit; cursor: zoom-in; line-height: 0; border-radius: 8px; }

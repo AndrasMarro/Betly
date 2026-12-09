@@ -49,7 +49,9 @@
   let win = $state<{ w: Weapon; isNew: boolean } | null>(null);
   let viewport = $state<HTMLDivElement>();
   let raf = 0, alive = true;
-  onDestroy(() => { alive = false; cancelAnimationFrame(raf); });
+  let flying = $state(false); // key flies into the chosen crate after a purchase
+  let flyT: ReturnType<typeof setTimeout> | undefined;
+  onDestroy(() => { alive = false; cancelAnimationFrame(raf); clearTimeout(flyT); });
 
   function pick(i: number, el?: HTMLElement) {
     const row = el?.parentElement; // scroll only the shelf, never the bench around it
@@ -67,8 +69,11 @@
   async function getKey() {
     if (busy || phase !== 'idle') return;
     busy = true;
-    try { await buyKey(box.id); sfx('chip'); } catch { /* shown */ }
-    busy = false;
+    try {
+      await buyKey(box.id); sfx('chip');
+      if (alive && !reduce()) { flying = true; clearTimeout(flyT); flyT = setTimeout(() => (flying = false), 1000); }
+    } catch { /* shown */ }
+    if (alive) busy = false;
   }
   let seq = 0, lidWait: (() => void) | null = null;
   async function unlock() {
@@ -126,6 +131,8 @@
     if (!keys(box.id)) await getKey();
     if (keys(box.id)) unlock();
   }
+  const gotBox = $derived(pool.filter((w) => own(w.id) > 0).length);
+  const ready = $derived(phase === 'idle' && keys(box.id) > 0);
   const step = $derived(phase !== 'idle' ? 3 : keys(box.id) ? 3 : 2);
 
   // ---- arsenal (collection) ----
@@ -161,9 +168,10 @@
       <div class="row" role="radiogroup" aria-label={L('Kiste wählen', 'Choose a crate')} onscrollend={snapPick}>
         {#each WCASES as c, i (c.id)}
           {@const got = WEAPONS.filter((w) => w.set === c.id && own(w.id) > 0).length}
-          <button class="crate" class:on={ci === i} style:--c={c.color} role="radio" aria-checked={ci === i} disabled={phase !== 'idle' && ci !== i} onclick={(e) => pick(i, e.currentTarget)}>
+          <button class="crate" class:on={ci === i} class:ready={ci === i && ready} style:--c={c.color} role="radio" aria-checked={ci === i} disabled={phase !== 'idle' && ci !== i} onclick={(e) => pick(i, e.currentTarget)}>
             <span class="img">
               <img class="cl" src={CRATE[c.id + '-closed']} alt="" draggable="false" oncontextmenu={(e) => e.preventDefault()} />
+              {#if ci === i && ready}<span class="latch" aria-hidden="true"><CardIcon name="key" size={22} /></span>{/if}
             </span>
             <span class="plate">
               <b>{L(c.name[0], c.name[1])}</b>
@@ -173,27 +181,41 @@
         {/each}
       </div>
 
+      {#if flying}<span class="keyfly" aria-hidden="true"><CardIcon name="key" size={44} /></span>{/if}
+
       <div class="deck">
+        <div class="info">
+          <div class="collect"><span>{L('Gesammelt', 'Collected')}</span><b class="mono">{gotBox}/{pool.length}</b></div>
+          <div class="pbar" role="progressbar" aria-valuemin="0" aria-valuemax={pool.length} aria-valuenow={gotBox}><i style:transform="scaleX({gotBox / pool.length})"></i></div>
+          <div class="rstrip" role="img" aria-label={L('Chancen nach Seltenheit', 'Odds by rarity')}>{#each WODDS as p, t}<i style:--c={RCOLOR[t]} style:flex-grow={p} title="{L(...RNAME[t])} {p * 100} %"></i>{/each}</div>
+          <div class="rleg">{#each WODDS as p, t}<span style:--c={RCOLOR[t]}><i></i>{L(...RNAME[t])} <b class="mono">{p * 100} %</b></span>{/each}</div>
+        </div>
         <ol class="steps" aria-label={L('Ablauf', 'Steps')}>
           <li class="ok"><span>1</span>{L('Kiste', 'Crate')}</li>
           <li class:now={step === 2} class:ok={step > 2}><span>2</span>{L('Schlüssel', 'Key')}</li>
-          <li class:now={step === 3}><span>3</span>{L('Aufschliessen', 'Unlock')}</li>
+          <li class:now={step === 3}><span>3</span>{L('Öffnen', 'Open')}</li>
         </ol>
         <div class="acts">
           {#if keys(box.id) || phase !== 'idle'}
-            <button class="btn primary go" disabled={phase !== 'idle'} onclick={unlock}><CardIcon name="key" size={18} />{phase === 'idle' ? L('Aufschliessen', 'Unlock') : L('Öffnet …', 'Opening …')}{#if phase === 'idle'} <span class="kc mono">×{keys(box.id)}</span>{/if}</button>
-            <button class="btn more" disabled={busy || phase !== 'idle' || wallet.balance < box.price} onclick={getKey} title={L('Weiteren Schlüssel kaufen', 'Buy another key')}>+<span class="cprice"><span class="chip" data-v="1000" style="--size:16px"></span>{fmt(box.price)}</span></button>
+            <button class="btn primary go big" disabled={phase !== 'idle'} onclick={unlock}><CardIcon name="key" size={20} />{phase === 'idle' ? L('Kiste öffnen', 'Open crate') : L('Öffnet …', 'Opening …')}{#if phase === 'idle'} <span class="kc mono">{L('Schlüssel', 'Keys')} ×{keys(box.id)}</span>{/if}</button>
+            <button class="btn more" disabled={busy || phase !== 'idle' || wallet.balance < box.price} onclick={getKey} title={L('Weiteren Schlüssel kaufen', 'Buy another key')}>+<span class="cprice"><CardIcon name="key" size={14} /><span class="chip" data-v="1000" style="--size:16px"></span>{fmt(box.price)}</span></button>
           {:else}
-            <button class="btn primary go buy" disabled={busy || wallet.balance < box.price} onclick={getKey}><CardIcon name="key" size={18} />{L('Schlüssel kaufen', 'Buy key')} <span class="cprice mono"><span class="chip" data-v="1000" style="--size:16px"></span>{fmt(box.price)}</span></button>
+            <button class="btn primary go big buy" disabled={busy || wallet.balance < box.price} onclick={getKey}><CardIcon name="key" size={20} />{L('Schlüssel kaufen', 'Buy key')} · <span class="cprice mono"><span class="chip" data-v="1000" style="--size:16px"></span>{fmt(box.price)}</span></button>
           {/if}
-          <label class="switch"><span>{L('Schnell', 'Quick')}</span><input type="checkbox" bind:checked={quick} disabled={phase !== 'idle'} /></label>
+        </div>
+        <p class="tip">{#if phase !== 'idle'}{L('Die Kiste wird geöffnet …', 'Opening the crate …')}{:else if keys(box.id)}{L('Der Schlüssel steckt. Öffne die Kiste und finde eine Waffe.', 'The key is in. Open the crate to find a weapon.')}{:else}{L('Schritt 2: Kaufe einen Schlüssel, er passt nur zu dieser Kiste.', 'Step 2: buy a key, it only fits this crate.')}{/if}</p>
+        <div class="speed"><span id="spd">{L('Animation', 'Animation')}</span>
+          <div class="ui-seg" role="group" aria-labelledby="spd">
+            <button class:on={!quick} aria-pressed={!quick} disabled={phase !== 'idle'} onclick={() => (quick = false)}>{L('Normal', 'Normal')}</button>
+            <button class:on={quick} aria-pressed={quick} disabled={phase !== 'idle'} onclick={() => (quick = true)}>{L('Schnell', 'Quick')}</button>
+          </div>
         </div>
         {#if phase === 'idle' && !keys(box.id) && wallet.balance < box.price}<p class="hint">{L('Nicht genug Credits für einen Schlüssel.', 'Not enough credits for a key.')}</p>{/if}
       </div>
     </div>
 
     <details class="oddsd">
-      <summary><CardIcon name="spark" size={15} />{L('Chancen und Inhalt', 'Odds and contents')}<span class="chev" aria-hidden="true"></span></summary>
+      <summary><CardIcon name="spark" size={15} />{L('Mögliche Waffen und Chancen', 'Possible weapons and odds')}<span class="chev" aria-hidden="true"></span></summary>
       <div class="odds">
         {#each WODDS as p, t}<span style:--c={RCOLOR[t]}><i></i>{L(...RNAME[t])} <b class="mono">{p * 100} %</b></span>{/each}
         <span class="pity"><CardIcon name="spark" size={14} /> {L(`Spätestens jede ${WPITY + 1}. Kiste derselben Art ist episch oder besser.`, `At least every ${WPITY + 1}th crate of a kind is epic or better.`)}</span>
@@ -353,7 +375,29 @@
   .acts { justify-content: center; }
   .kc { padding: 2px 8px; border-radius: 999px; background: rgba(0,0,0,.2); font-size: .8rem; }
   .more { min-height: 48px; border-radius: 999px; }
-  .switch { display: inline-flex; gap: 8px; align-items: center; font-size: .85rem; opacity: .8; }
+  .big { min-height: 56px; font-size: 1.1rem; font-weight: 800; padding-inline: 28px; }
+  .tip { margin: 0; text-align: center; font-size: .84rem; color: rgba(255,255,255,.7); }
+  .speed { display: flex; gap: 10px; align-items: center; justify-content: center; font-size: .82rem; color: rgba(255,255,255,.7); }
+  .speed .ui-seg > button { min-height: 30px; padding-inline: 12px; font-size: .8rem; }
+  .speed .ui-seg > button:disabled { cursor: default; opacity: .6; }
+  .info { display: grid; gap: 6px; max-width: 460px; width: 100%; margin-inline: auto; }
+  .collect { display: flex; justify-content: space-between; font-size: .84rem; color: rgba(255,255,255,.75); }
+  .collect b { color: #fff; }
+  .deck .pbar { margin: 0; background: rgba(255,255,255,.08); border-color: rgba(255,255,255,.1); }
+  .deck .pbar i { background: var(--c); }
+  .rstrip { display: flex; gap: 2px; height: 8px; border-radius: 99px; overflow: hidden; }
+  .rstrip i { flex-basis: 0; min-width: 3px; background: var(--c); }
+  .rleg { display: flex; flex-wrap: wrap; gap: 2px 12px; justify-content: center; font-size: .72rem; color: rgba(255,255,255,.65); }
+  .rleg span { display: inline-flex; align-items: center; gap: 5px; }
+  .rleg i { width: 8px; height: 8px; border-radius: 3px; background: var(--c); }
+  .rleg b { color: #fff; font-weight: 600; }
+  /* ready crate: key latched, gentle wobble and glow */
+  .crate.ready .img { animation: wobble 2.4s var(--ease-snap) infinite; filter: drop-shadow(0 0 18px color-mix(in srgb, var(--c) 70%, transparent)); }
+  @keyframes wobble { 0%, 60%, 100% { transform: none; } 66% { transform: rotate(-1.8deg); } 74% { transform: rotate(1.6deg); } 82% { transform: rotate(-1deg); } 90% { transform: rotate(.6deg); } }
+  .latch { position: absolute; left: 50%; bottom: 14%; translate: -50% 0; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%; background: #f2c046; color: #1a1400; box-shadow: 0 0 16px #f2c046aa; animation: snapin .5s var(--spring-snappy) both; }
+  @keyframes snapin { from { opacity: 0; transform: scale(2.2) rotate(-40deg); } }
+  .keyfly { position: absolute; left: 50%; top: 40%; z-index: 4; margin: -22px 0 0 -22px; color: #f2c046; pointer-events: none; filter: drop-shadow(0 0 10px #f2c046); animation: fly 1s var(--ease-snap) both; }
+  @keyframes fly { 0% { transform: translateY(150px) scale(1.5) rotate(-30deg); opacity: 0; } 15% { opacity: 1; } 75% { transform: translateY(40px) scale(.9) rotate(0deg); opacity: 1; } 100% { transform: translateY(40px) scale(.5) rotate(0deg); opacity: 0; } }
 
   .oddsd { margin-top: 14px; border: 1px solid var(--line); border-radius: 16px; padding: 0 14px; background: var(--surface); }
   .oddsd summary { display: flex; align-items: center; gap: 8px; cursor: pointer; list-style: none; padding: 13px 2px; font-size: .86rem; font-weight: 600; color: var(--muted); }
@@ -423,6 +467,7 @@
     .plate b { font-size: .74rem; }
     .plate small { font-size: .64rem; }
     .steps li { padding-right: 6px; font-size: .7rem; }
+    .big { width: 100%; padding-inline: 14px; }
     .steps li + li::before { width: 6px; }
     .item { flex-basis: 132px; }
     .grid { grid-template-columns: repeat(3, 1fr); gap: 8px; }
@@ -431,6 +476,7 @@
   }
   @media (prefers-reduced-motion: reduce) {
     .crate, .tile, .img img { transition: opacity .2s; }
+    .crate.ready .img, .latch, .keyfly { animation: none; }
     .hero, .show .eyebrow, .show h2, .show .have, .new, .show .acts, .window { animation: fade .25s both; }
     .rays { display: none; }
   }

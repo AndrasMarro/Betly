@@ -7,7 +7,7 @@ const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
 
 export type Supplies = { energy: number; tokens: number; dust: number; pity: number; next_refill: string | null };
 export type Quest = { quest: string; goal: number; progress: number; reward: 'energy' | 'token'; claimed: boolean; credits: number };
-export type Lucky = { id: string; n: number; cards: string[]; picked: string | null; slot: number | null; /** 1-based position the server drew (1..5) */ picked_at: string | null; day: string; /** name of the friend whose pack this offer comes from, else null */ src_name: string | null };
+export type Lucky = { id: string; n: number; cards: string[]; picked: string | null; slot: number | null; /** 1-based position the server drew (1..5) */ picked_at: string | null; day: string; /** name of the friend whose pack this offer comes from, else null */ src_name: string | null; /** 'friend' | 'player' | null: where offer 6 comes from */ src_kind: string | null };
 export type Ware = {
   slot: number; kind: 'buy' | 'swap'; card_id: string; rarity: number; credits: number; dust: number;
   swap_rarity: number | null; swap_n: number | null; bought: boolean;

@@ -4,6 +4,7 @@ from PIL import Image
 src, out = sys.argv[1], sys.argv[2]
 for cid in ('field', 'arsenal', 'prototype'):
     fr = [Image.open(f) for f in sorted(glob.glob(os.path.join(src, f'{cid}-*.webp')))]
+    if not fr: continue  # only crates that were rendered
     box = None
     for im in fr:
         b = im.getchannel('A').point(lambda a: 255 if a > 6 else 0).getbbox()

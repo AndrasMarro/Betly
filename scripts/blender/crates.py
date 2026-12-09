@@ -248,32 +248,53 @@ def arsenal(root):
     cube('arsenal-hasp', 0.14, 0.04, 0.2, (0, -D - 0.025, LID * 0.1), plain, bevel=0.015, parent=hinge)
     return hinge
 
+def m_smoke(name):
+    """Smoked, slightly frosted glass for the proto lid."""
+    m, n, l, p = mat(name)
+    p.inputs['Base Color'].default_value = (0.5, 0.72, 0.95, 1); p.inputs['Transmission Weight'].default_value = 1; p.inputs['Roughness'].default_value = 0.22; p.inputs['IOR'].default_value = 1.45
+    return m
+
 def prototype(root):
-    frame = m_metal('proto-frame', (0.08, 0.085, 0.1), 0.3)
-    glass = m_glass('proto-glass'); cyan = m_glow('proto-cyan', (0.1, 0.75, 1.0)); pink = m_glow('proto-pink', (0.85, 0.2, 1.0))
-    floor = m_metal('proto-floor', (0.04, 0.045, 0.06), 0.5)
-    # body: dark frame, glass side windows, glowing edge strips
-    cube('proto-bottom', W, D, 0.22, (0, 0, 0.11), frame, bevel=0.03, parent=root)
-    cube('proto-floor', W - 0.2, D - 0.2, 0.02, (0, 0, 0.23), floor, bevel=0.005, parent=root)
-    for x in (-W / 2 + 0.06, W / 2 - 0.06):
-        for y in (-D / 2 + 0.06, D / 2 - 0.06): cube(f'proto-post{x}{y}', 0.12, 0.12, H, (x, y, H / 2), frame, bevel=0.025, parent=root)
-    cube('proto-gf', W - 0.12, 0.02, H - 0.22, (0, -D / 2 + 0.06, 0.22 + (H - 0.22) / 2), glass, bevel=0, parent=root)
-    cube('proto-gb', W - 0.12, 0.02, H - 0.22, (0, D / 2 - 0.06, 0.22 + (H - 0.22) / 2), glass, bevel=0, parent=root)
-    cube('proto-gl', 0.02, D - 0.12, H - 0.22, (-W / 2 + 0.06, 0, 0.22 + (H - 0.22) / 2), glass, bevel=0, parent=root)
-    cube('proto-gr', 0.02, D - 0.12, H - 0.22, (W / 2 - 0.06, 0, 0.22 + (H - 0.22) / 2), glass, bevel=0, parent=root)
-    cube('proto-strip-f', W - 0.3, 0.03, 0.035, (0, -D / 2 - 0.005, 0.2), cyan, bevel=0.01, parent=root)
-    for x in (-W / 2 - 0.005, W / 2 + 0.005): cube(f'proto-strip-v{x}', 0.03, 0.035, H - 0.1, (x, -D / 2 + 0.06, H / 2), pink, bevel=0.01, parent=root)
-    cube('proto-panel', 0.9, 0.03, 0.13, (0, -D / 2 - 0.01, 0.1), m_screen('proto-screen'), bevel=0.01, parent=root)
-    # lid: frame with glass top
+    frame = m_flat('proto-frame', (0.14, 0.15, 0.19), 0.35, 0.4)
+    dark = m_flat('proto-dark', (0.08, 0.09, 0.12), 0.4, 0.4)
+    foam = m_flat('proto-foam', (0.045, 0.05, 0.065), 0.95)
+    pale = m_glow('proto-pale', (0.8, 0.9, 1.0), 2.5)
+    glass = m_smoke('proto-glass'); cyan = m_glow('proto-cyan', (0.1, 0.75, 1.0), 10); pink = m_glow('proto-pink', (0.85, 0.2, 1.0), 10)
+    hollow('proto-body', W, D, H, T, frame, (0, 0, 0), parent=root)
+    # foam insert with two empty cut-outs (long one for the weapon, short one for a magazine), glowing outline on the floor
+    z0, z1 = T + 0.12, 0.58
+    cube('proto-slab', W - 2 * T - 0.01, D - 2 * T - 0.01, 0.12, (0, 0, T + 0.06), foam, bevel=0.01, parent=root)
+    iw, id_ = W - 2 * T - 0.01, D - 2 * T - 0.01
+    hy = 0.17
+    for nm, sx, sy, x, y in [('f', iw, id_ / 2 - hy, 0, -(hy + (id_ / 2 - hy) / 2)), ('b', iw, id_ / 2 - hy, 0, hy + (id_ / 2 - hy) / 2),
+                             ('l', 0.2, 2 * hy, -iw / 2 + 0.1, 0), ('m', 0.12, 2 * hy, 0.56, 0), ('r', 0.16, 2 * hy, iw / 2 - 0.08, 0)]:
+        cube('proto-foam-' + nm, sx, sy, z1 - z0, (x, y, (z0 + z1) / 2), foam, bevel=0.03, parent=root)
+    for nm, x0, x1 in (('a', -iw / 2 + 0.2, 0.5), ('c', 0.62, iw / 2 - 0.16)):
+        cube('proto-hole-' + nm, x1 - x0 - 0.06, 2 * hy - 0.06, 0.012, ((x0 + x1) / 2, 0, z0 + 0.008), cyan, bevel=0.004, parent=root)
+    # front: display with PROTO and a lock symbol, serial embossing, glowing edge lines
+    yf = -D / 2
+    cube('proto-display', 1.3, 0.02, 0.3, (0, yf - 0.008, H * 0.4), dark, bevel=0.01, parent=root)
+    text('proto-title', 'PROTO', 0.13, (-0.2, yf - 0.02, H * 0.4 + 0.03), (math.pi / 2, 0, 0), cyan, root)
+    text('proto-serial', 'PX-07 / 0042', 0.05, (-0.2, yf - 0.02, H * 0.4 - 0.08), (math.pi / 2, 0, 0), pale, root)
+    cyl('proto-lock', 0.075, 0.02, (0.48, yf - 0.02, H * 0.4 + 0.02), cyan, rot=(math.pi / 2, 0, 0), parent=root)
+    cyl('proto-lock-in', 0.045, 0.024, (0.48, yf - 0.024, H * 0.4 + 0.02), dark, rot=(math.pi / 2, 0, 0), parent=root)
+    cube('proto-lock-key', 0.02, 0.026, 0.07, (0.48, yf - 0.026, H * 0.4 + 0.0), cyan, bevel=0.004, parent=root)
+    cube('proto-strip-f', W - 0.5, 0.03, 0.03, (0, yf - 0.005, H - 0.1), cyan, bevel=0.008, parent=root)
+    cube('proto-strip-f2', W - 0.5, 0.03, 0.02, (0, yf - 0.005, 0.1), cyan, bevel=0.006, parent=root)
+    for x in (-W / 2 + 0.07, W / 2 - 0.07):
+        cube(f'proto-corner{x}', 0.12, 0.05, H - 0.02, (x, yf - 0.01, H / 2), dark, bevel=0.015, parent=root)
+        cube(f'proto-strip-v{x}', 0.03, 0.03, H - 0.3, (x, yf - 0.04, H / 2), pink, bevel=0.008, parent=root)
+        for z in (0.1, H - 0.1): cyl(f'proto-rv{x}{z}', 0.018, 0.02, (x, yf - 0.04, z), pale, rot=(math.pi / 2, 0, 0), parent=root, verts=10)
+    for x in (-W / 2 - 0.02, W / 2 + 0.02): cube(f'proto-side{x}', 0.04, 0.8, 0.05, (x, 0, H * 0.7), dark, bevel=0.012, parent=root)
+    # lid: dark frame with smoked frosted glass top and a cross bar
     hinge = empty('prototype-hinge', (0, D / 2, H)); hinge.parent = root
     cube('proto-lid-glass', W - 0.2, D - 0.2, 0.03, (0, -D / 2, 0.14), glass, bevel=0, parent=hinge)
     for i, (sx, sy, x, y) in enumerate([(W, 0.12, 0, -D + 0.06), (W, 0.12, 0, -0.06), (0.12, D, -W / 2 + 0.06, -D / 2), (0.12, D, W / 2 - 0.06, -D / 2)]):
         cube(f'proto-lid{i}', sx, sy, 0.2, (x, y, 0.1), frame, bevel=0.03, parent=hinge)
+    cube('proto-lid-bar', 0.1, D - 0.1, 0.1, (0.0, -D / 2, 0.15), dark, bevel=0.02, parent=hinge)
     cube('proto-lidstrip', W - 0.4, 0.03, 0.03, (0, -D - 0.005, 0.12), cyan, bevel=0.01, parent=hinge)
     cube('proto-top-strip', 0.03, D - 0.3, 0.03, (-W / 2 + 0.06, -D / 2, 0.205), pink, bevel=0.01, parent=hinge)
     cube('proto-top-strip2', 0.03, D - 0.3, 0.03, (W / 2 - 0.06, -D / 2, 0.205), pink, bevel=0.01, parent=hinge)
-    # the weapon floats above a glow pad
-    cube('proto-pad', 1.5, 0.55, 0.02, (0, 0, 0.25), m_glow('proto-padglow', (0.15, 0.25, 1.0), 0.8), bevel=0.005, parent=root)
     l = bpy.data.lights.new('proto-inner', 'POINT'); l.energy = 40; l.color = (0.5, 0.6, 1.0); l.shadow_soft_size = 0.4
     lo = link(bpy.data.objects.new('proto-inner', l)); lo.location = (0, 0.25, 0.72); lo.parent = root; lo.visible_camera = lo.visible_glossy = lo.visible_transmission = False
     return hinge
@@ -303,9 +324,16 @@ def show(cid):
         hide = k != cid
         for o in [r] + list(r.children_recursive): o.hide_render = hide; o.hide_viewport = hide
     for n in ('key', 'rim', 'fill'): sc.objects[n].visible_glossy = cid != 'prototype'  # no light panels mirrored in the glass
+    # gold arsenal: big soft key, strong frontal fill, gentler tone curve so the relief does not burn out
+    cfg = {'key': ((-3.2, -3.6, 4.2), 420, 3), 'rim': ((3.0, 3.2, 3.0), 450, 2.5), 'fill': ((3.6, -3.0, 1.2), 70, 4), 'exp': -0.5, 'look': 'AgX - Medium High Contrast'}
+    if cid == 'arsenal': cfg.update(key=((-3.0, -3.2, 4.0), 230, 7), fill=((1.2, -5.6, 1.6), 430, 6), exp=-0.3, look='AgX - Base Contrast')
+    if cid == 'prototype': cfg.update(key=((-3.0, -3.2, 4.0), 520, 4), fill=((1.2, -5.6, 1.6), 260, 6))
+    for n in ('key', 'rim', 'fill'):
+        o = sc.objects[n]; o.location, o.data.energy, o.data.size = cfg[n]
+    sc.view_settings.exposure, sc.view_settings.look = cfg['exp'], cfg['look']
 
-ONLY = globals().get('ONLY')
-FRAMES = int(globals().get('FRAMES', 0)); FRAME_DIR = globals().get('FRAME_DIR', '/tmp/crate-frames')
+ONLY = globals().get('ONLY') or (os.environ.get('ONLY', '').split(',') if os.environ.get('ONLY') else None)
+FRAMES = int(os.environ.get('FRAMES') or globals().get('FRAMES', 0)); FRAME_DIR = os.environ.get('FRAME_DIR') or globals().get('FRAME_DIR', '/tmp/crate-frames')
 if FRAMES: os.makedirs(FRAME_DIR, exist_ok=True)
 for cid, (r, hinge) in roots.items():
     if ONLY and cid not in ONLY: continue

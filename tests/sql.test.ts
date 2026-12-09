@@ -1875,11 +1875,11 @@ async function best(db: PGlite, uid: string, score: number) {
 
   // achievement with energy full: claim works, the energy part pays 2 500 credits, once
   await led(a, 'roulette', [['stake', -5], ['payout', 180]]);
-  await call(a, `select * from public.my_supplies()`);
-  await db.query(`update public.dust set energy = 3 where user_id = $1`, [a]);
+  await call(a, `select * from public.my_supplies()`); // energy holds 4 since 043
+  await db.query(`update public.dust set energy = 4 where user_id = $1`, [a]);
   const b0 = await bal(a);
   const c1 = await claim(a, 'roulette-multi-36'); // 15 000 credits + 1 energy (+ card)
-  assert.deepEqual([Number(c1.energy), Number(c1.overflow_credits)], [3, 2500]);
+  assert.deepEqual([Number(c1.energy), Number(c1.overflow_credits)], [4, 2500]);
   assert.equal(await bal(a), b0 + 15000 + 2500);
   assert.equal(await rewards(a), 17500);
   await assert.rejects(claim(a, 'roulette-multi-36'), /claimed/);
@@ -2514,6 +2514,52 @@ async function best(db: PGlite, uid: string, score: number) {
   const r = (await call(a, `select public.lucky_pick($1, null) r`, [f.id])).rows[0].r;
   assert.equal(fresh5[r.slot - 1], r.card);
   assert.equal((await offers(a))[5].picked, r.card);
+}
+
+// ---------- 043 energy up to 4, offer 5 costs 4, extra offer from someone's wonder pick ----------
+{
+  const db = await fresh(true);
+  await db.exec(readFileSync(new URL('043_wonder_energy4.sql', dir), 'utf8')); // repeat safe
+  const call = (uid: string, sql: string, args: unknown[] = []) => as(db, uid, () => db.query<Record<string, any>>(sql, args));
+  type O = { id: string; n: number; cards: string[]; src_name: string | null; src_kind: string | null };
+  const offers = async (u: string) => (await call(u, `select * from public.my_lucky()`)).rows as O[];
+  const rar = new Map((await db.query<{ id: string; rarity: number }>(`select id, rarity from public.cards`)).rows.map((r) => [r.id, r.rarity]));
+  const cost = async (cs: string[]) => (await db.query<{ k: number }>(`select public.lucky_cost($1) k`, [cs])).rows[0].k;
+  const a = await user(db), b = await user(db), c = await user(db), e = await user(db);
+  // nobody picked anything yet: offer 6 is a random one
+  const oa = await offers(a);
+  assert.deepEqual(oa.map((x) => x.n), [1, 2, 3, 4, 5, 6]);
+  assert.equal(oa[5].src_kind, null); assert.equal(oa[5].src_name, null);
+  // offer 5: one gold plus a second good card, costs 4; the others cost at most 3
+  for (const o of oa.slice(0, 5)) {
+    const good = o.cards.filter((x) => rar.get(x)! >= 2);
+    if (o.n === 5) { assert.ok(o.cards.some((x) => rar.get(x) === 4)); assert.equal(good.length, 2); assert.equal(await cost(o.cards), 4); }
+    else assert.ok((await cost(o.cards)) <= 3);
+  }
+  // energy: refill and rewards stop at 4
+  await db.query(`update public.dust set energy = 0, refill_day = refill_day - 10 where user_id = $1`, [a]);
+  assert.equal((await call(a, `select * from public.my_supplies()`)).rows[0].energy, 4);
+  // b picks: a player's pick (not a friend) becomes c's extra offer
+  await db.query(`update public.dust set energy = 4 where user_id = $1`, [b]);
+  const ob = await offers(b);
+  await call(b, `select public.lucky_pick($1, null)`, [ob[0].id]);
+  const oc = await offers(c);
+  assert.equal(oc[5].src_kind, 'player'); assert.deepEqual(oc[5].cards, ob[0].cards);
+  // e is a's friend; e's pick wins over strangers for a's next day
+  await db.query(`insert into public.friends (from_id, to_id, accepted) values ($1, $2, true)`, [a, e]);
+  await db.query(`update public.dust set energy = 4 where user_id = $1`, [e]);
+  const oe = await offers(e);
+  await call(e, `select public.lucky_pick($1, null)`, [oe[1].id]);
+  await db.query(`update public.lucky_picks set day = day - 1 where user_id = $1`, [a]); // a's offers were yesterday's
+  const oa2 = await offers(a);
+  assert.equal(oa2[5].src_kind, 'friend'); assert.deepEqual(oa2[5].cards, oe[1].cards);
+  assert.equal(oa2[5].src_name, (await db.query<{ name: string }>(`select name from public.profiles where id = $1`, [e])).rows[0].name);
+  // the 4-cost offer needs 4 energy
+  const o5 = oa2[4];
+  await db.query(`update public.dust set energy = 3 where user_id = $1`, [a]);
+  await assert.rejects(call(a, `select public.lucky_pick($1, null)`, [o5.id]), /energy/);
+  await db.query(`update public.dust set energy = 4 where user_id = $1`, [a]);
+  assert.equal((await call(a, `select public.lucky_pick($1, null) r`, [o5.id])).rows[0].r.energy, 0);
 }
 
 console.log('sql checks passed');

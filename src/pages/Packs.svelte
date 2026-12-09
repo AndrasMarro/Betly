@@ -9,6 +9,7 @@
     import BoosterPack from '../components/BoosterPack.svelte';
   import PackOpening from '../components/PackOpening.svelte';
   import type { SetCardDef } from '../lib/cardSet1';
+  import { achievements, loadAchievements, goalText } from '../lib/achievements.svelte';
 
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
   const RN: Record<string, [string, string]> = {
@@ -25,6 +26,9 @@
   let drawn = $state<{ cards: string[]; isNew: boolean[] } | null>(null); // set while the opening overlay is shown
 
   $effect(() => { if (account.user && !collection.loaded) loadCollection(); });
+  $effect(() => { if (account.user && ach) loadAchievements(); });
+  let lock = $state<SetCardDef | null>(null); // locked achievement card: hint instead of the picture
+  const lockAch = $derived(lock ? achievements.list.find((a) => a.card_id === lock!.id) : undefined);
   const sel = $derived(PACKS.find((p) => p.id === pack)!);
   const left = $derived(Math.max(0, PITY_AT - collection.pity));
 
@@ -58,7 +62,7 @@
   const packName = (id: string) => { const n = PACKS.find((p) => p.id === id)!.name; return L(n[0], n[1]); };
 </script>
 
-<svelte:window bind:innerWidth onkeydown={(e) => e.key === 'Escape' && (big = null)} />
+<svelte:window bind:innerWidth onkeydown={(e) => e.key === 'Escape' && (big = lock = null)} />
 
 {#snippet ghost(w: number)}
   <div class="secret" style:width="{w}px" aria-label={L('Geheime Karte', 'Secret card')}><span>???</span></div>
@@ -110,8 +114,8 @@
       <p class="blurb">{L('Nicht zu kaufen und nicht herstellbar. Jede dieser exklusiven Karten steckt versteckt in einem besonders schweren Erfolg. Zu finden im Tresor unter «Erfolge».', 'Not for sale and cannot be crafted. Each of these exclusive cards hides in one especially hard achievement. Found under "Achievements".')}</p>
       <div class="achg">
         {#each CARD_ACH as d (d.id)}
-          {#if collection.qty[d.id]}<BetlyCard card={toCard(d)} width={innerWidth <= 560 ? 84 : 104} strength={6} />
-          {:else}<span class="achl" style:width="{innerWidth <= 560 ? 84 : 104}px"><span>?</span><small class="mono">EX {String(d.no).padStart(3, '0')}</small></span>{/if}
+          {#if collection.qty[d.id]}<button class="zoom" onclick={() => (big = d)} aria-label={L(d.name[0], d.name[1])}><BetlyCard card={toCard(d)} width={innerWidth <= 560 ? 84 : 104} strength={6} /></button>
+          {:else}<button class="achl" style:width="{innerWidth <= 560 ? 84 : 104}px" onclick={() => (lock = d)} aria-label={L('Gesperrte Karte', 'Locked card')}><span>?</span><small class="mono">EX {String(d.no).padStart(3, '0')}</small></button>{/if}
         {/each}
       </div>
     {:else}
@@ -174,8 +178,23 @@
   <div class="lb" role="dialog" aria-modal="true" aria-label={L(big.name[0], big.name[1])} tabindex="-1" onclick={() => (big = null)}>
     <div class="lbc">
       <BetlyCard card={toCard(big)} width={Math.min(340, innerWidth - 40)} strength={12} />
-      <p class="mono">{String(big.no).padStart(3, '0')}/080 · {L(CARD_GROUPS[big.group][0], CARD_GROUPS[big.group][1])} · {L(RN[big.rarity][0], RN[big.rarity][1])}{collection.qty[big.id] ? ` · ×${collection.qty[big.id]}` : ''}</p>
+      <p class="mono">{big.series === 2 ? 'EX ' + String(big.no).padStart(3, '0') : String(big.no).padStart(3, '0') + '/080'} · {L(CARD_GROUPS[big.group][0], CARD_GROUPS[big.group][1])} · {L(RN[big.rarity][0], RN[big.rarity][1])}{collection.qty[big.id] ? ` · ×${collection.qty[big.id]}` : ''}</p>
       <button class="btn" onclick={() => (big = null)}>{L('Schliessen', 'Close')}</button>
+    </div>
+  </div>
+{/if}
+
+{#if lock}
+  <!-- svelte-ignore a11y_click_events_have_key_events -->
+  <div class="lb" role="dialog" aria-modal="true" aria-label={L('Gesperrte Karte', 'Locked card')} tabindex="-1" onclick={() => (lock = null)}>
+    <div class="lbc">
+      <span class="achl big"><span>?</span><small class="mono">EX {String(lock.no).padStart(3, '0')}</small></span>
+      {#if lockAch}
+        <p class="why"><b>{L(lockAch.name_de, lockAch.name_en)}</b><br />{goalText(lockAch)}</p>
+      {:else}
+        <p class="why">{L('Diese Karte steckt in einem besonders schweren Erfolg. Mehr verrät das Spiel noch nicht.', 'This card hides in an especially hard achievement. The game keeps the rest secret for now.')}</p>
+      {/if}
+      <button class="btn" onclick={() => (lock = null)}>{L('Schliessen', 'Close')}</button>
     </div>
   </div>
 {/if}
@@ -206,6 +225,10 @@
   .pack.on .pn { color: var(--text); }
   .achg { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin: 14px auto 6px; max-width: 690px; }
   .achl { display: grid; place-items: center; align-content: center; gap: 4px; aspect-ratio: 5/7; border-radius: 8px; border: 1px dashed #d8ad4566; color: #d8ad45; background: repeating-linear-gradient(-45deg, #0000 0 6px, #ffffff08 6px 12px); }
+  button.achl { font: inherit; cursor: pointer; padding: 0; transition: transform .3s var(--spring-snappy); }
+  button.achl:active { transform: scale(.97); }
+  .achl.big { width: min(240px, 60vw); }
+  .lbc .why { max-width: 36ch; font-size: .95rem; line-height: 1.4; }
   .achl span { font: 800 1.8rem/1 system-ui, sans-serif; } .achl small { font-size: .65rem; color: var(--muted); }
   .pack.soon { cursor: default; opacity: .75; }
   @media (hover: hover) { .pack:not(.soon):hover { transform: translateY(-4px); } }
