@@ -9,8 +9,9 @@
   import { settings, syncWallet, wallet } from '../lib/state.svelte';
   import { say, friendList, loadFriends } from '../lib/ranks.svelte';
   import { sfx } from '../lib/sfx';
-  import { total, DECK } from '../games/duel';
-  import { BUDGET, deckCost } from './duel/rules';
+  import { total, synergies, DECK, SYNERGY } from '../games/duel';
+  import DeckPicker from './duel/DeckPicker.svelte';
+  import { BUDGET, cardFinal, deckCost } from './duel/rules';
 
   type Deck = { slot: number; name: string; cards: string[]; cost?: number };
   type Last = { mine: string; theirs: string; value: number; a: number; b: number; won: 'me' | 'opp' | null; double?: boolean };
@@ -156,6 +157,7 @@
     else { picked = picked === id ? null : id; sfx('card'); }
   }
   const deckDefs = $derived(cur?.deck ? cur.deck.map((id) => DEF[id]) : []);
+  const syn = $derived(synergies(deckDefs));
   const sum = (id: string, k: number) => total(DEF[id], k, deckDefs, null);
   // I may double as the attacker in round 4 or 5 (the server says so with can_double; until then we guess from the round)
   const canDouble = $derived(!!cur && cur.turn === 'me' && cur.attack === 'me' && (cur.can_double ?? (cur.round === 4 || cur.round === 5)));
@@ -169,11 +171,10 @@
 </script>
 
 {#snippet card(id: string, w: number)}<BetlyCard card={toCard(DEF[id])} width={w} strength={0} />{/snippet}
+{#snippet mine(id: string, w: number)}<BetlyCard card={cardFinal(id, cur?.deck ?? [], null)} width={w} strength={0} />{/snippet}
 {#snippet pot(n: number)}<span class="ui-badge gold"><CardIcon name="credits" size={14} />{n ? fmt(n) : L('ohne Einsatz', 'no stake')}</span>{/snippet}
 {#snippet picker(get: () => number, set: (n: number) => void)}
-  <select value={get()} onchange={(e) => set(Number(e.currentTarget.value))} aria-label={L('Deck wählen', 'Pick deck')}>
-    {#each decks as x (x.slot)}<option value={x.slot} disabled={over(x)}>{x.name} ({deckCost(x.cards)}/{budget}){over(x) ? ` · ${L('über Budget', 'over budget')}` : ''}</option>{/each}
-  </select>
+  <DeckPicker {decks} value={get()} onpick={set} {budget} rests={false} />
 {/snippet}
 
 <section class="fd" bind:clientWidth={width}>
@@ -278,7 +279,7 @@
       <div class="table" aria-live="polite">
         <small class="muted">{label(DEF[r.mine], r.value)}{label(DEF[r.mine], r.value) !== label(DEF[r.theirs], r.value) ? ` / ${label(DEF[r.theirs], r.value)}` : ''}</small>
         <div class="versus">
-          <figure class:win={r.won === 'me'} class:lose={r.won === 'opp'}>{@render card(r.mine, big)}<figcaption class="mono">{r.a}</figcaption></figure>
+          <figure class:win={r.won === 'me'} class:lose={r.won === 'opp'}>{@render mine(r.mine, big)}<figcaption class="mono">{r.a}</figcaption></figure>
           <figure class="flip" class:win={r.won === 'opp'} class:lose={r.won === 'me'}>{@render card(r.theirs, big)}<figcaption class="mono">{r.b}</figcaption></figure>
         </div>
         <strong>{r.double ? '×2 · ' : ''}{r.won === 'me' ? L('Punkt für dich', 'Your point') : r.won === 'opp' ? L(`Punkt für ${d.opp.name}`, `${d.opp.name} scores`) : L('Gleichstand', 'Tie')}</strong>
@@ -296,7 +297,7 @@
         {#if d.turn === 'opp'}
           {#if d.attack === 'me' && d.played}
             <small class="muted">{L('Dein Angriff liegt verdeckt:', 'Your attack is down:')}</small>
-            {@render card(d.played, tiny + 24)}
+            {@render mine(d.played, tiny + 24)}
             <strong class="call">{label(DEF[d.played], d.value!)}</strong>
           {:else}
             <BetlyCard card={toCard(DEF[d.hand?.[0] ?? deckDefs[0].id])} back width={72} strength={0} />
@@ -326,8 +327,9 @@
       <div class="grid hand" style="--cols:{cols}">
         {#each d.hand ?? [] as id (id)}
           <button class="pick" class:sel={picked === id} disabled={busy || d.turn !== 'me'} aria-label={nm(DEF[id])} onclick={() => tap(id)}>
-            {@render card(id, cw)}
-            {#if d.attack === 'opp' && d.value !== null}<span class="num2"><small>{label(DEF[id], d.value)}</small><b class="mono">{sum(id, d.value)}</b></span>{/if}
+            {@render mine(id, cw)}
+            <span class="nums mono">{#each [0, 1, 2] as k (k)}<span class:hl={d.attack === 'opp' && d.value === k}>{sum(id, k)}</span>{/each}</span>
+            {#if syn.includes(DEF[id].group)}<i class="ui-badge gold">{L('Gruppe', 'Group')} +{SYNERGY}</i>{/if}
           </button>
         {/each}
       </div>
@@ -349,6 +351,9 @@
 
   .box { align-self: stretch; display: grid; gap: 10px; padding: 12px; border-radius: 14px; border: 1px solid var(--line-2); background: var(--surface-2); justify-items: stretch; }
   .box label { display: grid; gap: 4px; font-size: .85rem; color: var(--muted); }
+  .nums { display: flex; gap: 8px; font-size: .9rem; }
+  .nums .hl { color: var(--accent); font-weight: 800; }
+  .pick .ui-badge { font-size: .62rem; padding: 0 6px; font-style: normal; }
   select, input { min-height: 40px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--line-2); background: var(--bg-2); color: var(--text); font: inherit; font-size: 16px; min-width: 0; }
   .box .chips { justify-content: flex-start; }
   .row { align-self: stretch; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 10px 12px; border-radius: 14px; border: 1px solid var(--line-2); background: var(--surface-2); color: var(--text); font: inherit; text-align: left; }
@@ -361,9 +366,6 @@
   .pick.sel { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); }
   .pick:disabled { opacity: .6; cursor: default; }
   .pick :global(.card) { pointer-events: none; }
-  .num2 { display: grid; justify-items: center; line-height: 1.15; }
-  .num2 small { font-size: .7rem; color: var(--muted); }
-  .num2 b { font-size: 1.25rem; }
 
   .score { display: flex; align-items: baseline; gap: 20px; font-size: 1.05rem; }
   .score b { font-size: 1.7rem; }

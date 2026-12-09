@@ -2791,6 +2791,49 @@ async function best(db: PGlite, uid: string, score: number) {
   assert.equal((await j(c2, `public.cup_enter(1)`)).entry.round, 1);
 }
 
+// ---------- 047 deck rules: slot 5 only after stage 8, a card sits in one deck only ----------
+{
+  const { CARD_SET_1 } = await import('../src/lib/cardSet1.ts');
+  const { cost } = await import('../src/games/duel.ts');
+  const db = await fresh(true);
+  await db.exec(readFileSync(new URL('047_duel_decks_rules.sql', dir), 'utf8'));
+  await db.exec(readFileSync(new URL('047_duel_decks_rules.sql', dir), 'utf8')); // repeat safe
+  const call = (uid: string | null, sql: string, args: unknown[] = []) => as(db, uid, () => db.query<Record<string, any>>(sql, args));
+  const j = async (uid: string, sql: string, args: unknown[] = []) => (await call(uid, `select ${sql} r`, args)).rows[0].r;
+  const bal = async (u: string) => Number((await db.query<{ balance: string }>(`select balance from public.wallets where user_id = $1`, [u])).rows[0].balance);
+  const ones = CARD_SET_1.filter((c) => cost(c) === 1).map((c) => c.id);
+  const A = ones.slice(0, 6), B = ones.slice(6, 12), C = [...A.slice(0, 3), ...B.slice(0, 3)];
+  const u = await user(db);
+  await db.query(`update public.profiles set created_at = now() - interval '10 days' where id = $1`, [u]);
+  await call(u, `select * from public.my_wallet()`);
+  await db.query(`insert into public.inventory (user_id, card_id, qty) select $1, id, 1 from public.cards`, [u]);
+  await db.query(`update public.wallets set balance = 30000 where user_id = $1`, [u]);
+
+  // slot 5 is locked until stage 8 is cleared; nothing is charged
+  await assert.rejects(j(u, `public.duel_buy_slot()`), /locked/);
+  assert.equal(await bal(u), 30000);
+  await assert.rejects(call(null, `select public.duel_buy_slot()`), /permission denied/);
+  await db.query(`insert into public.duel_clears (user_id, stage) values ($1, 8)`, [u]);
+  assert.equal((await j(u, `public.duel_buy_slot()`)).balance, 5000);
+  await assert.rejects(j(u, `public.duel_buy_slot()`), /done/); // second call changes nothing
+  assert.equal(await bal(u), 5000);
+
+  // a card sits in one deck only
+  await j(u, `public.duel_save_deck(1, 'A', $1)`, [A]);
+  await assert.rejects(j(u, `public.duel_save_deck(2, 'B', $1)`, [C]), /used/); // shares cards with deck 1
+  await assert.rejects(j(u, `public.duel_save_deck(2, 'B', $1)`, [A]), /used/);
+  await j(u, `public.duel_save_deck(1, 'A2', $1)`, [A]); // own slot again: fine
+  await j(u, `public.duel_save_deck(2, 'B', $1)`, [B]); // disjoint: fine
+  await assert.rejects(call(null, `select public.duel_save_deck(2, 'B', $1)`, [B]), /permission denied/);
+  // an old overlap stays stored; only new saves are checked
+  await db.query(`insert into public.duel_clears (user_id, stage) values ($1, 4)`, [u]); // slot 3 open
+  await db.query(`insert into public.duel_decks (user_id, slot, name, cards) values ($1, 3, 'Alt', $2)`, [u, C]);
+  assert.deepEqual((await db.query(`select slot from public.duel_decks where user_id = $1 order by slot`, [u])).rows.map((r) => r.slot), [1, 2, 3]);
+  await assert.rejects(j(u, `public.duel_save_deck(3, 'Alt', $1)`, [C]), /used/); // re-saving the overlap is refused
+  assert.deepEqual((await db.query<{ cards: string[] }>(`select cards from public.duel_decks where user_id = $1 and slot = 3`, [u])).rows[0].cards, C);
+}
+
+
 // ---------- 042 wonder pick: 5 offers plus one from a friend's pack ----------
 {
   const db = await fresh(true);

@@ -45,7 +45,7 @@ function bump(d: Duel): Duel {
   // the bot attacks in even rounds; it doubles in round 4 when its value is 70 or more
   d.value = null; d.bot_double = false; d.can_double = false;
   if (d.round <= 6 && d.round % 2 === 0) {
-    const k = d.round % 3, best = Math.max(...bot.map((b) => pts(null, bot, b, k))) + d.edge;
+    const k = d.round % 3, best = Math.max(...bot.map((b) => pts(d.field, bot, b, k))) + d.edge;
     d.attack = 'bot'; d.value = k; d.bot_double = d.round === 4 && best >= 70 && !used.bot;
   } else { d.attack = 'me'; d.can_double = (d.round === 4 || d.round === 5) && !used.me; }
   return d;
@@ -59,11 +59,12 @@ export async function mockRpc(fn: string, a: any = {}): Promise<unknown> {
     case 'cup_state': return structuredClone(cup);
     case 'duel_save_deck': {
       if (deckCost(a.p_cards) > BUDGET) throw new Error('budget');
+      if (st.decks.some((x) => x.slot !== a.p_slot && x.cards.some((c: string) => a.p_cards.includes(c)))) throw new Error('used');
       st.decks = st.decks.filter((x) => x.slot !== a.p_slot);
       if (a.p_cards.length) st.decks.push({ slot: a.p_slot, name: a.p_name, cards: a.p_cards, cost: deckCost(a.p_cards), rest_until: null });
       return true;
     }
-    case 'duel_buy_slot': st.slots!.bought = true; wallet.balance -= 25000; return { open: 3, balance: wallet.balance };
+    case 'duel_buy_slot': if (!st.cleared.includes(8)) throw new Error('locked'); st.slots!.bought = true; wallet.balance -= 25000; return { open: 3, balance: wallet.balance };
     case 'duel_start': case 'cup_next': {
       const s = st.stages.find((x) => x.n === (fn === 'cup_next' ? 4 : a.p_stage))!;
       const mine = fn === 'cup_next' ? st.decks[0] : st.decks.find((x) => x.slot === a.p_slot);
@@ -77,7 +78,7 @@ export async function mockRpc(fn: string, a: any = {}): Promise<unknown> {
       const dbl = !!a.p_double && d.can_double;
       const k = d.attack === 'bot' ? d.value! : a.p_value;
       const bi = Math.floor(Math.random() * bot.length), bc = bot[bi];
-      const x = pts(d.field, d.deck, a.p_card, k), y = pts(null, bot, bc, k) + d.edge;
+      const x = pts(d.field, d.deck, a.p_card, k), y = pts(d.field, bot, bc, k) + d.edge;
       const botDbl = d.attack === 'bot' && d.bot_double, m = dbl || botDbl ? 2 : 1;
       if (dbl) used.me = true; if (botDbl) used.bot = true;
       const won = x > y ? 'me' : y > x ? 'bot' : null;

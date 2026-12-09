@@ -1,6 +1,7 @@
 <script lang="ts">
   // Daily bot tournament: eight in a bracket (four left, four right, the winner in the middle), entry, next match, status.
   import CardIcon from '../CardIcon.svelte';
+  import DeckPicker from './DeckPicker.svelte';
   import { collection } from '../../lib/cards.svelte';
   import { BUDGET, L, deckCost, fmt, mmss, type Cup, type State } from './rules';
 
@@ -79,13 +80,7 @@
     {#if !entry}
       <div class="enter">
         {#if data.decks.length}
-          <label>{L('Dein Deck', 'Your deck')}
-            <select value={slot} onchange={(e) => (chosen = Number(e.currentTarget.value))}>
-              {#each data.decks as x (x.slot)}
-                <option value={x.slot} disabled={!usable(x)}>{x.name} ({deckCost(x.cards)}/{budget}){resting(x) ? ` · ${L('ruht noch', 'rests')} ${mmss(resting(x))}` : ''}</option>
-              {/each}
-            </select>
-          </label>
+          <div class="pk"><small class="muted">{L('Dein Deck', 'Your deck')}</small><DeckPicker decks={data.decks} value={slot} onpick={(n) => (chosen = n)} {budget} /></div>
         {:else}<small class="muted">{L('Speichere zuerst ein Deck (Reiter Decks).', 'Save a deck first (Decks tab).')}</small>{/if}
         <button class="btn primary go" disabled={!canEnter} onclick={() => onenter(slot)}>{L('Antreten', 'Enter')} · {fmt(cup.fee)}</button>
         {#if balance < cup.fee}<small class="muted">{L('Zu wenig Credits für das Startgeld.', 'Not enough credits for the entry fee.')}</small>{/if}
@@ -144,8 +139,7 @@
   .info { display: grid; gap: 12px; justify-items: center; margin-bottom: 14px; }
   .chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
   .enter { display: grid; gap: 8px; justify-items: center; text-align: center; }
-  .enter label { display: grid; gap: 4px; font-size: .85rem; color: var(--muted); text-align: left; }
-  select { min-height: 40px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--line-2); background: var(--bg-2); color: var(--text); font: inherit; font-size: 16px; min-width: min(260px, 100%); }
+  .pk { display: grid; gap: 4px; justify-items: center; }
   .go { min-height: 48px; padding-inline: 28px; }
 
   .tree { position: relative; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); grid-template-rows: repeat(4, 64px); margin: 0 auto 8px; max-width: 1000px; }

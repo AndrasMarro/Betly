@@ -84,6 +84,7 @@
     }
   });
 
+  const openMe = () => { ui.friendUid = null; ui.account = true; };
   const openFriend = (uid: string) => { ui.friendUid = uid; ui.account = true; };
   const friendOf = (uid: string) => friends.find((f) => f.uid === uid);
 
@@ -226,16 +227,18 @@
     {@const fr = friendOf(t.other)}
     <div class="tr cpanel rise" style:--i={Math.min(i, 8)}>
       <div class="who">
-        <span class="p">
-          <Avatar avatar={account.user?.avatarCard} upload={account.user?.upload} google={account.user?.picReady ? account.user?.avatar : null} name={settings.name || account.user?.name || '?'} frame={account.user?.frame} size={40} />
-          <small>{L('Du', 'You')}</small>
-        </span>
-        <span class="mid"><CardIcon name="trade" size={20} /></span>
-        <div class="p ptag-host">
-          <button type="button" class="avbtn" onclick={() => openFriend(t.other)} aria-label={L('Profil ansehen', 'View profile')}>
-            <Avatar avatar={t.other_avatar ?? fr?.avatar} upload={t.other_upload ?? fr?.upload} google={t.other_photo ?? fr?.photo} name={t.other_name} frame={t.other_frame ?? fr?.frame} size={40} online={fr ? !!fr.online : null} />
+        <div class="p">
+          <button type="button" class="avbtn" onclick={openMe} aria-label={L('Mein Profil ansehen', 'View my profile')}>
+            <Avatar avatar={account.user?.avatarCard} upload={account.user?.upload} google={account.user?.picReady ? account.user?.avatar : null} name={settings.name || account.user?.name || '?'} frame={account.user?.frame} size={48} />
           </button>
-          <PlayerTag name={t.other_name} code={t.other_code} title={t.other_title ?? fr?.title} size="sm" onopen={() => openFriend(t.other)} />
+          <PlayerTag name={settings.name || account.user?.name || L('Du', 'You')} title={account.user?.title} size="sm" onopen={openMe} />
+        </div>
+        <span class="mid"><CardIcon name="trade" size={22} /></span>
+        <div class="p">
+          <button type="button" class="avbtn" onclick={() => openFriend(t.other)} aria-label={L('Profil ansehen', 'View profile')}>
+            <Avatar avatar={t.other_avatar ?? fr?.avatar} upload={t.other_upload ?? fr?.upload} google={t.other_photo ?? fr?.photo} name={t.other_name} frame={t.other_frame ?? fr?.frame} size={48} online={fr ? !!fr.online : null} />
+          </button>
+          <PlayerTag name={t.other_name} title={t.other_title ?? fr?.title} size="sm" onopen={() => openFriend(t.other)} />
         </div>
         <span class="st">
           <em class="ui-badge" class:accent={t.status === 'open'} class:ok={t.status === 'done'}>{#if t.status === 'done'}<CardIcon name="check" size={12} /> {/if}{L(...STATE[t.status])}</em>
@@ -297,12 +300,15 @@
   .fr .nm { flex: 1; font-weight: 600; }
   .fr:active { transform: scale(.97); }
   .tr { margin-top: 12px; display: grid; gap: 14px; }
-  .who { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-  .p { display: grid; justify-items: center; gap: 4px; min-width: 0; }
-  .avbtn { border: 0; background: none; padding: 0; cursor: pointer; border-radius: 50%; transition: transform .2s var(--spring-snappy); }
+  .who { display: grid; grid-template-columns: 1fr auto 1fr; align-items: start; gap: 8px; }
+  .p { display: grid; justify-items: center; gap: 6px; min-width: 0; text-align: center; }
+  .p :global(.ptag) { justify-content: center; }
+  .mid { padding-top: 14px; }
+  .avbtn { border: 0; background: none; padding: 0; cursor: pointer; border-radius: 50%; line-height: 0; transition: box-shadow .2s var(--ease-snap), transform .2s var(--spring-snappy); }
+  @media (hover: hover) { .avbtn:hover { box-shadow: 0 0 0 2px var(--accent), 0 0 14px color-mix(in srgb, var(--accent) 45%, transparent); } }
   .avbtn:active { transform: scale(.94); }
   .mid { color: var(--muted); display: grid; place-items: center; }
-  .st { margin-left: auto; display: grid; justify-items: end; gap: 5px; }
+  .st { grid-column: 1 / -1; display: flex; justify-content: center; align-items: center; gap: 8px; }
   .tm { display: inline-flex; align-items: center; gap: 4px; font-size: .75rem; color: var(--muted); }
   .sides { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   .sides > div { padding: 10px; border-radius: 14px; background: var(--bg-2); border: 1px solid var(--line); }

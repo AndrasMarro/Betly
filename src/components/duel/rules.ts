@@ -3,6 +3,8 @@ import { ALL_CARDS, type CardGroup, type SetCardDef } from '../../lib/cardSet1';
 import { sb } from '../../lib/account.svelte';
 import { say } from '../../lib/ranks.svelte';
 import { settings } from '../../lib/state.svelte';
+import { toCard } from '../../lib/cards.svelte';
+import type { CardData } from '../BetlyCard.svelte';
 
 export const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
 export const fmt = (n: number) => n.toLocaleString('de-CH');
@@ -10,9 +12,23 @@ export const mmss = (s: number) => `${String(Math.floor(s / 60)).padStart(2, '0'
 export const DEF: Record<string, SetCardDef> = Object.fromEntries(ALL_CARDS.map((c) => [c.id, c]));
 
 // Budget and card cost come from the shared rules (same as the server, migration 045).
-import { BUDGET, cost } from '../../games/duel';
+import { BUDGET, cost, total, values, FIELD, SYNERGY, synergies } from '../../games/duel';
 export { BUDGET, cost };
 export const deckCost = (ids: readonly string[]) => ids.reduce((s, id) => s + (DEF[id] ? cost(DEF[id]) : 0), 0);
+
+/** Final value k of a card in a deck on a field (power, stat 1, stat 2), as the server counts it. */
+export const finalOf = (id: string, deck: readonly string[], field: CardGroup | null) => ([0, 1, 2] as const).map((k) => total(DEF[id], k, deck.map((x) => DEF[x]), field)) as [number, number, number];
+/** Bonus a card gets in this deck/field (same on all three values): group +SYNERGY and field +FIELD. */
+export const bonusOf = (id: string, deck: readonly string[], field: CardGroup | null) => {
+  const g = DEF[id].group;
+  return { group: synergies(deck.map((x) => DEF[x])).includes(g) ? SYNERGY : 0, field: g === field ? FIELD : 0 };
+};
+/** The card as the duel counts it: the printed numbers are replaced by the final values, so the card never shows a stale base value. */
+export const cardFinal = (id: string, deck: readonly string[], field: CardGroup | null): CardData => {
+  const c = toCard(DEF[id]), f = finalOf(id, deck, field);
+  return { ...c, power: f[0], stats: c.stats.map((s, i) => [s[0], s[1], f[i + 1]] as [string, string, number]) };
+};
+export { values, FIELD, SYNERGY };
 
 export type Stage = {
   n: number; name_de: string; name_en: string; field: CardGroup | null; skill?: number; edge: number;
@@ -42,7 +58,8 @@ const WHY: Record<string, [string, string]> = {
   budget: ['Das Deck ist über dem Budget.', 'The deck is over budget.'],
   slot: ['Dieser Deck-Platz ist nicht offen.', 'That deck slot is not open.'],
   rest: ['Dieses Deck ruht noch.', 'That deck is still resting.'],
-  locked: ['Zuerst die Stufe davor schaffen.', 'Beat the previous stage first.'],
+  locked: ['Noch gesperrt: erst die Stufe davor schaffen bzw. Platz 4 freischalten.', 'Still locked: beat the previous stage first, or unlock slot 4.'],
+  used: ['Eine dieser Karten steckt schon in einem anderen Deck.', 'One of these cards is already in another deck.'],
   stage: ['Diese Stufe gibt es nicht.', 'That stage does not exist.'],
   duel: ['Dieses Duell läuft nicht mehr, oder ein anderes läuft schon.', 'That duel is not running, or another one already is.'],
   card: ['Diese Karte ist nicht auf der Hand.', 'That card is not in your hand.'],

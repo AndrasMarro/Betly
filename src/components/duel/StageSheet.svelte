@@ -2,11 +2,12 @@
   // Sheet for one campaign stage: opponent, field, bot deck, reward, deck choice and the start button.
   import BetlyCard from '../BetlyCard.svelte';
   import CardIcon from '../CardIcon.svelte';
+  import DeckPicker from './DeckPicker.svelte';
   import FieldIcon from './FieldIcon.svelte';
   import { CARD_GROUPS } from '../../lib/cardSet1';
-  import { collection, toCard, PACKS } from '../../lib/cards.svelte';
+  import { collection, PACKS } from '../../lib/cards.svelte';
   import { FIELD } from '../../games/duel';
-  import { BUDGET, DEF, L, deckCost, fmt, mmss, type Stage, type State } from './rules';
+  import { BUDGET, L, bonusOf, cardFinal, deckCost, fmt, finalOf, type Stage, type State } from './rules';
 
   let { stage, data, now, busy, done, onclose, onstart }: {
     stage: Stage; data: State; now: number; busy: boolean; done: boolean; onclose: () => void; onstart: (slot: number) => void;
@@ -22,7 +23,8 @@
   const ok = $derived(slot === 0 || (data.decks.find((x) => x.slot === slot) ? usable(data.decks.find((x) => x.slot === slot)!) : false));
   const packName = (id: string) => { const p = PACKS.find((x) => x.id === id); return p ? L(p.name[0], p.name[1]) + '-Pack' : id; };
   const boss = $derived(stage.n % 4 === 0);
-  const sizes = 44;
+  const mine = $derived(slot === 0 ? data.loan : data.decks.find((x) => x.slot === slot)?.cards ?? []);
+  const lockedSlots = $derived([3, 4, 5].filter((n) => n > (data.slots?.open ?? 2) && !data.decks.some((x) => x.slot === n)));
 
   let go: HTMLButtonElement | undefined;
   $effect(() => { go?.focus(); });
@@ -30,7 +32,20 @@
 
 <svelte:window onkeydown={(e) => { if (e.key === 'Escape') onclose(); }} />
 
-{#snippet thumbs(ids: string[])}<span class="thumbs">{#each ids as id (id)}<BetlyCard card={toCard(DEF[id])} width={sizes} strength={0} />{/each}</span>{/snippet}
+<!-- every card with the three values it has on this field (group +6 and field +10 included) -->
+{#snippet thumbs(ids: string[], foe: boolean)}
+  <span class="thumbs">
+    {#each ids as id (id)}
+      {@const b = bonusOf(id, ids, stage.field)}
+      {@const f = finalOf(id, ids, stage.field)}
+      <span class="tc">
+        <BetlyCard card={cardFinal(id, ids, stage.field)} width={64} strength={0} />
+        <span class="nv mono" class:up={b.field + b.group > 0}>{#each f as v, i (i)}<b>{v + (foe ? stage.edge : 0)}</b>{/each}</span>
+        {#if b.field}<i class="ui-badge" title={L('Feld-Bonus', 'Field bonus')}>+{b.field}</i>{/if}
+      </span>
+    {/each}
+  </span>
+{/snippet}
 
 <div class="back" role="presentation" onclick={onclose}></div>
 <div class="sheet" role="dialog" aria-modal="true" aria-label={L(stage.name_de, stage.name_en)}>
@@ -63,37 +78,22 @@
   {#if stage.bot?.length}
     <section>
       <h3>{L('Bot-Deck', 'Bot deck')} <span class="ui-badge neutral mono">{deckCost(stage.bot)}/{budget}</span></h3>
-      {@render thumbs(stage.bot)}
+      {@render thumbs(stage.bot, true)}
     </section>
   {/if}
 
   <section>
     <h3>{L('Dein Deck', 'Your deck')}</h3>
-    <div class="decks" role="radiogroup" aria-label={L('Deck wählen', 'Pick a deck')}>
-      {#each data.decks as x (x.slot)}
-        <button class="deck" role="radio" aria-checked={slot === x.slot} class:sel={slot === x.slot} disabled={!usable(x)} onclick={() => (chosen = x.slot)}>
-          <span class="dh"><b>{x.name}</b>
-            {#if left(x)}<span class="ui-badge warn mono"><CardIcon name="clock" size={13} />{L('ruht noch', 'rests')} {mmss(left(x))}</span>
-            {:else if missing(x.cards)}<span class="ui-badge warn">{L('Karte fehlt', 'Card missing')}</span>
-            {:else if deckCost(x.cards) > budget}<span class="ui-badge warn">{L('Über Budget', 'Over budget')}</span>
-            {:else}<span class="ui-badge neutral mono">{deckCost(x.cards)}/{budget}</span>{/if}
-          </span>
-          {@render thumbs(x.cards)}
-        </button>
-      {/each}
-      <button class="deck" role="radio" aria-checked={slot === 0} class:sel={slot === 0} onclick={() => (chosen = 0)}>
-        <span class="dh"><b>{L('Leihdeck', 'Loan deck')}</b><span class="ui-badge">{L('ruht nie', 'never rests')}</span></span>
-        {@render thumbs(data.loan)}
-      </button>
-    </div>
+    <DeckPicker decks={data.decks} value={slot} onpick={(n) => (chosen = n)} loan={data.loan} {budget} {lockedSlots} />
+    {#if mine.length}<div class="mine">{@render thumbs(mine, false)}</div>{/if}
   </section>
 
   <button class="btn primary go" bind:this={go} disabled={busy || !ok} onclick={() => onstart(slot)}>{L('Duell starten', 'Start duel')}</button>
 </div>
 
 <style>
-  .back { position: fixed; inset: 0; z-index: 90; background: #0009; animation: fade .25s var(--ease-snap) backwards; }
-  .sheet { position: fixed; z-index: 91; left: 50%; bottom: 0; transform: translateX(-50%); width: min(560px, 100%); max-height: 88dvh; overflow-y: auto; display: grid; gap: 14px; padding: 18px 16px calc(18px + env(safe-area-inset-bottom)); border-radius: 22px 22px 0 0; background: var(--surface); border: 1px solid var(--line-2); border-bottom: 0; box-shadow: 0 -20px 50px -20px #000c; animation: up .45s var(--spring-snappy) backwards; }
+  .back { position: fixed; inset: 0; z-index: 300; background: #0009; animation: fade .25s var(--ease-snap) backwards; }
+  .sheet { position: fixed; z-index: 301; left: 50%; bottom: 0; transform: translateX(-50%); width: min(560px, 100%); max-height: 88dvh; overflow-y: auto; display: grid; gap: 14px; padding: 18px 16px calc(18px + env(safe-area-inset-bottom)); border-radius: 22px 22px 0 0; background: var(--surface); border: 1px solid var(--line-2); border-bottom: 0; box-shadow: 0 -20px 50px -20px #000c; animation: up .45s var(--spring-snappy) backwards; }
   @media (min-width: 700px) { .sheet { bottom: auto; top: 50%; transform: translate(-50%, -50%); border-radius: 22px; border-bottom: 1px solid var(--line-2); animation-name: pop; } }
   header { display: flex; align-items: center; gap: 12px; }
   header > div { flex: 1; min-width: 0; }
@@ -104,15 +104,15 @@
   .x { margin-left: auto; font-size: 1.2rem; line-height: 1; min-width: 36px; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; }
   .small { font-size: .85rem; }
-  .thumbs { display: flex; flex-wrap: wrap; gap: 4px; pointer-events: none; }
-  .decks { display: grid; gap: 8px; }
-  .deck { display: grid; gap: 8px; justify-items: start; padding: 10px 12px; border-radius: 14px; border: 1px solid var(--line-2); background: var(--surface-2); color: var(--text); font: inherit; text-align: left; cursor: pointer; transition: border-color .2s var(--ease-snap), transform .25s var(--spring-snappy); }
-  .deck.sel { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
-  .deck:disabled { opacity: .55; cursor: default; }
-  .dh { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .thumbs { display: flex; flex-wrap: wrap; gap: 8px; pointer-events: none; }
+  .mine { margin-top: 10px; }
+  .tc { position: relative; display: grid; justify-items: center; gap: 3px; }
+  .nv { display: flex; gap: 5px; font-size: .78rem; color: var(--muted); }
+  .nv.up b { color: var(--gold); }
+  .tc .ui-badge { position: absolute; top: -6px; right: -6px; padding: 0 5px; font-size: .62rem; font-style: normal; background: var(--surface); }
   .go { min-height: 50px; }
   @keyframes fade { from { opacity: 0; } }
   @keyframes up { from { transform: translate(-50%, 40%); opacity: 0; } }
   @keyframes pop { from { transform: translate(-50%, -45%) scale(.96); opacity: 0; } }
-  @media (prefers-reduced-motion: reduce) { .back, .sheet { animation: none; } .deck { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { .back, .sheet { animation: none; } }
 </style>

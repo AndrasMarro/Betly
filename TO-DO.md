@@ -32,3 +32,4 @@ Offene Punkte, die noch nicht umgesetzt sind. Nach jedem Auftrag werden sie als 
 
 - Spieler-Turniere (8 echte Spieler, Bracket wie das Bot-Turnier, freie Plätze mit Bots) als nächste Duell-Phase.
 - Duell 2.0 angemeldet prüfen: Deck bauen, Kampagne mit Doppel, Turnier bis zum Ende, Platz 5 kaufen; Turnier-Preise ggf. vom Economist nachrechnen lassen.
+- Duell-Anleitung (Guide-Kapitel und Tutorial) neu schreiben, nachdem das Duell allgemein überarbeitet ist.
