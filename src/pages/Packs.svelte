@@ -227,7 +227,7 @@
   .achl { display: grid; place-items: center; align-content: center; gap: 4px; aspect-ratio: 5/7; border-radius: 8px; border: 1px dashed #d8ad4566; color: #d8ad45; background: repeating-linear-gradient(-45deg, #0000 0 6px, #ffffff08 6px 12px); }
   button.achl { font: inherit; cursor: pointer; padding: 0; transition: transform .3s var(--spring-snappy); }
   button.achl:active { transform: scale(.97); }
-  .achl.big { width: min(240px, 60vw); }
+  .achl.big { width: min(240px, 60vw); background-color: var(--bg-2); box-shadow: 0 20px 50px -20px #000; }
   .lbc .why { max-width: 36ch; font-size: .95rem; line-height: 1.4; }
   .achl span { font: 800 1.8rem/1 system-ui, sans-serif; } .achl small { font-size: .65rem; color: var(--muted); }
   .pack.soon { cursor: default; opacity: .75; }
