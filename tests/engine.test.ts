@@ -565,7 +565,7 @@ import { field as hField, simulate as hSim, odds as hOdds, payout as hPay, timel
   assert(a.frames[a.frames.length - 1].some((p) => p >= H_DIST), 'the race reaches the post');
   const tl = hTl(a);
   assert(tl.wall >= a.finish[a.order[0]] && tl.race(tl.wall) >= a.finish[a.order[0]], 'playback covers the finish');
-  const o = hOdds(h, 4000);
+  const o = hOdds(h, 4000, rng(11));
   const order = [2, 4, 0, 1, 3, 5];
   assert(hPay('win', [2], order, o) === o.win[2] && hPay('win', [4], order, o) === 0, 'win pays only the winner');
   assert(hPay('place', [4], order, o) === o.place[4] && hPay('place', [0], order, o) === 0, 'place pays first and second');
@@ -578,7 +578,7 @@ import { field as hField, simulate as hSim, odds as hOdds, payout as hPay, timel
   const winners = new Set(Array.from({ length: 60 }, (_, k) => hSim(h, 5000 + k, false).order[0]));
   assert(winners.size > 1, 'same field, different raceSeeds: different winners');
   assert(JSON.stringify(hField(77)) === JSON.stringify(h), 'field depends on fieldSeed only');
-  const o2 = hOdds(h, 4000);
+  const o2 = hOdds(h, 4000, rng(12));
   assert(o2.win.every((x, i) => Math.abs(x - o.win[i]) / o.win[i] < 0.35 || o.win[i] > 30), 'odds do not depend on any raceSeed');
   console.log('horse racing checks passed');
 }

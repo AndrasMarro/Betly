@@ -1632,16 +1632,16 @@ async function best(db: PGlite, uid: string, score: number) {
   const energy = async (u: string, e: number) => { await call(u, `select * from public.my_supplies()`); await db.query(`update public.dust set energy = $2 where user_id = $1`, [u, e]); };
   const pick = async (u: string, id: string) => (await call(u, `select public.lucky_pick($1, gen_random_uuid()) r`, [id])).rows[0].r as { energy: number; cost: number };
   const holo = await offer(a, 1, [...c0.slice(0, 4), c2[0]]), full = await offer(a, 2, [...c0.slice(0, 3), c2[0], c3[0]]), gold = await offer(a, 3, [...c0.slice(0, 4), c4[0]]);
-  // gold costs 3: with 2 energy refused and nothing booked
-  await energy(a, 2);
+  // gold costs 4 since 044: with 3 energy refused and nothing booked
+  await energy(a, 3);
   await assert.rejects(pick(a, gold.id), /energy/);
   assert.equal((await db.query(`select picked from public.lucky_picks where id = $1`, [gold.id])).rows[0].picked, null);
   // full-art costs 2, holo 1
-  const r2 = await pick(a, full.id); assert.deepEqual([r2.cost, r2.energy], [2, 0]);
+  const r2 = await pick(a, full.id); assert.deepEqual([r2.cost, r2.energy], [2, 1]);
   await energy(a, 3);
   const r1 = await pick(a, holo.id); assert.deepEqual([r1.cost, r1.energy], [1, 2]);
-  await energy(a, 3);
-  const r3 = await pick(a, gold.id); assert.deepEqual([r3.cost, r3.energy], [3, 0]);
+  await energy(a, 4);
+  const r3 = await pick(a, gold.id); assert.deepEqual([r3.cost, r3.energy], [4, 0]);
   // the cost helper is internal
   await assert.rejects(call(b, `select public.lucky_cost('{}')`), /permission denied/);
 }
@@ -2520,6 +2520,7 @@ async function best(db: PGlite, uid: string, score: number) {
 {
   const db = await fresh(true);
   await db.exec(readFileSync(new URL('043_wonder_energy4.sql', dir), 'utf8')); // repeat safe
+  await db.exec(readFileSync(new URL('044_gold_costs_4.sql', dir), 'utf8'));
   const call = (uid: string, sql: string, args: unknown[] = []) => as(db, uid, () => db.query<Record<string, any>>(sql, args));
   type O = { id: string; n: number; cards: string[]; src_name: string | null; src_kind: string | null };
   const offers = async (u: string) => (await call(u, `select * from public.my_lucky()`)).rows as O[];
@@ -2533,8 +2534,9 @@ async function best(db: PGlite, uid: string, score: number) {
   // offer 5: one gold plus a second good card, costs 4; the others cost at most 3
   for (const o of oa.slice(0, 5)) {
     const good = o.cards.filter((x) => rar.get(x)! >= 2);
-    if (o.n === 5) { assert.ok(o.cards.some((x) => rar.get(x) === 4)); assert.equal(good.length, 2); assert.equal(await cost(o.cards), 4); }
-    else assert.ok((await cost(o.cards)) <= 3);
+    if (o.n === 5) { assert.ok(o.cards.some((x) => rar.get(x) === 4)); assert.equal(good.length, 2); }
+    const m = Math.max(...o.cards.map((x) => rar.get(x)!));
+    assert.equal(await cost(o.cards), m === 4 ? 4 : Math.max(1, m - 1)); // 044: gold 4, full-art 2, else 1
   }
   // energy: refill and rewards stop at 4
   await db.query(`update public.dust set energy = 0, refill_day = refill_day - 10 where user_id = $1`, [a]);

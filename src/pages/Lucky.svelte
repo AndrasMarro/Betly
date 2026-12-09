@@ -45,11 +45,8 @@
   $effect(() => { if (account.user) { loadSupplies(); loadLucky(); } });
   const cards = $derived(phase === 'reveal' ? shown : (active?.cards ?? []));
   const rar = (id: string) => RK.indexOf(DEF[id].rarity);
-  /** Energy per pick, same rule as lucky_cost on the server: Holo 1, Full-Art 2, Gold 3, Gold plus a second good card (rarity >= 2) 4. */
-  const cost = (cs: string[]) => {
-    const m = Math.max(0, ...cs.map(rar));
-    return Math.max(1, Math.min(3, m - 1)) + (m === 4 && cs.filter((c) => rar(c) >= 2).length >= 2 ? 1 : 0);
-  };
+  /** Energy per pick, same rule as lucky_cost on the server (044): Holo or less 1, Full-Art 2, Gold 4. */
+  const cost = (cs: string[]) => { const m = Math.max(0, ...cs.map(rar)); return m === 4 ? 4 : Math.max(1, m - 1); };
   const srcLabel = (o: Lucky) => o.src_kind === 'friend' ? L(`Wonder Pick von ${o.src_name} (Freund)`, `Wonder Pick from ${o.src_name} (friend)`)
     : o.src_kind === 'player' ? L(`Wonder Pick von ${o.src_name}`, `Wonder Pick from ${o.src_name}`) : L('Zufallsangebot', 'Random offer');
   const offers = $derived([...lucky.list].sort((a, b) => a.n - b.n));
@@ -124,7 +121,7 @@
         {#if supplies.v && energy < 4}<span class="nxt"><CardIcon name="clock" size={15} />{L('nächste Energie in', 'next energy in')} <b class="mono">{nextIn}</b></span>{/if}
         <span class="nxt"><CardIcon name="clock" size={15} />{L('Neue Angebote in', 'New offers in')} <b class="mono">{toMidnight}</b></span>
       </div>
-      <p class="hint">{L('Sechs Angebote am Tag mit je fünf offenen Karten. Nr. 5 ist das Spitzen-Angebot, Nr. 6 der letzte Wonder Pick eines Freundes oder anderen Spielers. Ein Griff kostet 1 Energie, mit einer Full-Art 2, mit einer Gold-Karte 3 und mit Gold plus einer zweiten guten Karte 4. Die Karten werden gemischt, du tippst eine an.', 'Six offers a day with five open cards each. No. 5 is the top offer, no. 6 is the latest Wonder Pick of a friend or another player. A pick costs 1 energy, 2 with a Full-Art, 3 with a Gold card and 4 with Gold plus a second good card. The cards get shuffled, then you tap one.')}</p>
+      <p class="hint">{L('Sechs Angebote am Tag mit je fünf offenen Karten. Nr. 5 ist das Spitzen-Angebot, Nr. 6 der letzte Wonder Pick eines Freundes oder anderen Spielers. Ein Griff kostet 1 Energie, mit einer Full-Art 2 und mit einer Gold-Karte 4. Die Karten werden gemischt, du tippst eine an.', 'Six offers a day with five open cards each. No. 5 is the top offer, no. 6 is the latest Wonder Pick of a friend or another player. A pick costs 1 energy, 2 with a Full-Art and 4 with a Gold card. The cards get shuffled, then you tap one.')}</p>
       {#if energy < 1}<p class="hint">{L('Hol dir Energie über die', 'Get energy from the')} <a href="#/packs">{L('Tagesaufgaben', 'daily quests')}</a>.</p>{/if}
     </div>
 
