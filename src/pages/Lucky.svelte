@@ -118,20 +118,21 @@
         {#if supplies.v && energy < 3}<span class="nxt"><CardIcon name="clock" size={15} />{L('nächste Energie in', 'next energy in')} <b class="mono">{nextIn}</b></span>{/if}
         <span class="nxt"><CardIcon name="clock" size={15} />{L('Neue Angebote in', 'New offers in')} <b class="mono">{toMidnight}</b></span>
       </div>
-      <p class="hint">{L('Vier Angebote mit je fünf offenen Karten. Ein Griff kostet 1 Energie, mit einer Full-Art 2 und mit einer Gold-Karte 3. Die Karten werden gemischt, du tippst eine an.', 'Four offers with five open cards each. A pick costs 1 energy, 2 with a Full-Art and 3 with a Gold card. The cards get shuffled, then you tap one.')}</p>
+      <p class="hint">{L('Fünf Angebote am Tag mit je fünf offenen Karten, dazu manchmal ein sechstes aus dem Pack eines Freundes. Ein Griff kostet 1 Energie, mit einer Full-Art 2 und mit einer Gold-Karte 3. Die Karten werden gemischt, du tippst eine an.', 'Five offers a day with five open cards each, sometimes a sixth from a friend\'s pack. A pick costs 1 energy, 2 with a Full-Art and 3 with a Gold card. The cards get shuffled, then you tap one.')}</p>
       {#if energy < 1}<p class="hint">{L('Hol dir Energie über die', 'Get energy from the')} <a href="#/packs">{L('Tagesaufgaben', 'daily quests')}</a>.</p>{/if}
     </div>
 
     {#if !active}
       <div class="offers" class:one={ow <= 640} bind:clientWidth={ow}>
         {#each offers as o, k (o.id)}
-          <div class="offer rise" class:done={!!o.picked} style="--i:{k + 1}">
+          <div class="offer rise" class:done={!!o.picked} class:friend={!!o.src_name} style="--i:{k + 1}">
             <div class="oh"><b>{L('Angebot', 'Offer')} {o.n}</b>
-              {#if o.picked}<span class="rchip" style="--rc:{RC[rar(o.picked)]}">{L('Gezogen', 'Drawn')}: {L(DEF[o.picked].name[0], DEF[o.picked].name[1])}</span>{/if}
+              {#if o.src_name}<span class="ui-badge" style="--c:#6fb4ff"><CardIcon name="gift" size={13} />{L('Aus dem Pack von', 'From the pack of')} {o.src_name}</span>{/if}
+              {#if o.picked}<span class="ui-badge" style="--c:{RC[rar(o.picked)]}">{L('Gezogen', 'Drawn')}: {L(DEF[o.picked].name[0], DEF[o.picked].name[1])}</span>{/if}
             </div>
             <div class="mini">
               {#each o.cards as id, i (i)}
-                <span class="mc" class:good={rar(id) >= 2} class:win={o.picked && i === o.slot} class:dim={o.picked && i !== o.slot}>
+                <span class="mc" class:good={rar(id) >= 2} class:win={o.picked && i === (o.slot ?? 0) - 1} class:dim={o.picked && i !== (o.slot ?? 0) - 1}>
                   <button class="zoomb" onclick={() => (zoom = toCard(DEF[id]))} aria-label={L(DEF[id].name[0], DEF[id].name[1])}><BetlyCard card={toCard(DEF[id])} width={mw} strength={4} owned={o.picked ? undefined : ownedOf(id)} /></button>
                 </span>
               {/each}
@@ -145,6 +146,7 @@
             {/if}
           </div>
         {/each}
+        {#if lucky.loaded && !offers.some((o) => o.src_name)}<p class="offer tip"><span class="ui-badge"><CardIcon name="gift" size={13} />{L('Freundes-Angebot', 'Friend offer')}</span><span class="ui-sub">{L('Hier erscheint das Pack eines Freundes, sobald ein Freund eins öffnet.', 'A friend\'s pack shows up here as soon as a friend opens one.')}</span></p>{/if}
         {#if lucky.loaded && !offers.length}<p class="hint">{L('Keine Angebote.', 'No offers.')}</p>{/if}
       </div>
     {:else}
@@ -165,7 +167,7 @@
 
     {#if phase === 'reveal' && won && up.every(Boolean)}
       {@const rr = rar(won.card)}
-      <p class="sum"><span class="rchip" style="--rc:{RC[rr]}">{RN[rr]}</span><b>{L(DEF[won.card].name[0], DEF[won.card].name[1])}</b>{#if won.isNew}<span class="rchip new"><CardIcon name="spark" size={14} />{L('Neu im Album', 'New in your album')}</span>{/if}</p>
+      <p class="sum"><span class="ui-badge" style="--c:{RC[rr]}">{RN[rr]}</span><b>{L(DEF[won.card].name[0], DEF[won.card].name[1])}</b>{#if won.isNew}<span class="ui-badge" style="--c:#ffd24a"><CardIcon name="spark" size={14} />{L('Neu im Album', 'New in your album')}</span>{/if}</p>
     {/if}
     <div class="ctl">
       {#if phase === 'show'}
@@ -189,6 +191,8 @@
   .offers.one { grid-template-columns: 1fr; }
   .offer { display: flex; flex-direction: column; gap: 10px; align-items: center; padding: 12px 8px; border-radius: 14px; background: radial-gradient(ellipse at 50% 0%, color-mix(in srgb, #c58bff 10%, var(--surface-2)), var(--bg-2) 80%); border: 1px solid var(--line); }
   .offer.done { border-style: dashed; }
+  .offer.friend { border-color: color-mix(in srgb, #6fb4ff 60%, var(--line)); background: radial-gradient(ellipse at 50% 0%, color-mix(in srgb, #6fb4ff 14%, var(--surface-2)), var(--bg-2) 80%); }
+  .offer.tip { border-style: dashed; justify-content: center; text-align: center; margin: 0; }
   .oh { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; justify-content: center; }
   .mini { display: flex; gap: 6px; justify-content: center; }
   .zoomb { display: block; padding: 0; border: 0; background: none; color: inherit; cursor: zoom-in; line-height: 0; border-radius: 8px; }
@@ -220,8 +224,6 @@
   .grab:disabled .cost { color: #ffd24a77; }
   @media (hover: hover) { .grab:hover:not(:disabled) { transform: translateY(-2px); box-shadow: 0 10px 22px -8px color-mix(in srgb, var(--rc) 80%, transparent); } }
   .mixbtn :global(svg) { color: #ffd24a; }
-  .rchip { display: inline-flex; align-items: center; gap: 5px; padding: 4px 12px; border-radius: 999px; font-size: .8rem; font-weight: 800; color: var(--rc, var(--text)); border: 1px solid var(--rc, var(--line-2)); background: color-mix(in srgb, var(--rc, #888) 14%, transparent); }
-  .rchip.new { --rc: #ffd24a; }
   .felt { margin-top: 14px; padding: 26px 12px; border-radius: 18px; background: radial-gradient(ellipse at 50% 20%, color-mix(in srgb, #c58bff 12%, var(--surface-2)), var(--bg-2) 80%); border: 1px solid var(--line); box-shadow: inset 0 0 40px #0006; overflow: hidden; }
   .row { display: flex; gap: 10px; justify-content: center; }
   .slot { transition: opacity .4s, filter .4s; }

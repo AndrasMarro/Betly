@@ -1,5 +1,4 @@
 <script lang="ts">
-  import SegTabs from '../components/SegTabs.svelte';
   import CardIcon from '../components/CardIcon.svelte';
   import { onDestroy } from 'svelte';
   import { settings, wallet, fmt } from '../lib/state.svelte';
@@ -45,9 +44,6 @@
     if (alive && drawn === prev) drawn = null;
   }
 
-  // views
-  let view = $state<'packs' | 'content' | 'all'>('packs');
-  let rf = $state(''), gf = $state('');
   let big = $state<SetCardDef | null>(null);
   const RAR = ['common', 'uncommon', 'holo', 'ultra', 'gold'] as const;
   const COUNT = Object.fromEntries(RAR.map((r) => [r, CARD_SET_1.filter((d) => d.rarity === r).length]));
@@ -57,7 +53,6 @@
   const pc = (x: number) => `${+(x * 100).toFixed(x < 0.1 ? 2 : 1)} %`;
   const rars = $derived(RAR.filter((r) => sel.odds.some((s) => (s as Record<string, number>)[r])));
   const secret = (d: SetCardDef) => d.rarity === 'gold' && !collection.qty[d.id];
-  const shownAll = $derived(CARD_SET_1.filter((d) => (!rf || d.rarity === rf) && (!gf || d.group === gf)));
   const ownedN = $derived(CARD_SET_1.filter((d) => collection.qty[d.id]).length);
   const gw = $derived(innerWidth <= 560 ? Math.max(84, Math.floor((innerWidth - 28 - 28 - 20) / 3)) : 128);
   const packName = (id: string) => { const n = PACKS.find((p) => p.id === id)!.name; return L(n[0], n[1]); };
@@ -70,121 +65,103 @@
 {/snippet}
 
 <section class="pg">
+  {#if !account.user}
+    <p class="hint">{L('Zum Kaufen und Sammeln musst du angemeldet sein (Konto oben rechts).', 'Sign in to buy and collect (account button, top right).')}</p>
+  {/if}
 
-    <SegTabs items={[['packs', 'Packs', 'Packs'], ['content', 'Inhalt', 'Contents'], ['all', 'Alle Karten', 'All cards']].map(([id, de, en]) => ({ id, label: L(de, en) }))} value={view} onpick={(id) => (view = id as typeof view)} />
-
-    {#if view === 'packs'}
-      {#if !account.user}
-        <p class="hint">{L('Zum Kaufen und Sammeln musst du angemeldet sein (Konto oben rechts).', 'Sign in to buy and collect (account button, top right).')}</p>
-      {/if}
-      <div class="shop">
-        <section class="cpanel store rise" style="--i:0">
-          <h2 class="chead"><span class="ico"><CardIcon name="pack" size={18} /></span>{L('Pack-Laden', 'Pack shop')}</h2>
-          <!-- a scrolling shelf: more packs just add to the row -->
-          <div class="packs" role="radiogroup" aria-label={L('Pack wählen', 'Choose a pack')}>
-            {#each PACKS as p}
-              <button class="pack" class:on={!ach && pack === p.id} onclick={() => { pack = p.id; ach = false; }} role="radio" aria-checked={!ach && pack === p.id} aria-label={packName(p.id)}>
-                <BoosterPack variant={p.id as 'basis' | 'sammler'} price={fmt(p.price)} width={innerWidth <= 560 ? 120 : innerWidth < 960 ? 150 : 165} tilt />
-                <span class="pn">{packName(p.id)}</span>
-              </button>
-            {/each}
-            <button class="pack" class:on={ach} onclick={() => (ach = true)} role="radio" aria-checked={ach} aria-label={L('Erfolgs-Pack', 'Achievement pack')}>
-              <BoosterPack variant="ach" width={innerWidth <= 560 ? 120 : innerWidth < 960 ? 150 : 165} tilt />
-              <span class="pn">{L('Erfolge', 'Achievements')}</span>
-            </button>
-            <div class="pack soon" aria-label={L('Neues Pack, kommt bald', 'New pack, coming soon')}>
-              <BoosterPack variant="soon" width={innerWidth <= 560 ? 120 : innerWidth < 960 ? 150 : 165} />
-              <span class="pn">{L('Bald', 'Soon')}</span>
-            </div>
-          </div>
-          {#if ach}
-            <p class="blurb"><b>{L('Erfolgs-Pack', 'Achievement pack')}</b> · {L('Nicht zu kaufen und nicht herstellbar. Jede dieser exklusiven Karten steckt versteckt in einem besonders schweren Erfolg.', 'Not for sale and cannot be crafted. Each of these exclusive cards hides in one especially hard achievement.')}</p>
-            <div class="achg">
-              {#each CARD_ACH as d (d.id)}
-                {#if collection.qty[d.id]}<BetlyCard card={toCard(d)} width={innerWidth <= 560 ? 84 : 104} strength={6} />
-                {:else}<span class="achl" style:width="{innerWidth <= 560 ? 84 : 104}px"><span>?</span><small class="mono">EX {String(d.no).padStart(3, '0')}</small></span>{/if}
-              {/each}
-            </div>
-            <p class="hint">{L(`Besitz: ${CARD_ACH.filter((d) => collection.qty[d.id]).length} von ${CARD_ACH.length} · zu finden im Tresor unter «Erfolge»`, `Owned: ${CARD_ACH.filter((d) => collection.qty[d.id]).length} of ${CARD_ACH.length} · found under "Achievements"`)}</p>
-          {:else}
-          {#key pack}<p class="blurb"><b>{packName(sel.id)}</b> · {L(sel.blurb[0], sel.blurb[1])}</p>{/key}
-
-          <button class="btn primary buy" onclick={buy} disabled={busy || !account.user || wallet.balance < sel.price}>
-            {#if account.user}{L('Kaufen und öffnen', 'Buy and open')}<span class="cprice"><CardIcon name="credits" size={16} />{fmt(sel.price)}</span>{:else}{L('Anmeldung nötig', 'Sign-in needed')}{/if}
-          </button>
-          {#if account.user}
-            <div class="pity">
-              <span class="pt">{left > 0
-                ? L(`noch ${left} Packs bis garantiert Full-Art oder besser`, `${left} more packs until a Full Art or better is guaranteed`)
-                : L('Das nächste Pack enthält sicher eine Full-Art oder besser.', 'Your next pack is guaranteed to hold a Full Art or better.')}</span>
-              <span class="bar" role="progressbar" aria-valuemin="0" aria-valuemax={PITY_AT} aria-valuenow={Math.min(collection.pity, PITY_AT)}><i style:width="{Math.min(100, collection.pity / PITY_AT * 100)}%"></i></span>
-            </div>
-          {/if}
-
-          {#if account.user && wallet.balance < sel.price}<p class="hint">{L('Nicht genug Credits.', 'Not enough credits.')}</p>{/if}
-
-          <details class="oddsd">
-            <summary><CardIcon name="spark" size={15} />{L('Chancen pro Pack', 'Odds per pack')}<span class="chev" aria-hidden="true"></span></summary>
-            <ul class="odds">
-              {#each sel.odds as slot, i}
-                <li>
-                  <span class="no mono">{i + 1}{i === 4 ? '★' : ''}</span>
-                  <span class="ob" aria-hidden="true">{#each Object.entries(slot) as [r, v]}<i class="r-{r}" style:width="{v * 100}%"></i>{/each}</span>
-                  <span class="ot">{#each Object.entries(slot) as [r, v]}<span><b class="dot r-{r}"></b>{L(RN[r][0], RN[r][1])} <span class="mono">{pct(v)}</span></span>{/each}</span>
-                </li>
-              {/each}
-            </ul>
-          </details>
-          {/if}
-        </section>
-
+  {#snippet shelf(variant: 'basis' | 'sammler' | 'ach' | 'soon', id: string, label: string, price?: string)}
+    {@const w = innerWidth <= 560 ? 120 : innerWidth < 960 ? 150 : 165}
+    {#if id === 'soon'}
+      <div class="pack soon" aria-label={L('Neues Pack, kommt bald', 'New pack, coming soon')}>
+        <BoosterPack {variant} width={w} />
+        <span class="pn">{label}</span>
       </div>
+    {:else}
+      {@const on = id === 'ach' ? ach : !ach && pack === id}
+      <button class="pack" class:on onclick={() => { if (id === 'ach') ach = true; else { pack = id; ach = false; } }} role="radio" aria-checked={on} aria-label={label}>
+        <BoosterPack {variant} {price} width={w} tilt />
+        <span class="pn">{label}</span>
+      </button>
+    {/if}
+  {/snippet}
 
-    {:else if view === 'content'}
-      <div class="fls">
-        {#each PACKS as p}
-          <button class="fl" class:on={pack === p.id} onclick={() => (pack = p.id)}>{packName(p.id)} · {fmt(p.price)}</button>
+  <section class="cpanel store rise" style="--i:0">
+    <div class="groups" role="radiogroup" aria-label={L('Pack wählen', 'Choose a pack')}>
+      <div class="grp">
+        <div class="ui-head"><h2>{L('Basis-Packs', 'Basic packs')}</h2><span class="ui-sub">{L('Mit Credits kaufen, 5 Karten aus Serie 1.', 'Buy with credits, 5 cards from series 1.')}</span></div>
+        <div class="row">
+          {#each PACKS as p}{@render shelf(p.id as 'basis' | 'sammler', p.id, packName(p.id), fmt(p.price))}{/each}
+        </div>
+      </div>
+      <div class="grp">
+        <div class="ui-head"><h2>{L('Erfolge', 'Achievements')}</h2><span class="ui-sub">{L('Nicht käuflich: die Karten gibt es über Erfolge.', 'Not for sale: the cards come from achievements.')}</span></div>
+        <div class="row">{@render shelf('ach', 'ach', L('Erfolge', 'Achievements'))}</div>
+      </div>
+      <div class="grp">
+        <div class="ui-head"><h2>{L('Bald', 'Soon')}</h2><span class="ui-sub">{L('Ein neues Pack ist in Arbeit.', 'A new pack is in the works.')}</span></div>
+        <div class="row">{@render shelf('soon', 'soon', '???')}</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="cpanel det rise" style="--i:1">
+    {#if ach}
+      <div class="ui-head"><h2>{L('Erfolgs-Pack', 'Achievement pack')}</h2><span class="ui-badge">{CARD_ACH.filter((d) => collection.qty[d.id]).length} / {CARD_ACH.length}</span></div>
+      <p class="blurb">{L('Nicht zu kaufen und nicht herstellbar. Jede dieser exklusiven Karten steckt versteckt in einem besonders schweren Erfolg. Zu finden im Tresor unter «Erfolge».', 'Not for sale and cannot be crafted. Each of these exclusive cards hides in one especially hard achievement. Found under "Achievements".')}</p>
+      <div class="achg">
+        {#each CARD_ACH as d (d.id)}
+          {#if collection.qty[d.id]}<BetlyCard card={toCard(d)} width={innerWidth <= 560 ? 84 : 104} strength={6} />
+          {:else}<span class="achl" style:width="{innerWidth <= 560 ? 84 : 104}px"><span>?</span><small class="mono">EX {String(d.no).padStart(3, '0')}</small></span>{/if}
         {/each}
       </div>
-      <p class="hint">{L('Chance, dass eine bestimmte Karte in einem Pack mindestens einmal steckt (ohne Mitleidsregel).', 'Chance that a given card appears at least once in one pack (pity rule not included).')}</p>
+    {:else}
+      <div class="ui-head"><h2>{packName(sel.id)}</h2><span class="ui-sub">{L(sel.blurb[0], sel.blurb[1])}</span></div>
+      <button class="btn primary buy" onclick={buy} disabled={busy || !account.user || wallet.balance < sel.price}>
+        {#if account.user}{L('Kaufen und öffnen', 'Buy and open')}<span class="cprice"><CardIcon name="credits" size={16} />{fmt(sel.price)}</span>{:else}{L('Anmeldung nötig', 'Sign-in needed')}{/if}
+      </button>
+      {#if account.user && wallet.balance < sel.price}<p class="hint">{L('Nicht genug Credits.', 'Not enough credits.')}</p>{/if}
+      {#if account.user}
+        <div class="pity">
+          <span class="pt">{left > 0
+            ? L(`noch ${left} Packs bis garantiert Full-Art oder besser`, `${left} more packs until a Full Art or better is guaranteed`)
+            : L('Das nächste Pack enthält sicher eine Full-Art oder besser.', 'Your next pack is guaranteed to hold a Full Art or better.')}</span>
+          <span class="bar" role="progressbar" aria-valuemin="0" aria-valuemax={PITY_AT} aria-valuenow={Math.min(collection.pity, PITY_AT)}><i style:width="{Math.min(100, collection.pity / PITY_AT * 100)}%"></i></span>
+        </div>
+      {/if}
+
+      <details class="oddsd">
+        <summary><CardIcon name="spark" size={15} />{L('Chancen pro Kartenplatz', 'Odds per card slot')}<span class="chev" aria-hidden="true"></span></summary>
+        <ul class="odds">
+          {#each sel.odds as slot, i}
+            <li>
+              <span class="no mono">{i + 1}{i === 4 ? '★' : ''}</span>
+              <span class="ob" aria-hidden="true">{#each Object.entries(slot) as [r, v]}<i class="r-{r}" style:width="{v * 100}%"></i>{/each}</span>
+              <span class="ot">{#each Object.entries(slot) as [r, v]}<span><b class="dot r-{r}"></b>{L(RN[r][0], RN[r][1])} <span class="mono">{pct(v)}</span></span>{/each}</span>
+            </li>
+          {/each}
+        </ul>
+      </details>
+
+      <div class="ui-head inh"><h3>{L('Inhalt', 'Contents')}</h3><span class="ui-sub">{account.user ? L(`Besitz: ${ownedN} von ${CARD_SET_1.length}`, `Owned: ${ownedN} of ${CARD_SET_1.length}`) : L('Anmelden, um deinen Besitz zu sehen.', 'Sign in to see what you own.')} · {L('Chance, dass eine Karte mindestens einmal im Pack steckt (ohne Mitleidsregel).', 'Chance that a card appears at least once in a pack (pity rule not included).')}</span></div>
       {#each rars as r}
         {@const list = CARD_SET_1.filter((d) => d.rarity === r)}
-        <h2 class="rh r-{r}">{L(RN[r][0], RN[r][1])} <small>{list.length} {L('Karten', 'cards')} · {pc(chance(sel, r))} {L('je Karte', 'each')}</small></h2>
+        <h4 class="rh r-{r}"><span class="ui-badge" style="--c:var(--rc)">{L(RN[r][0], RN[r][1])}</span><small>{list.length} {L('Karten', 'cards')} · {pc(chance(sel, r))} {L('je Karte', 'each')}</small></h4>
         <div class="grid" style="--gw:{gw}px">
           {#each list as d (d.id)}
-            <div class="cell" class:miss={!collection.qty[d.id]}>
+            {@const q = collection.qty[d.id] ?? 0}
+            <div class="cell" class:miss={!q}>
               {#if secret(d)}{@render ghost(gw)}{:else}
                 <button class="zoom" onclick={() => (big = d)} aria-label={L(d.name[0], d.name[1])}><BetlyCard card={toCard(d)} width={gw} strength={0} /></button>
               {/if}
+              {#if q}<span class="qty mono">×{q}</span>{/if}
               <span class="cn mono">{pc(chance(sel, r))}</span>
             </div>
           {/each}
         </div>
       {/each}
-
-    {:else}
-      <div class="fls">
-        <button class="fl" class:on={!rf} onclick={() => (rf = '')}>{L('Alle', 'All')}</button>
-        {#each RAR as r}<button class="fl" class:on={rf === r} onclick={() => (rf = r)}>{L(RN[r][0], RN[r][1])}</button>{/each}
-        <select bind:value={gf} aria-label={L('Gruppe', 'Group')}>
-          <option value="">{L('Alle Gruppen', 'All groups')}</option>
-          {#each Object.entries(CARD_GROUPS).filter(([g]) => g !== 'ach') as [g, n]}<option value={g}>{L(n[0], n[1])}</option>{/each}
-        </select>
-      </div>
-      <p class="hint">{account.user ? L(`Besitz: ${ownedN} von ${CARD_SET_1.length}`, `Owned: ${ownedN} of ${CARD_SET_1.length}`) : L('Anmelden, um deinen Besitz zu sehen.', 'Sign in to see what you own.')} · {shownAll.length} {L('angezeigt', 'shown')}</p>
-      <div class="grid" style="--gw:{gw}px">
-        {#each shownAll as d (d.id)}
-          {@const q = collection.qty[d.id] ?? 0}
-          <div class="cell" class:miss={!q}>
-            {#if secret(d)}{@render ghost(gw)}{:else}
-              <button class="zoom" onclick={() => (big = d)} aria-label={L(d.name[0], d.name[1])}><BetlyCard card={toCard(d)} width={gw} strength={0} /></button>
-            {/if}
-            {#if q}<span class="qty mono">×{q}</span>{/if}
-          </div>
-        {/each}
-      </div>
     {/if}
-
+    <a class="ui-pill album" href="#/album"><CardIcon name="album" size={15} />{L('Alle Karten im Album', 'All cards in the album')}</a>
+  </section>
 </section>
 
 {#if drawn}
@@ -206,15 +183,14 @@
 <style>
   .pg { padding: 6px 0 0; }
   .hint { color: var(--muted); margin: 14px 0 0; max-width: 68ch; }
-  .shop { margin-top: 16px; }
+  .store, .det { margin-top: 16px; }
   .store { --c-e: #f5c542; --c-t: #2dd4bf; }
   :global([data-theme='ivory']) .store { --c-e: #b7791f; --c-t: #0f8f84; }
-  .chead { margin-bottom: 16px; }
-  .packs { display: flex; gap: 10px; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: thin; padding: 4px 4px 8px; margin-inline: -4px; }
-  .packs::before, .packs::after { content: ''; flex: 1 0 0; } /* centered while it fits, scrolls when it does not */
-  .pack { scroll-snap-align: center; flex: none; }
-  .blurb { margin: 6px 0 0; text-align: center; color: var(--muted); font-size: .88rem; animation: fadeup .3s var(--ease-snap) both; }
-  .blurb b { color: var(--text); }
+  .groups { display: flex; flex-wrap: wrap; gap: 18px 28px; justify-content: center; }
+  .grp { display: grid; align-content: start; justify-items: center; gap: 4px; }
+  .grp .ui-head { flex-direction: column; align-items: center; text-align: center; gap: 2px; margin-bottom: 4px; max-width: 24ch; }
+  .row { display: flex; gap: 6px; }
+  .blurb { margin: 0; text-align: left; color: var(--muted); font-size: .88rem; animation: fadeup .3s var(--ease-snap) both; }
   @keyframes fadeup { from { opacity: 0; transform: translateY(4px); } }
   .oddsd { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 4px; }
   .oddsd summary { display: flex; align-items: center; gap: 8px; cursor: pointer; list-style: none; padding: 10px 2px; font-size: .84rem; font-weight: 600; color: var(--muted); }
@@ -245,13 +221,12 @@
   .pity { margin-top: 12px; display: grid; gap: 6px; font-size: .84rem; color: var(--muted); }
   .bar { display: block; height: 6px; border-radius: 99px; background: var(--line); overflow: hidden; flex: 1; }
   .bar i { display: block; height: 100%; background: var(--accent); border-radius: inherit; }
-  .buy { margin: 14px auto 0; min-height: 52px; width: 100%; max-width: 320px; display: flex; align-items: center; justify-content: center; gap: 12px; font-size: 1.02rem; }
+  .buy { margin: 4px 0 0; min-height: 52px; width: 100%; max-width: 320px; display: flex; align-items: center; justify-content: center; gap: 12px; font-size: 1.02rem; }
   .buy .cprice { font-size: 1rem; }
 
-  .fls { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 18px; align-items: center; }
-  .fl, select { font: inherit; font-size: .85rem; padding: 6px 13px; border-radius: 999px; border: 1px solid var(--line-2); background: var(--bg-2); color: var(--text); cursor: pointer; }
-  .fl.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
-  .rh { font-size: 1.05rem; margin: 26px 0 12px; display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+  .inh { margin-top: 22px; }
+  .album { margin-top: 22px; }
+  .rh { font-size: 1rem; margin: 20px 0 12px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
   .rh small { color: var(--muted); font-weight: 400; font-size: .8rem; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(calc(var(--gw, 128px)), 1fr)); gap: 16px 12px; justify-items: center; margin-top: 14px; }
   .rh + .grid { margin-top: 0; }
@@ -266,5 +241,5 @@
   .lbc { display: grid; gap: 12px; justify-items: center; cursor: default; }
   .lbc p { margin: 0; color: #fffc; font-size: .8rem; text-align: center; }
 
-  @media (max-width: 560px) { .packs { gap: 6px; } .pack { padding: 8px 8px 10px; } }
+  @media (max-width: 560px) { .pack { padding: 8px 8px 10px; } }
 </style>

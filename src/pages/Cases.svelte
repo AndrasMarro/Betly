@@ -121,7 +121,7 @@
 <ArcadeLayout eyebrow="{mode === 'classic' ? 'Classic' : 'Arcade'} · {box.items.length} items" title={gameName(byId('cases')!)}>
   {#snippet controls()}
     <button class="btn primary big" disabled={spinning || box.price > wallet.balance} onclick={open}>{t('cs.open')} <span class="mono pc">{@render cr(box.price)}</span></button>
-    <div class="seg" role="group">
+    <div class="ui-seg" role="group">
       <button class:on={mode === 'arcade'} disabled={spinning} onclick={() => (mode = 'arcade')}>Arcade</button>
       <button class:on={mode === 'classic'} disabled={spinning} onclick={() => (mode = 'classic')}>Classic</button>
     </div>
@@ -289,10 +289,6 @@
   .iname { font-size: 0.75rem; color: rgba(255,255,255,.75); }
   .item.won { animation: glow 1.2s var(--ease-snap) both; }
   @keyframes glow { 0% { box-shadow: inset 0 -4px 0 var(--c), 0 0 0 0 var(--c); } 40% { box-shadow: inset 0 -150px 0 color-mix(in srgb, var(--c) 30%, transparent), 0 0 40px 6px var(--c); } 100% { box-shadow: inset 0 -4px 0 var(--c), 0 0 24px 2px var(--c); } }
-  .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-  .seg button { min-height: 38px; border-radius: 12px; border: 1px solid var(--line-2); background: var(--bg-2); font-size: 0.85rem; transition: background-color 0.25s var(--ease-snap), color 0.25s var(--ease-snap); }
-  .seg button.on { background: var(--text); color: var(--bg); }
-  .seg button:disabled:not(.on) { opacity: 0.45; }
   .math { display: grid; gap: 6px; font-size: 0.82rem; }
   .math .row { display: grid; grid-template-columns: 10px 1fr auto auto; gap: 8px; align-items: center; }
   .math .row i { width: 10px; height: 10px; border-radius: 3px; background: var(--c); }

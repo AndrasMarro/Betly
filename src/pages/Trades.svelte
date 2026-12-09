@@ -238,7 +238,7 @@
           <PlayerTag name={t.other_name} code={t.other_code} title={t.other_title ?? fr?.title} size="sm" onopen={() => openFriend(t.other)} />
         </div>
         <span class="st">
-          <em class="badge s-{t.status}">{#if t.status === 'done'}<CardIcon name="check" size={12} /> {/if}{L(...STATE[t.status])}</em>
+          <em class="ui-badge" class:accent={t.status === 'open'} class:ok={t.status === 'done'}>{#if t.status === 'done'}<CardIcon name="check" size={12} /> {/if}{L(...STATE[t.status])}</em>
           {#if t.status === 'open'}<span class="tm"><CardIcon name="clock" size={13} /> {left(t.expires_at)}</span>{/if}
         </span>
       </div>
@@ -296,8 +296,6 @@
   .fr { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; padding: 10px 14px; border-radius: 14px; border: 1px solid var(--line); background: var(--surface); color: var(--text); cursor: pointer; font: inherit; transition: border-color .2s var(--ease-snap); }
   .fr .nm { flex: 1; font-weight: 600; }
   .fr:active { transform: scale(.97); }
-  .av { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; background: var(--surface-2); border: 1px solid var(--line-2); color: var(--text); flex: none; }
-  .av.me { color: var(--accent); border-color: var(--accent); }
   .tr { margin-top: 12px; display: grid; gap: 14px; }
   .who { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
   .p { display: grid; justify-items: center; gap: 4px; min-width: 0; }
@@ -306,9 +304,6 @@
   .mid { color: var(--muted); display: grid; place-items: center; }
   .st { margin-left: auto; display: grid; justify-items: end; gap: 5px; }
   .tm { display: inline-flex; align-items: center; gap: 4px; font-size: .75rem; color: var(--muted); }
-  .badge { display: inline-flex; align-items: center; gap: 4px; font-style: normal; font-size: .72rem; font-weight: 600; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line-2); color: var(--muted); }
-  .badge.s-open { color: var(--accent); border-color: var(--accent); }
-  .badge.s-done { color: var(--c-t); border-color: var(--c-t); }
   .sides { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   .sides > div { padding: 10px; border-radius: 12px; background: var(--bg-2); border: 1px solid var(--line); }
   small { color: var(--muted); }

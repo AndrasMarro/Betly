@@ -2483,4 +2483,37 @@ async function best(db: PGlite, uid: string, score: number) {
   await assert.rejects(j(a, `public.fd_invite($1, 1, 0)`, [b]), /limit/);
 }
 
+// ---------- 042 wonder pick: 5 offers plus one from a friend's pack ----------
+{
+  const db = await fresh(true);
+  await db.exec(readFileSync(new URL('042_wonder_friends.sql', dir), 'utf8')); // repeat safe
+  const call = (uid: string, sql: string, args: unknown[] = []) => as(db, uid, () => db.query<Record<string, any>>(sql, args));
+  const a = await user(db), b = await user(db), c = await user(db);
+  await db.query(`insert into public.friends (from_id, to_id, accepted) values ($1, $2, true), ($1, $3, false)`, [a, b, c]);
+  const offers = async (u: string) => (await call(u, `select * from public.my_lucky()`)).rows as { id: string; n: number; cards: string[]; src_name: string | null }[];
+  assert.deepEqual((await offers(a)).map((x) => x.n), [1, 2, 3, 4, 5]); // no friend opened anything yet
+  const pack = (u: string, cards: string[], ago = '1 minute') => db.query(`insert into public.pack_opens (user_id, pack, cards, created_at) values ($1, 'basis', $2, now() - $3::interval)`, [u, JSON.stringify({ cards }), ago]);
+  const old = ['tank-hunter', 'tank-dash', 'arc-tree', 'arc-apple', 'slot-cherry'], fresh5 = ['tank-sniper', 'arc-car', 'slot-lemon', 'card-felt', 'doodle-moon'];
+  await pack(b, old, '30 hours'); // too old
+  await pack(c, fresh5); // not an accepted friend
+  await pack(a, fresh5); // own pack
+  assert.deepEqual((await offers(a)).map((x) => x.n), [1, 2, 3, 4, 5]);
+  await pack(b, fresh5);
+  const o = await offers(a);
+  assert.deepEqual(o.map((x) => x.n), [1, 2, 3, 4, 5, 6]);
+  const f = o[5];
+  assert.deepEqual(f.cards, fresh5);
+  assert.equal(f.src_name, (await db.query<{ name: string }>(`select name from public.profiles where id = $1`, [b])).rows[0].name);
+  assert.ok(o.slice(0, 5).every((x) => x.src_name === null));
+  await pack(b, old); // a newer pack does not replace today's friend offer
+  assert.deepEqual((await offers(a))[5].cards, fresh5);
+  // picking it works like any offer, only for its owner
+  await call(a, `select * from public.my_supplies()`);
+  await db.query(`update public.dust set energy = 3 where user_id = $1`, [a]);
+  await assert.rejects(call(b, `select public.lucky_pick($1, null)`, [f.id]), /offer/);
+  const r = (await call(a, `select public.lucky_pick($1, null) r`, [f.id])).rows[0].r;
+  assert.equal(fresh5[r.slot - 1], r.card);
+  assert.equal((await offers(a))[5].picked, r.card);
+}
+
 console.log('sql checks passed');

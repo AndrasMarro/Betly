@@ -50,7 +50,7 @@
 </script>
 
 <nav class="cn" aria-label={L('Tresor', 'Vault')}>
-  <div class="seg" role="group" aria-label={L('Bereich', 'Section')}>
+  <div class="ui-seg" role="group" aria-label={L('Bereich', 'Section')}>
     {#each SWITCH as [id, de, en]}
       <a href="#/{last[id]}" class:on={side === id} aria-current={side === id ? 'true' : undefined}>{L(de, en)}</a>
     {/each}
@@ -63,24 +63,24 @@
       <a href="#/{id === 'handel' ? last.trade : id}" class:on aria-current={on ? 'page' : undefined}>
         <CardIcon name={ico} size={18} />
         <span class="full">{L(de, en)}</span><span class="short">{L(sde, sen)}</span>
-        {#if id === 'handel' && inbox}<span class="mk">{inbox}</span>{/if}
+        {#if id === 'handel' && inbox}<span class="ui-count">{inbox}</span>{/if}
       </a>
     {/each}
   </div>
   <div class="aux">
     {#each AUX as id (id)}
       {@const [ico, de, en, sde, sen] = T[id]}
-      <a href="#/{id}" class:on={current === id} aria-current={current === id ? 'page' : undefined} title={L(de, en)}>
+      <a class="ui-pill" href="#/{id}" class:on={current === id} aria-current={current === id ? 'page' : undefined} title={L(de, en)}>
         <CardIcon name={ico} size={16} /><span class="full">{L(de, en)}</span><span class="short">{L(sde, sen)}</span>
         {#if id === 'achievements' && claimable()}<span class="dot" aria-label={L('Abholbar', 'Claimable')}></span>{/if}
       </a>
     {/each}
   </div>
   {#if trading}
-    <div class="sub">
+    <div class="ui-seg sub">
       {#each TRADE as id}
         {@const [, de, en] = T[id]}
-        <a href="#/{id}" class:on={current === id} aria-current={current === id ? 'page' : undefined}>{L(de, en)}{#if id === 'trades' && inbox}<span class="mk">{inbox}</span>{/if}</a>
+        <a href="#/{id}" class:on={current === id} aria-current={current === id ? 'page' : undefined}>{L(de, en)}{#if id === 'trades' && inbox}<span class="ui-count">{inbox}</span>{/if}</a>
       {/each}
     </div>
   {/if}
@@ -88,29 +88,22 @@
 
 <style>
   .cn { position: sticky; top: var(--nav-h, 68px); z-index: 20; display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; background: var(--surface); border-bottom: 1px solid var(--line); margin-inline: -4px; padding-inline: 4px; }
-  .seg { display: flex; gap: 2px; padding: 3px; border-radius: 999px; background: var(--bg-2); border: 1px solid var(--line); }
-  .seg a { padding: 5px 13px; border-radius: 999px; font-size: .85rem; font-weight: 700; color: var(--muted); text-decoration: none; transition: background-color .2s var(--ease-snap), color .2s var(--ease-snap); }
-  .seg a.on { background: var(--surface-2); color: var(--text); }
   .tabs { position: relative; flex: 1; min-width: 0; display: flex; gap: 2px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
   .tabs::-webkit-scrollbar { display: none; }
   .tabs a { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-weight: 600; padding: 11px 14px 13px; position: relative; white-space: nowrap; text-decoration: none; border-radius: 10px 10px 0 0; transition: color .2s var(--ease-snap), transform .2s var(--ease-snap); }
-  .tabs a.on, .sub a.on { color: var(--text); }
+  .tabs a.on { color: var(--text); }
   .aux { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; padding-block: 5px; }
-  .aux a { position: relative; display: inline-flex; align-items: center; gap: 7px; padding: 7px 12px; border: 1px solid var(--line-2); border-radius: 999px; background: var(--bg-2); color: var(--text); font-size: .84rem; font-weight: 600; text-decoration: none; white-space: nowrap; }
-  .aux a.on { background: var(--surface-2); color: var(--accent); }
+  .aux a.on { color: var(--accent); }
   .tabs a:active { transform: scale(.97); }
   .ind { position: absolute; left: 0; bottom: 0; width: 1px; height: 3px; border-radius: 3px 3px 0 0; background: var(--accent); transform-origin: 0 0; transform: translateX(var(--x, 0px)) scaleX(var(--w, 0)); pointer-events: none; }
   .tabs:global([data-ready]) .ind { transition: transform .5s var(--spring-smooth); }
-  .sub { display: flex; gap: 6px; width: 100%; padding: 8px 0; border-top: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
-  .sub a { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; padding: 4px 12px; border-radius: 999px; font-size: .84rem; font-weight: 600; color: var(--muted); text-decoration: none; border: 1px solid var(--line); }
-  .sub a.on { background: var(--surface-2); border-color: var(--line-2); }
+  .sub { margin: 8px 0; width: fit-content; }
   .short { display: none; }
   .dot { position: absolute; top: -2px; right: -2px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--surface); pointer-events: none; }
-  .mk { background: var(--accent); color: var(--accent-ink); font-size: .72rem; font-weight: 700; padding: 1px 7px; border-radius: 999px; }
-  @media (hover: hover) { .tabs a:not(.on):hover, .seg a:not(.on):hover, .sub a:not(.on):hover { color: var(--text); } }
-  @media (max-width: 760px) { .tabs a { padding: 10px 11px 12px; gap: 6px; } .seg, .aux { margin-top: 6px; } .tabs { order: 1; flex-basis: 100%; } .sub { order: 2; } }
+  @media (hover: hover) { .tabs a:not(.on):hover  { color: var(--text); } }
+  @media (max-width: 760px) { .tabs a { padding: 10px 11px 12px; gap: 6px; } .cn > .ui-seg:first-child, .aux { margin-top: 6px; } .tabs { order: 1; flex-basis: 100%; } .sub { order: 2; } }
   @media (max-width: 520px) {
-    .full { display: none; } .short { display: inline; font-size: .85rem; } .tabs a { padding: 9px 10px 11px; } .tabs a :global(svg) { display: none; } .aux { gap: 4px; } .aux a { padding: 6px 9px; gap: 5px; font-size: .8rem; } .aux a :global(svg) { display: inline; }
+    .full { display: none; } .short { display: inline; font-size: .85rem; } .tabs a { padding: 9px 10px 11px; } .tabs a :global(svg) { display: none; } .aux { gap: 4px; } .aux a { padding: 0 10px; gap: 5px; font-size: .8rem; min-height: 32px; } .aux a :global(svg) { display: inline; }
   }
-  @media (prefers-reduced-motion: reduce) { .tabs:global([data-ready]) .ind { transition: none; } .tabs a, .seg a { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { .tabs:global([data-ready]) .ind { transition: none; } .tabs a { transition: none; } }
 </style>

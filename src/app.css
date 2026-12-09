@@ -159,3 +159,41 @@ i.pfp.frame-neon { background-image: linear-gradient(var(--pfp-bg, var(--text)),
 .pfp img { border-radius: 50%; }
 @keyframes pfp-neon { from { opacity: 0.82; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .pfp.frame-neon { animation: none; } }
+
+/* ================= Shared UI kit (v3.40.0) =================
+   One look for the same job everywhere. Use these instead of page-local copies:
+   .ui-seg     segmented switch (2–4 choices, one active):  <div class="ui-seg"><button class="on">A</button><button>B</button></div>
+   .ui-pill    secondary nav/action with icon + text:        <a class="ui-pill" href="…"><Icon/>Text</a>  (.on = current page)
+   .ui-badge   small status/label (Neu, Gezogen, Bald, rarity via --c)
+   .ui-head    section heading row: <div class="ui-head"><h2>Title</h2><span class="ui-sub">hint</span></div>
+   .ui-grid    responsive card/tile grid (--min tile width)
+   Primary actions stay .btn.primary, secondary .btn, panels .cpanel. */
+.ui-seg { display: inline-flex; gap: 3px; padding: 3px; border-radius: 999px; background: var(--bg-2); box-shadow: inset 0 0 0 1px var(--line-2); max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+.ui-seg::-webkit-scrollbar { display: none; }
+.ui-seg > button, .ui-seg > a { flex: 1 0 auto; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 34px; padding: 0 14px; border: 0; border-radius: 999px; background: none; color: var(--muted); font: inherit; font-size: 0.85rem; font-weight: 600; text-decoration: none; white-space: nowrap; cursor: pointer; transition: background 0.25s var(--ease-snap), color 0.25s var(--ease-snap); }
+.ui-seg > .on { background: var(--surface-2); color: var(--text); box-shadow: 0 1px 0 var(--line-2) inset, 0 2px 8px -4px #000a; }
+@media (hover: hover) { .ui-seg > :not(.on):hover { color: var(--text); } }
+.ui-pill { position: relative; display: inline-flex; align-items: center; gap: 7px; min-height: 36px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--line-2); background: var(--surface); color: var(--text); font: inherit; font-size: 0.85rem; font-weight: 600; text-decoration: none; white-space: nowrap; cursor: pointer; transition: border-color 0.2s, background 0.2s, transform 0.2s var(--ease-snap); }
+.ui-pill.on { border-color: color-mix(in srgb, var(--accent) 60%, var(--line-2)); background: color-mix(in srgb, var(--accent) 12%, var(--surface)); }
+.ui-pill:active { transform: scale(0.97); }
+@media (hover: hover) { .ui-pill:hover { border-color: var(--text); } }
+.ui-badge { --c: var(--muted); display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px; border-radius: 999px; font-size: 0.75rem; font-weight: 700; line-height: 1.3; color: var(--c); border: 1px solid color-mix(in srgb, var(--c) 55%, transparent); background: color-mix(in srgb, var(--c) 12%, transparent); white-space: nowrap; }
+.ui-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 12px; margin: 0 0 12px; }
+.ui-head > h2, .ui-head > h3 { margin: 0; font-size: 1.05rem; font-weight: 650; letter-spacing: -0.01em; }
+.ui-sub { color: var(--muted); font-size: 0.85rem; }
+.ui-grid { --min: 150px; display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(var(--min), 100%), 1fr)); }
+/* badge variants and tab style */
+.ui-badge.gold { --c: var(--gold); }
+.ui-badge.warn { --c: #ff9d6b; }
+.ui-badge.ok { --c: var(--c-t, #5fd08a); }
+.ui-badge.accent { --c: var(--accent); }
+.ui-badge.hot, button.ui-badge.sel { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
+.ui-badge.neutral { color: var(--text); background: var(--surface-2); border-color: var(--line-2); }
+button.ui-badge { font-family: inherit; min-height: 36px; padding-inline: 14px; cursor: pointer; }
+button.ui-badge:disabled { opacity: .45; cursor: default; }
+.ui-count { display: inline-block; min-width: 1.4em; padding: 1px 7px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-size: .72rem; font-weight: 700; line-height: 1.4; text-align: center; }
+.ui-tabs { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--line); }
+.ui-tabs::-webkit-scrollbar { display: none; }
+.ui-tabs > a, .ui-tabs > button { display: inline-flex; align-items: center; gap: 8px; padding: 10px 14px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted); font: inherit; font-weight: 600; text-decoration: none; white-space: nowrap; cursor: pointer; transition: color .2s var(--ease-snap), border-color .2s var(--ease-snap); }
+.ui-tabs > .on { color: var(--text); border-bottom-color: var(--accent); }
+@media (hover: hover) { .ui-tabs > :not(.on):hover { color: var(--text); } }

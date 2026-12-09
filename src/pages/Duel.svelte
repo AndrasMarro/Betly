@@ -166,19 +166,19 @@
 
 {#snippet chips(credits: number, shards: number, pack: string | null)}
   <span class="chips">
-    {#if credits}<span class="tag"><CardIcon name="credits" size={14} />{credits.toLocaleString('de-CH')}</span>{/if}
-    {#if shards}<span class="tag"><CardIcon name="shard" size={14} />{shards}</span>{/if}
-    {#if pack}<span class="tag gold"><CardIcon name="pack" size={14} />{packName(pack)}</span>{/if}
+    {#if credits}<span class="ui-badge"><CardIcon name="credits" size={14} />{credits.toLocaleString('de-CH')}</span>{/if}
+    {#if shards}<span class="ui-badge"><CardIcon name="shard" size={14} />{shards}</span>{/if}
+    {#if pack}<span class="ui-badge gold"><CardIcon name="pack" size={14} />{packName(pack)}</span>{/if}
   </span>
 {/snippet}
 
-{#snippet timer(s: number)}<span class="tag warn mono"><CardIcon name="clock" size={13} />{mmss(s)}</span>{/snippet}
+{#snippet timer(s: number)}<span class="ui-badge warn mono"><CardIcon name="clock" size={13} />{mmss(s)}</span>{/snippet}
 
 {#snippet back(fn: () => void)}<button class="btn sm back" onclick={fn}>← {L('Zurück', 'Back')}</button>{/snippet}
 
-<div class="modes" role="group" aria-label={L('Spielart', 'Mode')}>
-  <button class="btn sm" class:primary={mode === 'camp'} aria-pressed={mode === 'camp'} onclick={() => (mode = 'camp')}>{L('Kampagne', 'Campaign')}</button>
-  <button class="btn sm" class:primary={mode === 'friends'} aria-pressed={mode === 'friends'} onclick={() => (mode = 'friends')}>{L('Freunde', 'Friends')}</button>
+<div class="ui-seg modes" role="group" aria-label={L('Spielart', 'Mode')}>
+  <button class:on={mode === 'camp'} aria-pressed={mode === 'camp'} onclick={() => (mode = 'camp')}>{L('Kampagne', 'Campaign')}</button>
+  <button class:on={mode === 'friends'} aria-pressed={mode === 'friends'} onclick={() => (mode = 'friends')}>{L('Freunde', 'Friends')}</button>
 </div>
 {#if mode === 'friends'}
   {#if data}<FriendDuel decks={data.decks} />{:else if account.user}<p class="muted">{L('Lädt …', 'Loading …')}</p>{:else}<p class="muted">{L('Melde dich an, um dich zu duellieren.', 'Sign in to duel.')}</p>{/if}
@@ -226,8 +226,8 @@
       <small class="muted">{L('Stufe', 'Stage')} {stage.n}{stage.n % 4 === 0 ? ' · Boss' : ''}</small>
       <h2>{stageName(stage)}</h2>
       <span class="chips">
-        <span class="tag">{stage.field ? `${L('Feld', 'Field')}: ${group(stage.field)} +${FIELD}` : L('Neutrales Feld', 'Neutral field')}</span>
-        {#if stage.edge}<span class="tag warn">{L('Heimvorteil Gegner', 'Opponent home edge')} +{stage.edge}</span>{/if}
+        <span class="ui-badge">{stage.field ? `${L('Feld', 'Field')}: ${group(stage.field)} +${FIELD}` : L('Neutrales Feld', 'Neutral field')}</span>
+        {#if stage.edge}<span class="ui-badge warn">{L('Heimvorteil Gegner', 'Opponent home edge')} +{stage.edge}</span>{/if}
       </span>
       {#if data.cleared.includes(stage.n)}<small class="muted">{L('Schon geschafft, keine Belohnung mehr.', 'Already beaten, no more reward.')}</small>
       {:else}{@render chips(stage.credits, stage.shards, stage.pack)}{/if}
@@ -235,12 +235,12 @@
     <div class="decks">
       {#each data.decks as x (x.slot)}
         <button class="deck" class:sel={slot === x.slot} aria-pressed={slot === x.slot} disabled={!usable(x.slot)} onclick={() => (slot = x.slot)}>
-          <span class="dh"><b>{x.name}</b>{#if rest(x.cards)}{@render timer(rest(x.cards))}{:else if missing(x.cards)}<span class="tag warn">{L('Karte fehlt', 'Card missing')}</span>{/if}</span>
+          <span class="dh"><b>{x.name}</b>{#if rest(x.cards)}{@render timer(rest(x.cards))}{:else if missing(x.cards)}<span class="ui-badge warn">{L('Karte fehlt', 'Card missing')}</span>{/if}</span>
           {@render thumbs(x.cards)}
         </button>
       {/each}
       <button class="deck" class:sel={slot === 0} aria-pressed={slot === 0} onclick={() => (slot = 0)}>
-        <span class="dh"><b>{L('Leihdeck', 'Loan deck')}</b><span class="tag">{L('wird nie müde', 'never tires')}</span></span>
+        <span class="dh"><b>{L('Leihdeck', 'Loan deck')}</b><span class="ui-badge">{L('wird nie müde', 'never tires')}</span></span>
         {@render thumbs(data.loan)}
       </button>
     </div>
@@ -262,14 +262,14 @@
         {/each}
       </div>
       <span class="chips">
-        {#each synergies(defs(edit.cards)) as g (g)}<span class="tag gold">{group(g)} +{SYNERGY}</span>
+        {#each synergies(defs(edit.cards)) as g (g)}<span class="ui-badge gold">{group(g)} +{SYNERGY}</span>
         {:else}<span class="muted small">{L(`3 Karten einer Gruppe: +${SYNERGY}`, `3 cards of one group: +${SYNERGY}`)}</span>{/each}
       </span>
     </div>
     <div class="chips filters">
-      <button class="tag" class:sel={!filter} aria-pressed={!filter} onclick={() => (filter = null)}>{L('Alle', 'All')}</button>
+      <button class="ui-badge" class:sel={!filter} aria-pressed={!filter} onclick={() => (filter = null)}>{L('Alle', 'All')}</button>
       {#each [...new Set(owned.map((c) => c.group))] as g (g)}
-        <button class="tag" class:sel={filter === g} aria-pressed={filter === g} onclick={() => (filter = g)}>{group(g)}</button>
+        <button class="ui-badge" class:sel={filter === g} aria-pressed={filter === g} onclick={() => (filter = g)}>{group(g)}</button>
       {/each}
     </div>
     <div class="grid" style="--cols:{Math.max(3, Math.floor(width / 136))}">
@@ -335,9 +335,9 @@
         {/if}
       </div>
       <div class="chips">
-        <button class="tag trump" class:sel={trump} aria-pressed={trump} disabled={!d.boost} onclick={() => (trump = !trump)}><CardIcon name="spark" size={14} />{d.boost ? `${L('Trumpf', 'Trump')} +${TRUMP}` : L('Trumpf verbraucht', 'Trump used')}</button>
-        {#if d.field}<span class="tag">{group(d.field)} +{FIELD}</span>{/if}
-        {#if d.edge}<span class="tag warn">{L('Gegner', 'Foe')} +{d.edge}</span>{/if}
+        <button class="ui-badge trump" class:sel={trump} aria-pressed={trump} disabled={!d.boost} onclick={() => (trump = !trump)}><CardIcon name="spark" size={14} />{d.boost ? `${L('Trumpf', 'Trump')} +${TRUMP}` : L('Trumpf verbraucht', 'Trump used')}</button>
+        {#if d.field}<span class="ui-badge">{group(d.field)} +{FIELD}</span>{/if}
+        {#if d.edge}<span class="ui-badge warn">{L('Gegner', 'Foe')} +{d.edge}</span>{/if}
       </div>
       <div class="grid hand" style="--cols:{cols}">
         {#each d.hand as id (id)}
@@ -354,7 +354,7 @@
 {/if}
 
 <style>
-  .modes { display: flex; justify-content: center; gap: 8px; margin-bottom: 14px; }
+  .modes { align-self: center; margin: 0 auto 14px; }
   .duel { display: flex; flex-direction: column; align-items: center; gap: 14px; scroll-margin-top: 80px; }
   .chead { align-self: stretch; margin: 6px 0 0; }
   h2 { margin: 0; }
@@ -364,12 +364,6 @@
   .go { min-height: 48px; padding-inline: 28px; }
 
   .chips { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px; }
-  .tag { display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line-2); background: var(--surface-2); color: var(--text); font: inherit; font-size: .78rem; font-weight: 700; }
-  button.tag { min-height: 36px; padding-inline: 14px; cursor: pointer; }
-  button.tag:disabled { opacity: .45; cursor: default; }
-  button.tag.sel { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
-  .tag.gold { color: var(--gold); border-color: var(--gold); }
-  .tag.warn { color: #ff9d6b; border-color: #ff9d6b66; }
 
   /* campaign path: four per row, every row ends with its boss */
   .path { list-style: none; margin: 0; padding: 0; align-self: stretch; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
@@ -404,7 +398,7 @@
   .pick { position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 3px 0; border: 2px solid transparent; border-radius: 12px; background: none; color: var(--text); font: inherit; cursor: pointer; transition: transform .2s var(--ease-snap); }
   .pick.sel { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); }
   .pick:disabled { opacity: .45; cursor: default; }
-  .pick > .tag { position: absolute; top: 40%; background: var(--bg-2); }
+  .pick > .ui-badge { position: absolute; top: 40%; background: var(--bg-2); }
   .num2 { display: grid; justify-items: center; line-height: 1.15; }
   .num2 small { font-size: .7rem; color: var(--muted); }
   .num2 b { font-size: 1.25rem; }

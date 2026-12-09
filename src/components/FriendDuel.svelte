@@ -161,7 +161,7 @@
 </script>
 
 {#snippet card(id: string, w: number)}<BetlyCard card={toCard(DEF[id])} width={w} strength={0} />{/snippet}
-{#snippet pot(n: number)}<span class="tag gold"><CardIcon name="credits" size={14} />{n ? fmt(n) : L('ohne Einsatz', 'no stake')}</span>{/snippet}
+{#snippet pot(n: number)}<span class="ui-badge gold"><CardIcon name="credits" size={14} />{n ? fmt(n) : L('ohne Einsatz', 'no stake')}</span>{/snippet}
 {#snippet picker(get: () => number, set: (n: number) => void)}
   <select value={get()} onchange={(e) => set(Number(e.currentTarget.value))} aria-label={L('Deck wählen', 'Pick deck')}>
     {#each decks as x (x.slot)}<option value={x.slot}>{x.name}</option>{/each}
@@ -189,8 +189,8 @@
           <input type="number" min="0" max={maxStake} step="10" bind:value={stakeIn} inputmode="numeric" />
         </label>
         <span class="chips">
-          {#each [0, 100, 500, 1000] as n (n)}<button type="button" class="tag" disabled={n > maxStake} onclick={() => (stakeIn = n)}>{n ? fmt(n) : '0'}</button>{/each}
-          <button type="button" class="tag" disabled={!maxStake} onclick={() => (stakeIn = maxStake)}>Max</button>
+          {#each [0, 100, 500, 1000] as n (n)}<button type="button" class="ui-badge" disabled={n > maxStake} onclick={() => (stakeIn = n)}>{n ? fmt(n) : '0'}</button>{/each}
+          <button type="button" class="ui-badge" disabled={!maxStake} onclick={() => (stakeIn = maxStake)}>Max</button>
         </span>
         <small class="muted">{L('Der Einsatz wird sofort abgebucht. Wer mehr Punkte holt, bekommt beide Einsätze, bei Gleichstand geht jedem seiner zurück.', 'The stake is taken at once. Most points wins both stakes; on a tie everyone gets theirs back.')}</small>
         <span class="chips">
@@ -223,7 +223,7 @@
           <span class="who"><b>{x.opp.name}</b> {@render pot(x.stake)}</span>
           <span class="mono">{x.score[0]} : {x.score[1]}</span>
           <small class="muted">{L('Runde', 'Round')} {Math.min(x.round, DECK)}/{DECK} · {age(x)}</small>
-          {#if x.turn === 'me'}<span class="tag hot">{L('Du bist dran', 'Your turn')}</span>{:else}<span class="tag">{L('Gegner ist dran', 'Their turn')}</span>{/if}
+          {#if x.turn === 'me'}<span class="ui-badge hot">{L('Du bist dran', 'Your turn')}</span>{:else}<span class="ui-badge">{L('Gegner ist dran', 'Their turn')}</span>{/if}
         </button>
       {/each}
     {/if}
@@ -245,7 +245,7 @@
         <div class="row">
           <span class="who"><b>{x.opp.name}</b> {@render pot(x.stake)}</span>
           <span class="mono">{x.status === 'off' ? '' : `${x.score[0]} : ${x.score[1]}`}</span>
-          <span class="tag" class:gold={x.status === 'won'} class:warn={x.status === 'lost'}>
+          <span class="ui-badge" class:gold={x.status === 'won'} class:warn={x.status === 'lost'}>
             {x.status === 'won' ? L('Gewonnen', 'Won') : x.status === 'lost' ? L('Verloren', 'Lost') : x.status === 'draw' ? L('Unentschieden', 'Draw') : L('Abgesagt', 'Called off')}
           </span>
         </div>
@@ -310,7 +310,7 @@
         {/if}
       </div>
       <div class="chips">
-        <button class="tag trump" class:sel={trump} aria-pressed={trump} disabled={!d.boost || d.turn !== 'me'} onclick={() => (trump = !trump)}><CardIcon name="spark" size={14} />{d.boost ? `${L('Trumpf', 'Trump')} +${TRUMP}` : L('Trumpf verbraucht', 'Trump used')}</button>
+        <button class="ui-badge trump" class:sel={trump} aria-pressed={trump} disabled={!d.boost || d.turn !== 'me'} onclick={() => (trump = !trump)}><CardIcon name="spark" size={14} />{d.boost ? `${L('Trumpf', 'Trump')} +${TRUMP}` : L('Trumpf verbraucht', 'Trump used')}</button>
       </div>
       <div class="grid hand" style="--cols:{cols}">
         {#each d.hand ?? [] as id (id)}
@@ -335,13 +335,6 @@
   .center { text-align: center; }
   .go { min-height: 48px; padding-inline: 28px; }
   .chips { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px; }
-  .tag { display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line-2); background: var(--surface-2); color: var(--text); font: inherit; font-size: .78rem; font-weight: 700; }
-  button.tag { min-height: 36px; padding-inline: 14px; cursor: pointer; }
-  button.tag:disabled { opacity: .45; cursor: default; }
-  button.tag.sel { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
-  .tag.gold { color: var(--gold); border-color: var(--gold); }
-  .tag.warn { color: #ff9d6b; border-color: #ff9d6b66; }
-  .tag.hot { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
 
   .box { align-self: stretch; display: grid; gap: 10px; padding: 12px; border-radius: 14px; border: 1px solid var(--line-2); background: var(--surface-2); justify-items: stretch; }
   .box label { display: grid; gap: 4px; font-size: .85rem; color: var(--muted); }

@@ -25,3 +25,5 @@ Offene Punkte, die noch nicht umgesetzt sind. Nach jedem Auftrag werden sie als 
 - [ ] **[Andras]** Arcade-Kisten (`Cases`): Lichtstrahlen ab Rarität 2, Schnell-Modus und reduzierte Bewegung noch nicht im Browser gesehen.
 - [ ] **[Andras]** Crossy-Vollbild im echten Browser-Vollbild und auf dem Handy ansehen (nur simuliert geprüft).
 - [ ] **[Andras]** Auf der Ranglisten-Seite am Wochenturnier teilnehmen und prüfen, Migration 033 ist ausgeführt (Anmeldung, Wertung, Auszahlung am Dienstag).
+- UI-Vereinheitlichung Rest (v3.40.0): Überschriften und Panels in Market, Album, Armory, Cards, Shop, Trades, Duel auf `.ui-head`/`.cpanel`; Showroom, CardGuide, SupplyBar, QuestPanel noch nicht angeglichen; helle und farbige Themes ansehen.
+- Wonder Pick angemeldet prüfen (5 Angebote, Freundes-Angebot, gezogene Karte markiert).

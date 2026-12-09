@@ -73,9 +73,9 @@
       <div class="bar" aria-hidden="true"><i style:transform="scaleX({done / total})"></i></div>
     </div>
     {#if filter === 'claim' && claimable()}<button class="btn primary" disabled={claiming} onclick={claimAll}>{claiming ? L('Hole ab …', 'Claiming …') : L(`Alle abholen (${claimable()})`, `Claim all (${claimable()})`)}</button>{/if}
-    <div class="seg" role="group" aria-label={L('Filter', 'Filter')}>
+    <div class="ui-seg" role="group" aria-label={L('Filter', 'Filter')}>
       {#each [['all', 'Alle', 'All'], ['claim', 'Abholbar', 'Claimable'], ['open', 'Offen', 'Open']] as [id, de, en]}
-        <button class:on={filter === id} aria-pressed={filter === id} onclick={() => (filter = id as typeof filter)}>{L(de, en)}{#if id === 'claim' && claimable()}<span class="mk">{claimable()}</span>{/if}</button>
+        <button class:on={filter === id} aria-pressed={filter === id} onclick={() => (filter = id as typeof filter)}>{L(de, en)}{#if id === 'claim' && claimable()}<span class="ui-count" style="margin-left:6px">{claimable()}</span>{/if}</button>
       {/each}
     </div>
   </div>
@@ -107,12 +107,6 @@
   small { color: var(--muted); }
   .bar { grid-column: 1 / -1; height: 7px; border-radius: 4px; background: var(--line); overflow: hidden; }
   .bar i { display: block; height: 100%; width: 100%; background: var(--accent); transform-origin: 0 0; transition: transform .6s var(--ease-snap); }
-  .seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: 999px; background: var(--bg-2); border: 1px solid var(--line); }
-  .seg button { padding: 6px 14px; border-radius: 999px; border: 0; background: none; color: var(--muted); font-weight: 600; cursor: pointer; transition: color .2s var(--ease-snap), background-color .2s var(--ease-snap), transform .3s var(--spring-snappy); }
-  .seg button.on { background: var(--surface-2); color: var(--text); }
-  .seg button:active { transform: scale(.96); }
-  @media (hover: hover) { .seg button:not(.on):hover { color: var(--text); } }
-  .mk { margin-left: 6px; display: inline-block; vertical-align: middle; line-height: 1.4; background: var(--accent); color: var(--accent-ink); font-size: .72rem; font-weight: 700; padding: 1px 7px; border-radius: 999px; }
   .grp { margin-bottom: 22px; }
   .grp header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 8px; }
   .cat { margin: 22px 0 10px; font-size: 1.4rem; }
@@ -124,6 +118,6 @@
   @media (hover: hover) { .go:hover { border-color: var(--accent); color: var(--accent); } }
   .new { font-size: .8rem; padding: 3px 10px; border-radius: 999px; color: var(--text); background: color-mix(in srgb, var(--accent) 16%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line)); }
   .list { display: grid; gap: 8px; }
-  @media (max-width: 560px) { .grp h3 { flex: 1 1 100%; } .seg { width: 100%; } .seg button { flex: 1; padding-inline: 6px; } }
-  @media (prefers-reduced-motion: reduce) { .bar i, .seg button { transition: none; } }
+  @media (max-width: 560px) { .grp h3 { flex: 1 1 100%; } }
+  @media (prefers-reduced-motion: reduce) { .bar i { transition: none; } }
 </style>
