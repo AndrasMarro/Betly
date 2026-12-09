@@ -25,6 +25,8 @@ Offene Punkte, die noch nicht umgesetzt sind. Nach jedem Auftrag werden sie als 
 - [ ] **[Andras]** Arcade-Kisten (`Cases`): Lichtstrahlen ab Rarität 2, Schnell-Modus und reduzierte Bewegung noch nicht im Browser gesehen.
 - [ ] **[Andras]** Crossy-Vollbild im echten Browser-Vollbild und auf dem Handy ansehen (nur simuliert geprüft).
 - [ ] **[Andras]** Auf der Ranglisten-Seite am Wochenturnier teilnehmen und prüfen, Migration 033 ist ausgeführt (Anmeldung, Wertung, Auszahlung am Dienstag).
-- UI-Vereinheitlichung Rest (v3.40.0): Überschriften und Panels in Market, Album, Armory, Cards, Shop, Trades, Duel auf `.ui-head`/`.cpanel`; Showroom, CardGuide, SupplyBar, QuestPanel noch nicht angeglichen; helle und farbige Themes ansehen.
 
 - Angemeldet prüfen (v3.41.0): Wonder Pick (6 Angebote, Spitzen-Angebot kostet 4, Quelle Freund/Spieler), Kiste öffnen bis zur Walze mit fliegendem Schlüssel, Erfolgskarten-Hinweis mit Erfolgsname.
+
+- Duell 2.0 (`docs/konzept-duell-2.md`): Budget, Doppel-Marke, Topf, Ablauf, Tutorial – wartet auf Economist-Zahlen und Entscheid.
+- Danach: Spezial-Erfolge Casino/Party serverseitig begründen.

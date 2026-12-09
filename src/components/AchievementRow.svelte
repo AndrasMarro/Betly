@@ -41,7 +41,7 @@
   <div class="mid">
     <b>{settings.lang === 'de' ? a.name_de : a.name_en}</b>
     <small>{goalText(a)}</small>
-    {#if a.title_id}<span class="nt" title={L('Nametag', 'Nametag')}>🏷️ {itemName(a.title_id)}</span>{/if}
+    {#if a.title_id}<span class="ui-badge gold nt" title={L('Nametag', 'Nametag')}>🏷️ {itemName(a.title_id)}</span>{/if}
     <div class="bar" aria-hidden="true"><i style:transform="scaleX({frac})"></i></div>
   </div>
   <span class="num mono">{progressText(a)}</span>
@@ -69,7 +69,7 @@
   .row.done .medal { filter: none; }
   .mid { display: grid; gap: 2px; min-width: 0; }
   .mid b { font-size: .95rem; }
-  .nt { display: inline-flex; width: fit-content; align-items: center; gap: 4px; margin-top: 2px; padding: 1px 7px; border-radius: 999px; font-size: .68rem; font-weight: 700; color: var(--gold, #f2c046); background: color-mix(in srgb, var(--gold, #f2c046) 14%, transparent); border: 1px solid color-mix(in srgb, var(--gold, #f2c046) 35%, transparent); }
+  .nt { width: fit-content; margin-top: 2px; padding: 1px 7px; font-size: .68rem; }
   small { color: var(--muted); font-size: .78rem; }
   .bar { height: 5px; border-radius: 3px; background: var(--line); overflow: hidden; margin-top: 3px; }
   .bar i { display: block; height: 100%; width: 100%; background: var(--m); transform-origin: 0 0; transition: transform .5s var(--ease-snap); }

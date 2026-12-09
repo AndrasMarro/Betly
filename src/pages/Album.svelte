@@ -58,7 +58,7 @@
       <div class="prog">
         <div class="big-n mono"><b>{have(main)}</b><span>/ {main.length}</span></div>
         <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax={main.length} aria-valuenow={have(main)}><i style:transform="scaleX({have(main) / main.length})"></i></div>
-        <p class="meta">{pct}% {L('gesammelt', 'collected')}<span class="sec"><CardIcon name="spark" size={14} /> {secrets.length} Secret</span></p>
+        <p class="meta">{pct}% {L('gesammelt', 'collected')}<span class="ui-badge gold"><CardIcon name="spark" size={14} /> {secrets.length} Secret</span></p>
       </div>
       <div class="side">
         <span class="cprice dust" title={L('Splitter', 'Shards')}><CardIcon name="shard" size={18} /> {collection.dust}</span>
@@ -70,12 +70,9 @@
       </div>
     </div>
 
-    <div class="groups" role="tablist">
+    <div class="ui-tabs groups" role="tablist">
       {#each tabs as t (t.id)}
-        <button role="tab" aria-selected={grp === t.id} class="g" class:on={grp === t.id} class:full={t.h === t.n} onclick={() => (grp = t.id)}>
-          <span class="gn">{t.label} <small class="mono">{t.h}/{t.n}</small></span>
-          <span class="gb"><i style:transform="scaleX({t.n ? t.h / t.n : 0})"></i></span>
-        </button>
+        <button role="tab" aria-selected={grp === t.id} class:on={grp === t.id} onclick={() => (grp = t.id)}>{t.label} <small class="mono">{t.h}/{t.n}</small>{#if t.h === t.n}<CardIcon name="check" size={14} />{/if}</button>
       {/each}
     </div>
 
@@ -85,7 +82,7 @@
           <div class="rise" style:--i={Math.min(i, 8)}><button class="cell" onclick={() => (open = d)} aria-label={own(d.id) > 0 ? L(d.name[0], d.name[1]) : L('Fehlende Karte', 'Missing card')}>
             {#if own(d.id) > 0}
               <BetlyCard card={toCard(d)} width={cw} strength={8} />
-              {#if own(d.id) > 1}<span class="qty">×{own(d.id)}</span>{/if}
+              {#if own(d.id) > 1}<span class="qty ui-count">×{own(d.id)}</span>{/if}
             {:else}
               <span class="sil" style:width="{cw}px" style:height="{cw * 7 / 5}px">
                 <span class="no">{String(d.no).padStart(3, '0')}</span>
@@ -136,23 +133,15 @@
   .big-n { display: flex; align-items: baseline; gap: 8px; }
   .big-n b { font-size: clamp(2.2rem, 7vw, 3rem); line-height: 1; letter-spacing: -.03em; }
   .big-n span { color: var(--muted); font-size: 1.1rem; }
-  .bar, .gb { display: block; height: 8px; border-radius: 999px; background: var(--bg-2); border: 1px solid var(--line); overflow: hidden; margin-top: 10px; }
-  .bar i, .gb i { display: block; height: 100%; width: 100%; background: var(--accent); transform-origin: 0 50%; transition: transform .6s var(--spring-smooth); }
-  .meta { margin: 8px 0 0; font-size: .8rem; color: var(--muted); display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
-  .sec { display: inline-flex; align-items: center; gap: 4px; color: var(--accent); }
+  .bar { display: block; height: 8px; border-radius: 999px; background: var(--bg-2); border: 1px solid var(--line); overflow: hidden; margin-top: 10px; }
+  .bar i { display: block; height: 100%; width: 100%; background: var(--accent); transform-origin: 0 50%; transition: transform .6s var(--spring-smooth); }
+  .meta { margin: 10px 0 0; font-size: .85rem; color: var(--muted); display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
   .side { display: grid; gap: 10px; justify-items: end; }
   .btn { display: inline-flex; align-items: center; gap: 8px; }
   .dust { color: var(--c-d); }
   .only { color: var(--muted); font-size: .85rem; }
-  .groups { display: flex; gap: 8px; margin: 16px 0 0; overflow-x: auto; scrollbar-width: none; padding: 2px; }
-  .groups::-webkit-scrollbar { display: none; }
-  .g { flex: none; min-width: 96px; text-align: left; padding: 9px 12px 10px; border-radius: 14px; border: 1px solid var(--line); background: var(--bg-2); color: var(--muted); font: inherit; cursor: pointer; transition: transform .2s var(--ease-snap), opacity .2s var(--ease-snap); }
-  .g.on { color: var(--text); border-color: var(--accent); background: var(--surface-2); }
-  .g:active { transform: scale(.97); }
-  .gn { font-size: .82rem; font-weight: 600; white-space: nowrap; }
-  .gn small { opacity: .7; font-size: .7rem; margin-left: 4px; }
-  .gb { height: 4px; margin-top: 7px; }
-  .g.full .gb i { background: var(--c-d); }
+  .groups { margin: 16px 0 0; }
+  .groups small { opacity: .7; font-size: .72rem; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--cw), 1fr)); gap: 20px 14px; justify-items: center; margin: 22px 0 8px; }
   .cell { position: relative; background: none; border: 0; padding: 0; color: inherit; cursor: pointer; transition: transform .25s var(--spring-snappy); }
   .cell:active { transform: scale(.97); }
@@ -160,8 +149,8 @@
   .sil :global(svg) { align-self: end; opacity: .7; }
   .no { font-family: 'Geist Mono Variable', ui-monospace, monospace; font-size: 1.3rem; }
   .rar { font-size: .9rem; opacity: .8; }
-  .qty { position: absolute; top: -6px; right: -6px; background: var(--accent); color: var(--accent-ink); font-size: .78rem; font-weight: 700; padding: 3px 9px; border-radius: 999px; }
-  @media (hover: hover) { .cell:hover { transform: translateY(-5px); } .cell:hover:active { transform: scale(.97); } .g:not(.on):hover { opacity: .85; } }
+  .qty { position: absolute; top: -6px; right: -6px; }
+  @media (hover: hover) { .cell:hover { transform: translateY(-5px); } .cell:hover:active { transform: scale(.97); } }
   .veil { position: fixed; inset: 0; z-index: 200; background: rgba(0, 0, 0, .86); backdrop-filter: blur(8px); display: grid; place-items: center; align-content: center; gap: 14px; padding: 10px; }
   .miss { display: flex; align-items: center; gap: 8px; color: #fff; }
   .act { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; align-items: center; padding: 12px 14px; border-radius: 16px; }
@@ -173,5 +162,5 @@
     .side .btn { justify-content: center; }
     .act .btn { flex: 1 1 40%; justify-content: center; }
   }
-  @media (prefers-reduced-motion: reduce) { .cell, .g { transition: none; } .bar i, .gb i { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { .cell { transition: none; } .bar i { transition: none; } }
 </style>

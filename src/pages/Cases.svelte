@@ -1,8 +1,9 @@
 <script lang="ts">
   import { onDestroy, tick, untrack } from 'svelte';
   import ArcadeLayout from '../components/ArcadeLayout.svelte';
+  import GeoOdds from '../components/GeoOdds.svelte';
   import SlotSymbol from '../components/SlotSymbol.svelte';
-  import { CASES, CLASSIC_CASES, RARITIES, GOLD_P, pickItem, atLeastOneGold, caseRtp, type CaseItem } from '../games/arcade';
+  import { CASES, CLASSIC_CASES, RARITIES, GOLD_P, pickItem, caseRtp, type CaseItem } from '../games/arcade';
   import { wallet, settle, stake, fmt } from '../lib/state.svelte';
   import { byId, gameName } from '../lib/games';
   import { sfx, reveal, sampler } from '../lib/sfx';
@@ -23,7 +24,6 @@
   let stats = $state({ opened: 0, golds: 0, spent: 0, back: 0 });
   try { Object.assign(stats, JSON.parse(localStorage.getItem('betly:cases-classic') || '{}')); } catch {}
   $effect(() => { try { localStorage.setItem('betly:cases-classic', JSON.stringify(stats)); } catch {} });
-  const curve = $derived(Array.from({ length: 61 }, (_, i) => [i * 25, atLeastOneGold(i * 25)] as const));
   let kick = $state(0);
   let quick = $state(false);
   let spinning = $state(false);
@@ -212,35 +212,7 @@
     </div>
     {#if mode === 'classic'}
       <!-- the maths stays out of the way: a quiet toggle at the bottom, read-only -->
-      <details class="geo">
-        <summary aria-label={t('cs.geoTitle')}><span class="mono">∑</span></summary>
-        <div class="geo-body">
-          <div class="geo-text">
-            <h4 class="eyebrow">{t('cs.geoTitle')}</h4>
-            <p class="formula mono">P(≥1) = 1 − (1 − {GOLD_P})<sup>n</sup></p>
-            <div class="table mono">
-              {#each [100, 385, 1000] as n}<span>n = {n}</span><strong>{(atLeastOneGold(n) * 100).toFixed(1)} %</strong>{/each}
-            </div>
-            <p class="small">{t('cs.geoText')}</p>
-            <p class="small">{t('cs.evText').replace('{ev}', ((caseRtp(box) - 1) * 100).toFixed(0))}</p>
-            <div class="mine">
-              <span>{t('cs.opened')} <strong class="mono">{stats.opened}</strong></span>
-              <span>Gold <strong class="mono">{stats.golds}</strong></span>
-              <span>{t('cs.chanceSoFar')} <strong class="mono">{(atLeastOneGold(stats.opened) * 100).toFixed(1)} %</strong></span>
-              <span>{t('cs.spent')} <strong class="mono">{fmt(stats.spent)}</strong></span>
-              <span>{t('cs.back')} <strong class="mono" class:neg={stats.back < stats.spent}>{fmt(Math.round(stats.back * 100) / 100)}</strong></span>
-            </div>
-          </div>
-          <svg class="plot" viewBox="0 0 300 140" aria-label="P(n)">
-            <path d="M20 120 H290 M20 120 V10" class="axis" />
-            <path class="line" d={'M' + curve.map(([x, y]) => `${20 + (x / 1500) * 270} ${120 - y * 110}`).join(' L')} />
-            <line x1={20 + (385 / 1500) * 270} x2={20 + (385 / 1500) * 270} y1="10" y2="120" class="mark" />
-            <circle cx={20 + (Math.min(1500, stats.opened) / 1500) * 270} cy={120 - atLeastOneGold(stats.opened) * 110} r="4" class="me" />
-            <text x="20" y="136">0</text><text x="150" y="136">750</text><text x="270" y="136">1500</text>
-            <text x="2" y="14">100%</text>
-          </svg>
-        </div>
-      </details>
+      <GeoOdds p={GOLD_P} opened={stats.opened} hits={stats.golds} spent={stats.spent} back={stats.back} text={t('cs.geoText')} ev={t('cs.evText').replace('{ev}', ((caseRtp(box) - 1) * 100).toFixed(0))} />
     {/if}
     {#if history.length}
       <div class="hist">
@@ -293,28 +265,6 @@
   .math .row { display: grid; grid-template-columns: 10px 1fr auto auto; gap: 8px; align-items: center; }
   .math .row i { width: 10px; height: 10px; border-radius: 3px; background: var(--c); }
   .muted { color: var(--muted); }
-  .small { font-size: 0.78rem; color: var(--muted); margin: 4px 0 0; }
-  .geo { justify-self: end; }
-  .geo summary { list-style: none; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; cursor: pointer; color: rgba(255,255,255,.28); font-size: 0.85rem; transition: color 0.2s, background-color 0.2s; }
-  .geo summary::-webkit-details-marker { display: none; }
-  .geo summary:hover, .geo[open] summary { color: #e4ae39; background: #161824; }
-  .geo[open] { justify-self: stretch; }
-  .geo:not([open]) .geo-body { display: none; }
-  .geo[open] summary { margin-left: auto; }
-  .geo-body { display: grid; grid-template-columns: 1fr minmax(220px, 300px); gap: 18px; align-items: center; padding: 16px; margin-top: 8px; border-radius: 16px; background: #161824; }
-  .table { display: grid; grid-template-columns: auto auto; justify-content: start; gap: 4px 18px; font-size: 0.85rem; margin-bottom: 6px; }
-  .table strong { color: #e4ae39; }
-  .geo h4 { margin: 0 0 8px; color: rgba(255,255,255,.55); }
-  .formula { margin: 0 0 10px; font-size: 0.95rem; }
-  .mine { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 10px; font-size: 0.8rem; color: rgba(255,255,255,.65); }
-  .mine strong { color: #fff; }
-  .mine .neg { color: #ff9a9d; }
-  .plot { width: 100%; height: auto; }
-  .plot .axis { stroke: rgba(255,255,255,.25); fill: none; }
-  .plot .line { stroke: #e4ae39; stroke-width: 2.5; fill: none; }
-  .plot .mark { stroke: rgba(255,255,255,.35); stroke-dasharray: 3 4; }
-  .plot .me { fill: #2fbf71; }
-  .plot text { fill: rgba(255,255,255,.45); font: 9px 'Geist Mono Variable', monospace; }
   .marker.nudge { animation: nudge 0.12s var(--ease-snap); }
   @keyframes nudge { 40% { transform: scaleX(1.8); } }
   .marker { z-index: 2; position: absolute; left: 50%; top: 0; bottom: 0; width: 3px; margin-left: -1.5px; background: #f2c046; box-shadow: 0 0 14px #f2c046; }
@@ -359,6 +309,5 @@
   }
   @media (max-width: 640px) {
     .item { flex-basis: 150px; }
-    .geo-body { grid-template-columns: 1fr; }
   }
 </style>

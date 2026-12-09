@@ -45,7 +45,7 @@
   const inbox = $derived(trades.list.filter((t) => t.dir === 'in' && t.status === 'open').length);
   const trading = $derived(TRADE.includes(current));
   const AUX = ['showroom', 'achievements', 'shop'];
-  const MAIN: Record<Side, string[]> = { cards: ['packs', 'album', 'duel', 'handel', ...AUX], cases: ['armory', 'arsenal', ...AUX] };
+  const MAIN: Record<Side, string[]> = { cards: ['packs', 'album', 'duel', 'handel'], cases: ['armory', 'arsenal'] };
   const SWITCH: [Side, string, string][] = [['cards', 'Karten', 'Cards'], ['cases', 'Kisten', 'Crates']];
 </script>
 
@@ -57,10 +57,10 @@
   </div>
   <div class="tabs" use:slider={current + side + inbox + settings.lang}>
     <i class="ind" aria-hidden="true"></i>
-    {#each MAIN[side] as id (id)}
+    {#each [...MAIN[side], ...AUX] as id (id)}
       {@const [ico, de, en, sde, sen] = T[id]}
       {@const on = id === 'handel' ? trading : current === id}
-      <a href="#/{id === 'handel' ? last.trade : id}" class:on aria-current={on ? 'page' : undefined}>
+      <a href="#/{id === 'handel' ? last.trade : id}" class:on class:aux={id === AUX[0]} aria-current={on ? 'page' : undefined}>
         <CardIcon name={ico} size={18} />
         <span class="full">{L(de, en)}</span><span class="short">{L(sde, sen)}</span>
         {#if id === 'handel' && inbox}<span class="ui-count">{inbox}</span>{/if}
@@ -86,6 +86,7 @@
   .tabs a { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-weight: 600; padding: 11px 14px 13px; position: relative; white-space: nowrap; text-decoration: none; border-radius: 10px 10px 0 0; transition: color .2s var(--ease-snap), transform .2s var(--ease-snap); }
   .tabs a.on { color: var(--text); }
   .tabs a:active { transform: scale(.97); }
+  .tabs a.aux { margin-left: auto; }
   .ind { position: absolute; left: 0; bottom: 0; width: 1px; height: 3px; border-radius: 3px 3px 0 0; background: var(--accent); transform-origin: 0 0; transform: translateX(var(--x, 0px)) scaleX(var(--w, 0)); pointer-events: none; }
   .tabs:global([data-ready]) .ind { transition: transform .5s var(--spring-smooth); }
   .br { flex-basis: 100%; height: 0; order: 1; }

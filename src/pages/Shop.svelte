@@ -78,7 +78,7 @@
 
   <SegTabs items={KINDS.map((k) => ({ id: k, label: L(...KIND_DE[k]) }))} value={kind} onpick={(k) => { kind = k as ItemKind; confirm = null; }} />
 
-  <div class="grid">
+  <div class="ui-grid grid">
     {#key kind}
       {#if kind === 'theme'}
         {#each STD_THEMES as t, i (t)}
@@ -86,8 +86,8 @@
             <div class="pv"><div class="sw" data-theme={t}><i style="background:var(--bg)"></i><i style="background:var(--surface)"></i><i style="background:var(--accent)"></i><i style="background:var(--gold)"></i></div></div>
             <h3 class="chead">{L(...STD_NAME[t])}</h3>
             <div class="row"><span class="cprice">{L('Standard', 'Default')}</span>
-              {#if settings.theme === t}<span class="own"><CardIcon name="check" size={14} /> {L('Angelegt', 'Equipped')}</span>
-              {:else}<button class="btn" onclick={() => (settings.theme = t)}>{L('Anlegen', 'Equip')}</button>{/if}
+              {#if settings.theme === t}<span class="ui-badge ok"><CardIcon name="check" size={14} /> {L('Angelegt', 'Equipped')}</span>
+              {:else}<button class="btn sm primary" onclick={() => (settings.theme = t)}>{L('Anlegen', 'Equip')}</button>{/if}
             </div>
           </div>
         {/each}
@@ -96,8 +96,8 @@
           <div class="pv"><BetlyCard card={sample} back skin="tin" width={84} strength={0} /></div>
           <h3 class="chead">{L('Blech', 'Tin')}</h3>
           <div class="row"><span class="cprice">{L('Standard', 'Default')}</span>
-            {#if settings.cardback === BACK_STD}<span class="own"><CardIcon name="check" size={14} /> {L('Angelegt', 'Equipped')}</span>
-            {:else}<button class="btn" onclick={() => (settings.cardback = BACK_STD)}>{L('Anlegen', 'Equip')}</button>{/if}
+            {#if settings.cardback === BACK_STD}<span class="ui-badge ok"><CardIcon name="check" size={14} /> {L('Angelegt', 'Equipped')}</span>
+            {:else}<button class="btn sm primary" onclick={() => (settings.cardback = BACK_STD)}>{L('Anlegen', 'Equip')}</button>{/if}
           </div>
         </div>
       {/if}
@@ -110,18 +110,18 @@
             {#if !owns(it.id)}
               <span class="cprice"><i class="chip" data-v={chipOf(it.price)} style="--size:20px"></i>{fmt(it.price)}</span>
               {#if confirm === it.id}
-                <span class="acts"><button class="btn" disabled={busy} onclick={() => buy(it.id)}>{L('Ja', 'Yes')}</button><button class="btn ghost" disabled={busy} aria-label={L('Abbrechen', 'Cancel')} onclick={() => (confirm = null)}>✕</button></span>
-              {:else if real}<button class="btn" disabled={busy} onclick={() => (confirm = it.id)}>{L('Kaufen', 'Buy')}</button>{/if}
+                <span class="acts"><button class="btn sm primary" disabled={busy} onclick={() => buy(it.id)}>{L('Ja', 'Yes')}</button><button class="btn sm ghost" disabled={busy} aria-label={L('Abbrechen', 'Cancel')} onclick={() => (confirm = null)}>✕</button></span>
+              {:else if real}<button class="btn sm primary" disabled={busy} onclick={() => (confirm = it.id)}>{L('Kaufen', 'Buy')}</button>{/if}
             {:else}
-              <span class="own"><CardIcon name="check" size={14} /> {eq ? L('Angelegt', 'Equipped') : L('Besitz', 'Owned')}</span>
+              <span class="ui-badge ok"><CardIcon name="check" size={14} /> {eq ? L('Angelegt', 'Equipped') : L('Besitz', 'Owned')}</span>
               {#if !eq}
-                <button class="btn" disabled={busy} onclick={() => {
+                <button class="btn sm primary" disabled={busy} onclick={() => {
                   if (it.kind === 'theme') settings.theme = themeOf(it.id) as typeof settings.theme;
                   else if (it.kind === 'cardback') settings.cardback = SKIN[it.id as keyof typeof SKIN];
                   else setTC(it.kind, it.id);
                 }}>{L('Anlegen', 'Equip')}</button>
               {:else if it.kind === 'title' || it.kind === 'frame'}
-                <button class="btn ghost" disabled={busy} onclick={() => setTC(it.kind as 'title' | 'frame', null)}>{L('Ablegen', 'Remove')}</button>
+                <button class="btn sm ghost" disabled={busy} onclick={() => setTC(it.kind as 'title' | 'frame', null)}>{L('Ablegen', 'Remove')}</button>
               {/if}
             {/if}
           </div>
@@ -131,9 +131,8 @@
   </div>
 
   {#if kind === 'title'}
-    <h2 class="subh">{L('Freischaltbare Titel (Erfolge)', 'Unlockable titles (Achievements)')}</h2>
-    <p class="subp">{L('Diese Nametags können nicht gekauft werden — du schaltest sie über spezielle Erfolge frei.', 'These nametags cannot be bought — unlock them through special achievements.')}</p>
-    <div class="grid">
+    <div class="ui-head sect"><h2>{L('Freischaltbare Titel (Erfolge)', 'Unlockable titles (Achievements)')}</h2><span class="ui-sub">{L('Diese Nametags können nicht gekauft werden — du schaltest sie über spezielle Erfolge frei.', 'These nametags cannot be bought — unlock them through special achievements.')}</span></div>
+    <div class="ui-grid grid">
       {#each UNLOCK_TITLES.filter((u) => !u.pending || owns(u.id)) as u, i (u.id)}
         {@const eq = cur.title === u.id}
         {@const have = owns(u.id)}
@@ -144,13 +143,13 @@
           <div class="row">
             {#if !have}
               <span class="cprice mut">{g ? gameName(g) : u.game}</span>
-              <a class="btn ghost" href="#/achievements">{L('Erfolg', 'Achievement')}</a>
+              <a class="btn sm ghost" href="#/achievements">{L('Erfolg', 'Achievement')}</a>
             {:else}
-              <span class="own"><CardIcon name="check" size={14} /> {eq ? L('Angelegt', 'Equipped') : L('Freigeschaltet', 'Unlocked')}</span>
+              <span class="ui-badge ok"><CardIcon name="check" size={14} /> {eq ? L('Angelegt', 'Equipped') : L('Freigeschaltet', 'Unlocked')}</span>
               {#if !eq}
-                <button class="btn" disabled={busy} onclick={() => setTC('title', u.id)}>{L('Anlegen', 'Equip')}</button>
+                <button class="btn sm primary" disabled={busy} onclick={() => setTC('title', u.id)}>{L('Anlegen', 'Equip')}</button>
               {:else}
-                <button class="btn ghost" disabled={busy} onclick={() => setTC('title', null)}>{L('Ablegen', 'Remove')}</button>
+                <button class="btn sm ghost" disabled={busy} onclick={() => setTC('title', null)}>{L('Ablegen', 'Remove')}</button>
               {/if}
             {/if}
           </div>
@@ -163,17 +162,13 @@
 <style>
   .note { margin-top: 14px; display: flex; align-items: center; gap: 12px; color: var(--muted); }
   .note p { margin: 0; }
-  .grid { margin-top: 16px; display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; }
+  .grid { --min: 190px; margin-top: 16px; }
   .it { display: flex; flex-direction: column; gap: 10px; padding: 14px; }
   .pv { min-height: 120px; display: grid; place-items: center; border-radius: 12px; background: var(--bg-2); padding: 12px; }
-  .chead { margin: 0; font-size: .95rem; }
   .row { margin-top: auto; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 36px; }
   .acts { display: flex; gap: 6px; }
   .cprice { display: inline-flex; align-items: center; gap: 7px; font-weight: 650; font-size: .85rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .own { white-space: nowrap; }
-  .btn { white-space: nowrap; text-decoration: none; }
-  .subh { margin: 26px 0 4px; font-size: 1.05rem; }
-  .subp { margin: 0 0 10px; font-size: .84rem; color: var(--muted); }
+  .sect { margin-top: 26px; }
   .it.locked { opacity: .72; }
   .cprice.mut { color: var(--muted); font-size: .78rem; font-family: inherit; }
   .sw { display: flex; width: 100%; height: 64px; border-radius: 10px; overflow: hidden; border: 1px solid var(--line-2); }
@@ -181,12 +176,5 @@
   .tag { display: grid; gap: 2px; padding: 8px 14px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line-2); }
   .tag em { font-style: normal; font-size: .7rem; color: var(--gold); }
   .av { --pfp-bg: var(--surface-2); --s: 64px; width: 64px; height: 64px; border-radius: 50%; display: grid; place-items: center; font-style: normal; font-weight: 700; font-size: 1.5rem; background: var(--surface-2); color: var(--text); }
-  .own { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line-2); font-size: .78rem; font-weight: 600; color: var(--accent); }
-  .btn { border: 1px solid var(--line-2); background: var(--accent); color: var(--accent-ink); font: inherit; font-size: .82rem; font-weight: 650; padding: 7px 14px; border-radius: 11px; cursor: pointer; transition: transform .2s var(--spring-snappy), opacity .2s var(--ease-snap); }
-  .btn.ghost { background: transparent; color: var(--text); }
-  .btn:active { transform: scale(.96); }
-  .btn:disabled { opacity: .5; cursor: default; }
-  @media (hover: hover) { .btn:not(:disabled):hover { transform: translateY(-1px); } }
-  @media (max-width: 560px) { .btn { padding: 7px 10px; } .own { padding: 4px 8px; } .row { gap: 4px; } .grid { grid-template-columns: repeat(2, 1fr); gap: 10px; } .it { padding: 10px; } .pv { padding: 8px; } }
-  @media (prefers-reduced-motion: reduce) { .btn, .btn:active, .btn:not(:disabled):hover { transition: opacity .2s; transform: none; } }
+  @media (max-width: 560px) { .row { gap: 4px; } .grid { --min: 130px; gap: 10px; } .it { padding: 10px; } .pv { padding: 8px; } }
 </style>

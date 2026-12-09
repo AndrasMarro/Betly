@@ -283,8 +283,8 @@
   .bar :global(.seg) { margin-top: 0; }
   .bar .btn { display: inline-flex; align-items: center; gap: 8px; }
   .note + .bar { margin-top: 14px; }
-  h2 { margin: 0; font-size: 1.1rem; }
-  h3 { margin: 0 0 10px; font-size: .95rem; display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; align-items: baseline; }
+  h2 { margin: 0; font-size: 1.05rem; font-weight: 650; letter-spacing: -0.01em; }
+  h3 { margin: 0 0 12px; font-size: 1.02rem; font-weight: 650; letter-spacing: -0.01em; display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; align-items: baseline; }
   h3 small { color: var(--muted); font-weight: 400; font-size: .72rem; }
   .hint { color: var(--muted); margin: 0 0 12px; max-width: 68ch; }
   .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
@@ -305,7 +305,7 @@
   .st { margin-left: auto; display: grid; justify-items: end; gap: 5px; }
   .tm { display: inline-flex; align-items: center; gap: 4px; font-size: .75rem; color: var(--muted); }
   .sides { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-  .sides > div { padding: 10px; border-radius: 12px; background: var(--bg-2); border: 1px solid var(--line); }
+  .sides > div { padding: 10px; border-radius: 14px; background: var(--bg-2); border: 1px solid var(--line); }
   small { color: var(--muted); }
   .mini { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
   .m { position: relative; border: 0; background: none; padding: 0; line-height: 0; cursor: zoom-in; border-radius: 8px; transition: transform .2s var(--spring-snappy); }

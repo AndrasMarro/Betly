@@ -7,6 +7,7 @@
   import { WEAPONS, WCASES, WODDS, WPITY, RCOLOR, RNAME, wvalue, armory, loadArmory, buyKey, openCase, disenchantWeapon, craftWeapon, type Weapon } from '../lib/weapons.svelte';
   import { sfx, reveal, sampler } from '../lib/sfx';
   import caseUrl from '../assets/case-open.mp3';
+  import GeoOdds from '../components/GeoOdds.svelte';
   import CardIcon from '../components/CardIcon.svelte';
   import CrateOpening from '../components/CrateOpening.svelte';
   import WeaponDisenchantPanel from '../components/WeaponDisenchantPanel.svelte';
@@ -26,6 +27,14 @@
   const own = (id: string) => armory.qty[id] ?? 0;
   const keys = (id: string) => armory.keys[id] ?? 0;
   const dust = $derived(supplies.v?.dust ?? collection.dust);
+
+  // the server keeps no opening history, so openings and golds are counted here per crate from now on
+  const SKEY = 'betly:armory-stats';
+  let stats = $state<Record<string, { opened: number; golds: number }>>({});
+  try { Object.assign(stats, JSON.parse(localStorage.getItem(SKEY) || '{}')); } catch {}
+  $effect(() => { try { localStorage.setItem(SKEY, JSON.stringify(stats)); } catch {} });
+  const atLeast = (n: number) => 1 - (1 - WODDS[4]) ** n;
+  const st = $derived(stats[box.id] ?? { opened: 0, golds: 0 });
 
   $effect(() => { if (account.user) loadArmory().catch(() => {}); });
   $effect(() => { if (page === 'armory') rec.preload(); });
@@ -93,6 +102,8 @@
     await wait(quick ? 100 : 260);
     if (!alive) return;
     const prize = WEAPONS.find((w) => w.id === r.weapon)!;
+    const sc = (stats[prize.set] ??= { opened: 0, golds: 0 });
+    sc.opened++; if (prize.rarity === 4) sc.golds++;
     reel = Array.from({ length: WIN_AT + 16 }, (_, i) => (i === WIN_AT ? prize : roll()));
     offset = 0; phase = 'spin';
     await tick();
@@ -230,6 +241,9 @@
         {/each}
       </div>
     </details>
+
+    <GeoOdds p={WODDS[4]} opened={st.opened} hits={st.golds} spent={st.opened * box.price}
+      text={L(`Jede Kiste ist ein unabhängiger Versuch. Auch nach 385 Öffnungen hast du nur rund ${(atLeast(385) * 100).toFixed(0)} % Chance auf mindestens eine legendäre Waffe, nicht 100 %.`, `Every crate is an independent trial. Even after 385 openings you only have about a ${(atLeast(385) * 100).toFixed(0)} % chance of at least one legendary weapon, not 100 %.`)} />
   {:else}
     <div class="cpanel head rise">
       <div class="prog">

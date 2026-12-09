@@ -330,7 +330,7 @@
 <style>
   .fd { display: flex; flex-direction: column; align-items: center; gap: 12px; }
   .chead { align-self: stretch; margin: 6px 0 0; }
-  h2 { margin: 0; }
+  h2 { margin: 0; font-size: 1.05rem; font-weight: 650; letter-spacing: -0.01em; }
   .back { align-self: flex-start; }
   .center { text-align: center; }
   .go { min-height: 48px; padding-inline: 28px; }

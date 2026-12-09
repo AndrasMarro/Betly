@@ -357,7 +357,7 @@
   .modes { align-self: center; margin: 0 auto 14px; }
   .duel { display: flex; flex-direction: column; align-items: center; gap: 14px; scroll-margin-top: 80px; }
   .chead { align-self: stretch; margin: 6px 0 0; }
-  h2 { margin: 0; }
+  h2 { margin: 0; font-size: 1.05rem; font-weight: 650; letter-spacing: -0.01em; }
   .back { align-self: flex-start; }
   .center { display: grid; justify-items: center; gap: 8px; text-align: center; }
   .small { font-size: .8rem; }

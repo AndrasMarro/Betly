@@ -2,6 +2,7 @@
   // «So funktionieren Karten»: six chapters, each with a short silent looping clip made of the real card components.
   import BetlyCard from '../components/BetlyCard.svelte';
   import BoosterPack from '../components/BoosterPack.svelte';
+  import RarityMark from '../components/RarityMark.svelte';
   import CardIcon, { type IconName } from '../components/CardIcon.svelte';
   import { CARD_SET_1 } from '../lib/cardSet1';
   import { toCard, DUST, PITY_AT, PACKS } from '../lib/cards.svelte';
@@ -37,9 +38,9 @@
           'Trading opens on 3 December at 16:00. Trades are friends only and need a Google account; accounts created after the start can trade after 7 days. Each side offers at most 5 kinds and 10 cards; an offer expires after 3 days. Every trade costs both of you 1 trade token (+1 per day, 3 at most).'] },
   ];
 
-  const RARITY: { sym: string; n: string; d: number }[] = [
-    { sym: '●', n: 'Common', d: DUST.common[0] }, { sym: '◆', n: 'Uncommon', d: DUST.uncommon[0] }, { sym: '★', n: 'Holo-Rare', d: DUST.holo[0] },
-    { sym: '★★', n: 'Full-Art', d: DUST.ultra[0] }, { sym: '♛', n: 'Gold / Secret', d: DUST.gold[0] },
+  const RARITY: { k: string; n: string; d: number }[] = [
+    { k: 'common', n: 'Common', d: DUST.common[0] }, { k: 'uncommon', n: 'Uncommon', d: DUST.uncommon[0] }, { k: 'holo', n: 'Holo-Rare', d: DUST.holo[0] },
+    { k: 'ultra', n: 'Full-Art', d: DUST.ultra[0] }, { k: 'gold', n: 'Gold / Secret', d: DUST.gold[0] },
   ];
 
   let sw = $state(560); // stage width; scenes are drawn for 560px and scaled to fill ~70%
@@ -166,7 +167,7 @@
                 {#each [-58, 0, 58] as hx, i}<div class="abs hv" style="--hx:{hx}px"><BetlyCard card={at(K.h, i)} width={52} strength={0} /></div>{/each}
                 <div class="abs ul"><BetlyCard card={K.x[0]} width={52} strength={0} /></div>
               </div>
-              <div class="eq">3 × ★ → ★★</div>
+              <div class="eq">3 × <RarityMark rarity="holo" size={14} /> → <RarityMark rarity="ultra" size={14} /></div>
             </div>
           </div>
         {:else}
@@ -196,7 +197,7 @@
 
 <div class="rar" aria-label={L('Seltenheiten', 'Rarities')}>
   {#each RARITY as r}
-    <div class="rc"><b class="sym">{r.sym}</b><span class="rn">{r.n}</span><span class="rd"><CardIcon name="shard" size={13} /> {fmt(r.d)}</span></div>
+    <div class="rc"><RarityMark rarity={r.k} size={20} /><span class="rn">{r.n}</span><span class="rd"><CardIcon name="shard" size={13} /> {fmt(r.d)}</span></div>
   {/each}
 </div>
 
@@ -334,7 +335,7 @@
   .mix { position: relative; width: 52px; aspect-ratio: 5 / 7; }
   .hv { left: 0; top: 0; opacity: 0; animation: hvA 6s infinite; }
   .ul { left: 0; top: 0; animation: ulA 6s infinite; opacity: 0; }
-  .eq { font-weight: 900; font-size: 14px; color: var(--gold); letter-spacing: .06em; }
+  .eq { display: inline-flex; align-items: center; gap: 6px; font-weight: 900; font-size: 14px; color: var(--gold); letter-spacing: .06em; }
   @keyframes aA { 0% { opacity: 0; } 4%, 48% { opacity: 1; } 54%, 100% { opacity: 0; } }
   @keyframes bB { 0%, 52% { opacity: 0; } 58%, 92% { opacity: 1; } 99%, 100% { opacity: 0; } }
   @keyframes neonA { 0%, 2% { opacity: .2; } 4% { opacity: 1; } 6% { opacity: .3; } 8% { opacity: 1; } 10% { opacity: .5; } 12%, 100% { opacity: 1; } }
@@ -371,7 +372,6 @@
   /* rarity strip */
   .rar { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin-top: 16px; }
   .rc { display: grid; justify-items: center; gap: 3px; padding: 10px 6px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; text-align: center; }
-  .sym { color: var(--gold); font-size: 18px; }
   .rn { color: var(--text); font-size: 12px; font-weight: 800; }
   .rd { display: inline-flex; align-items: center; gap: 3px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 

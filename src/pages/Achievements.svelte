@@ -81,14 +81,14 @@
   </div>
   {#if fails.length}<ul class="fails">{#each fails as f}<li>{f}</li>{/each}</ul>{/if}
   {#each sections as sec (sec.cat)}
-    <h2 class="cat">{sec.cat === 'classic' ? 'Classic' : 'Arcade'}</h2>
+    <div class="ui-head cat"><h2>{sec.cat === 'classic' ? 'Classic' : 'Arcade'}</h2></div>
     {#each sec.items as g (g.id)}
       {@const game = byId(g.id)}
       <section class="grp">
-        <header>
+        <header class="ui-head">
           <h3>{game ? gameName(game) : g.id}</h3>
-          <span class="new" class:hot={g.hot}>{L(`${g.doneN}/${g.all.length} geschafft`, `${g.doneN}/${g.all.length} done`)}</span>
-          {#if game?.live}<a class="go" href="#/{g.id}" title={L('Spielen', 'Play')} aria-label={L('Spielen', 'Play')}><span>{L('Spielen', 'Play')}</span><TankIcon name="arrow-right" size={16} /></a>{/if}
+          <span class="ui-badge" class:hot={g.hot} class:accent={!g.hot}>{L(`${g.doneN}/${g.all.length} geschafft`, `${g.doneN}/${g.all.length} done`)}</span>
+          {#if game?.live}<a class="ui-pill go" href="#/{g.id}" title={L('Spielen', 'Play')} aria-label={L('Spielen', 'Play')}><span>{L('Spielen', 'Play')}</span><TankIcon name="arrow-right" size={16} /></a>{/if}
         </header>
         <div class="list">{#each g.shown as a (a.id)}<AchievementRow {a} />{/each}</div>
       </section>
@@ -108,15 +108,11 @@
   .bar { grid-column: 1 / -1; height: 7px; border-radius: 4px; background: var(--line); overflow: hidden; }
   .bar i { display: block; height: 100%; width: 100%; background: var(--accent); transform-origin: 0 0; transition: transform .6s var(--ease-snap); }
   .grp { margin-bottom: 22px; }
-  .grp header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 8px; }
-  .cat { margin: 22px 0 10px; font-size: 1.4rem; }
+  .grp > :global(.ui-head) { align-items: center; }
+  .grp h3 { margin-right: auto; }
+  .cat { margin-top: 22px; }
+  .cat h2 { font-size: 1.4rem; }
   .fails { margin: 0 0 12px; padding-left: 18px; color: var(--danger, #ff6b6b); font-size: .85rem; }
-  .grp h3 { margin: 0; font-size: 1.15rem; margin-right: auto; }
-  .new.hot { background: color-mix(in srgb, var(--accent) 30%, transparent); border-color: var(--accent); font-weight: 600; }
-  .go { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 12px 0 14px; border-radius: 999px; font-size: .85rem; font-weight: 600; text-decoration: none; border: 1px solid var(--line-2); background: var(--surface-2); color: var(--text); transition: transform .3s var(--spring-snappy), border-color .2s var(--ease-snap); }
-  .go:active { transform: scale(.92); }
-  @media (hover: hover) { .go:hover { border-color: var(--accent); color: var(--accent); } }
-  .new { font-size: .8rem; padding: 3px 10px; border-radius: 999px; color: var(--text); background: color-mix(in srgb, var(--accent) 16%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line)); }
   .list { display: grid; gap: 8px; }
   @media (max-width: 560px) { .grp h3 { flex: 1 1 100%; } }
   @media (prefers-reduced-motion: reduce) { .bar i { transition: none; } }

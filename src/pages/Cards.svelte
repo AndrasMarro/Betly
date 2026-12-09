@@ -74,7 +74,7 @@
 </section>
 
 <style>
-  .shell { padding: 22px 20px 60px; background: var(--surface); border: 1px solid var(--line); border-radius: 20px; margin-block: 20px 48px; }
+  .shell { padding: 22px 20px 60px; background: var(--surface); border: 1px solid var(--line); border-radius: 18px; margin-block: 20px 48px; }
   .head { display: flex; justify-content: space-between; align-items: center; gap: 12px 16px; flex-wrap: wrap; margin-bottom: 8px; }
   h1 { margin: 0; font-size: 1.5rem; letter-spacing: -0.02em; display: flex; align-items: center; gap: 10px; }
   .beta { padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line-2); font-size: .62rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }

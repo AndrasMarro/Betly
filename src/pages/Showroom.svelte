@@ -97,7 +97,7 @@
       {#if !canShow}
         <div class="cpanel empty"><CardIcon name="lock" size={28} /><p>{L('Der Showcase ist nur mit Google-Konto verfügbar.', 'The showcase needs a Google account.')}</p></div>
       {:else}
-        <div class="sc">
+        <div class="cpanel sc">
           <p class="small">{L('Bis zu 4 Karten und 3 Waffen, die deine Freunde zuerst sehen. Reihenfolge = Klickreihenfolge, Platz anklicken entfernt.', 'Up to 4 cards and 3 weapons your friends see first. Order = click order, click a slot to remove.')}</p>
           <div class="slots">
             {#each [0, 1, 2, 3] as i}
@@ -116,7 +116,7 @@
               </button>
             {/each}
           </div>
-          <div class="kinds">
+          <div class="ui-seg kinds">
             <button class:on={sk === 'cards'} onclick={() => { sk = 'cards'; sq = ''; }}>{L('Karten', 'Cards')} <small>{sc.length}/4</small></button>
             <button class:on={sk === 'weapons'} onclick={() => { sk = 'weapons'; sq = ''; }}>{L('Waffen', 'Weapons')} <small>{sw.length}/3</small></button>
           </div>
@@ -149,13 +149,13 @@
     {:else if !items.length}
       <div class="cpanel empty"><CardIcon name="showroom" size={28} />
         <p>{kind === 'cards' ? L('Noch keine Karten im Showroom.', 'No cards in the showroom yet.') : L('Noch keine Waffen im Showroom.', 'No weapons in the showroom yet.')}</p>
-        <a class="btn" href={kind === 'cards' ? '#/packs' : '#/armory'}>{kind === 'cards' ? L('Packs öffnen', 'Open packs') : L('Kisten öffnen', 'Open crates')}</a>
+        <a class="btn primary" href={kind === 'cards' ? '#/packs' : '#/armory'}>{kind === 'cards' ? L('Packs öffnen', 'Open packs') : L('Kisten öffnen', 'Open crates')}</a>
       </div>
     {:else}
       <div class="chips" role="group" aria-label={L('Seltenheit', 'Rarity')}>
-        <button class="fchip" class:on={rf === null} onclick={() => (rf = null)}>{L('Alle', 'All')} <small>{items.length}</small></button>
+        <button class="ui-badge fchip" class:sel={rf === null} onclick={() => (rf = null)}>{L('Alle', 'All')} <small>{items.length}</small></button>
         {#each names as n, r}{#if counts[r]}
-          <button class="fchip" class:on={rf === r} style:--c={colors[r]} onclick={() => (rf = r)}><i></i>{L(n[0], n[1])} <small>{counts[r]}</small></button>
+          <button class="ui-badge fchip" class:sel={rf === r} style:--c={colors[r]} onclick={() => (rf = r)}><i></i>{L(n[0], n[1])} <small>{counts[r]}</small></button>
         {/if}{/each}
       </div>
 
@@ -174,10 +174,10 @@
         </div>
         {#key cur.id}
           <div class="info">
-            <h2>{cur.name}</h2>
+            <h2 class="chead">{cur.name}</h2>
             <p>{cur.sub} · <span class="rn" style:color={colors[cur.rank]}>{L(names[cur.rank][0], names[cur.rank][1])}</span>
               {#if cur.rar}<RarityMark rarity={cur.rar} size={14} />{/if}
-              <span class="qty mono">×{cur.qty}</span></p>
+              <span class="ui-count qty mono">×{cur.qty}</span></p>
             {#if cardDef}<p class="orig">{originOf(toCard(cardDef))}</p>{/if}
           </div>
         {/key}
@@ -202,12 +202,8 @@
   .pg > :global(.seg) { margin-top: 4px; }
   .empty { display: grid; justify-items: center; gap: 10px; padding: 40px 16px; text-align: center; color: var(--muted); }
   .chips { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; }
-  .fchip { --c: var(--accent); display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 999px; border: 1px solid var(--line-2); background: var(--bg-2); color: var(--muted); font: inherit; font-size: .8rem; font-weight: 600; cursor: pointer; transition: color .2s var(--ease-snap), border-color .2s var(--ease-snap), transform .2s var(--ease-snap); }
   .fchip i { width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
   .fchip small { opacity: .7; }
-  .fchip.on { color: var(--text); border-color: var(--c); background: color-mix(in srgb, var(--c) 14%, var(--bg-2)); }
-  .fchip:active { transform: scale(.96); }
-  @media (hover: hover) { .fchip:hover { color: var(--text); } }
 
   .room { --low: 56px; position: relative; width: 100%; height: calc(var(--ref, 60px) * 2 + 112px); box-sizing: border-box; display: grid; place-items: center; padding: 56px 0; border-radius: 20px; overflow: hidden; background: #07080b; isolation: isolate; }
   .spot { position: absolute; inset: 0; z-index: -1; background: radial-gradient(ellipse 55% 60% at 50% 42%, color-mix(in srgb, var(--c) 38%, transparent), transparent 70%), radial-gradient(ellipse 80% 30% at 50% 100%, color-mix(in srgb, var(--c) 18%, transparent), transparent 70%); transition: background .4s var(--ease-snap); }
@@ -230,10 +226,9 @@
   @media (hover: hover) { .arr:hover { background: var(--surface-2); } }
 
   .info { text-align: center; animation: pin .4s var(--spring-snappy) backwards; }
-  .info h2 { margin: 0; font-size: 1.3rem; letter-spacing: -.01em; }
+  .info h2 { justify-content: center; margin: 0; font-size: 1.3rem; }
   .info p { margin: 4px 0 0; color: var(--muted); display: flex; gap: 8px; align-items: center; justify-content: center; flex-wrap: wrap; }
   .rn { font-weight: 700; }
-  .qty { color: var(--text); }
 
   .strip { display: flex; gap: 8px; width: 100%; overflow-x: auto; scroll-snap-type: x proximity; padding: 8px 4px 12px; scrollbar-width: thin; }
   .th { --c: var(--accent); flex: none; scroll-snap-align: center; display: grid; place-items: center; min-width: 64px; padding: 4px; border-radius: 10px; border: 2px solid transparent; background: var(--bg-2); cursor: pointer; opacity: .75; transition: transform .25s var(--spring-snappy), opacity .2s var(--ease-snap), border-color .2s var(--ease-snap); }
@@ -254,10 +249,7 @@
   .slot.card img { object-fit: cover; }
   .x { position: absolute; top: -7px; right: -7px; width: 24px; height: 24px; border-radius: 50%; border: 2px solid var(--bg); background: var(--accent); color: #fff; display: grid; place-items: center; font-size: 1rem; line-height: 1; }
   .slot:active:not(:disabled) { transform: scale(.96); }
-  .kinds { display: flex; gap: 6px; max-width: 520px; width: 100%; margin: 0 auto; }
-  .kinds button { flex: 1; min-height: 40px; border-radius: 999px; border: 1px solid var(--line-2); background: none; color: var(--muted); font: inherit; font-size: .85rem; font-weight: 600; cursor: pointer; transition: transform .2s var(--ease-snap); }
-  .kinds button.on { background: var(--text); color: var(--bg); border-color: var(--text); }
-  .kinds button:active { transform: scale(.97); }
+  .kinds { max-width: 520px; width: 100%; margin: 0 auto; }
   .sq { max-width: 520px; width: 100%; margin: 0 auto; min-height: 44px; padding: 0 16px; border: 1px solid var(--line-2); border-radius: 999px; background: var(--bg-2); color: var(--text); font: inherit; box-sizing: border-box; }
   .pgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; max-height: 360px; overflow-y: auto; padding: 4px; }
   .pgrid.wg { grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); }
@@ -271,5 +263,5 @@
   @media (hover: hover) { .pc:hover:not(:disabled) { transform: scale(1.04); } }
   .sc > .btn { justify-self: center; }
   @media (max-width: 560px) { .arr { width: 36px; height: 36px; margin-top: -18px; } .arr.l { left: 4px; } .arr.r { right: 4px; } }
-  @media (prefers-reduced-motion: reduce) { .piece, .info { animation: fade .25s var(--ease-snap) backwards; } .float { animation: none; } @keyframes fade { from { opacity: 0; } } .th, .fchip, .arr, .slot, .pc, .kinds button { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { .piece, .info { animation: fade .25s var(--ease-snap) backwards; } .float { animation: none; } @keyframes fade { from { opacity: 0; } } .th, .arr, .slot, .pc { transition: none; } }
 </style>
