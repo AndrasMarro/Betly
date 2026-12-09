@@ -1,5 +1,5 @@
 <script lang="ts">
-  // «So funktionieren Karten»: six chapters, each with a short silent looping clip made of the real card components.
+  // «So funktionieren Karten»: seven chapters, each with a short silent looping clip made of the real card components.
   import BetlyCard from '../components/BetlyCard.svelte';
   import BoosterPack from '../components/BoosterPack.svelte';
   import RarityMark from '../components/RarityMark.svelte';
@@ -8,6 +8,7 @@
   import { toCard, DUST, PITY_AT, PACKS } from '../lib/cards.svelte';
   import { tick } from 'svelte';
   import { settings } from '../lib/state.svelte';
+  import { BUDGET } from '../components/duel/rules';
 
   let { id }: { id?: string; page?: string } = $props(); // id = chapter to open, from #/cards-guide/<id>
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
@@ -36,6 +37,9 @@
     { id: 'trades', icon: 'trade', h: ['Tauschen', 'Trading'], href: '#/trades', link: ['Zu den Tauschangeboten', 'Go to trades'],
       p: ['Tauschen startet am 3. Dezember um 16:00. Getauscht wird nur mit Freunden und mit Google-Konto; Konten, die nach dem Start entstehen, dürfen nach 7 Tagen. Je Seite höchstens 5 Karten-Arten und 10 Karten; ein Angebot läuft nach 3 Tagen ab. Jeder Tausch kostet beide 1 Tauschmarke (+1 pro Tag, höchstens 3).',
           'Trading opens on 3 December at 16:00. Trades are friends only and need a Google account; accounts created after the start can trade after 7 days. Each side offers at most 5 kinds and 10 cards; an offer expires after 3 days. Every trade costs both of you 1 trade token (+1 per day, 3 at most).'] },
+    { id: 'duel', icon: 'duel', h: ['Duell', 'Duel'], href: '#/duel', link: ['Zum Duell', 'Go to duel'],
+      p: [`Dein Deck hat 6 Karten und höchstens ${BUDGET} Kosten: Common 1, Uncommon 2, Holo 3, Full-Art 4, Gold und Exklusiv 5. Es gibt 6 Runden. Wer angreift, wählt Karte und Wert, die höhere Zahl gewinnt; du greifst in den ungeraden Runden an. Die Doppel-Marke gibt es einmal pro Duell, nur in Runde 4 oder 5 und nur als Angreifer: Die Runde zählt 2 Punkte. Steht es nach Punkten gleich, gewinnt der grössere Vorsprung, also die Summe der Wertunterschiede deiner gewonnenen Runden (gedoppelte zählen doppelt). Sind auch die gleich, gilt es als Niederlage. Pause: Nach jedem Kampagnen-Duell ruht das Deck 15 Minuten, das Leihdeck nie. Plätze: 2 Decks sind offen, Platz 3 kommt mit dem Sieg in Stufe 4, Platz 4 mit Stufe 8, Platz 5 kostet ${fmt(25000)} Credits. Turnier: täglich ein Bot-Turnier mit 8 Teilnehmern, Startgeld ${fmt(1000)}, Sieger ${fmt(5000)}.`,
+          `Your deck has 6 cards and at most ${BUDGET} cost: common 1, uncommon 2, holo 3, full-art 4, gold and exclusive 5. There are 6 rounds. The attacker picks a card and a value, the higher number wins; you attack in odd rounds. The double mark exists once per duel, only in round 4 or 5 and only for the attacker: the round counts 2 points. If points are level, the bigger lead wins: the sum of the value gaps of your won rounds (doubled ones count twice). If that is level too, it counts as a loss. Rest: after every campaign duel the deck rests 15 minutes, the loan deck never. Slots: 2 decks are open, slot 3 comes with beating stage 4, slot 4 with stage 8, slot 5 costs ${fmt(25000)} credits. Tournament: one bot tournament a day with 8 entrants, entry ${fmt(1000)}, winner ${fmt(5000)}.`] },
   ];
 
   const RARITY: { k: string; n: string; d: number }[] = [
@@ -170,7 +174,7 @@
               <div class="eq">3 × <RarityMark rarity="holo" size={14} /> → <RarityMark rarity="ultra" size={14} /></div>
             </div>
           </div>
-        {:else}
+        {:else if cur === 5}
           <div class="scn" style="--k:1.3">
             <div class="abs av l"><b>A</b></div>
             <div class="abs av r"><b>B</b></div>
@@ -179,6 +183,17 @@
             <span class="abs arrows"><CardIcon name="trade" size={22} /></span>
             <div class="abs tc l"><BetlyCard card={K.c[2]} width={56} strength={0} /></div>
             <div class="abs tc r"><BetlyCard card={K.h[0]} width={56} strength={0} /></div>
+          </div>
+        {:else}
+          <div class="scn" style="--k:1.3">
+            <div class="abs dl">
+              <div class="dscore"><b>3</b><i>:</i><b>3</b></div>
+              <div class="drounds">
+                {#each [1, 2, 3, 4, 5, 6] as n}<span class:w={n === 1 || n === 3 || n === 5} class:l={n === 2 || n === 6} class:d={n === 5}>{n}{#if n === 5}<em>×2</em>{/if}</span>{/each}
+              </div>
+              <div class="dbud"><i style="width:100%"></i><b>{BUDGET}/{BUDGET}</b></div>
+              <div class="dnote">{L('Vorsprung entscheidet bei Gleichstand', 'Lead decides a tie')}</div>
+            </div>
           </div>
         {/if}
       {/key}
@@ -367,6 +382,18 @@
     42% { transform: translate(calc(var(--dx) * -.5), -22px); animation-timing-function: var(--spring-smooth); }
     56%, 100% { transform: translate(calc(var(--dx) * -1), 0); }
   }
+  .dl { left: 50%; top: 50%; translate: -50% -50%; display: grid; gap: 10px; justify-items: center; width: 300px; }
+  .dscore { display: flex; gap: 12px; align-items: baseline; font-size: 34px; font-weight: 900; color: var(--gold); }
+  .dscore i { font-style: normal; opacity: .6; }
+  .drounds { display: flex; gap: 6px; }
+  .drounds span { position: relative; width: 38px; padding: 6px 0; text-align: center; font-weight: 800; font-size: 13px; border-radius: 8px; background: #0005; border: 1px solid #fff3; }
+  .drounds .w { background: #d8a64033; border-color: var(--gold); } .drounds .l { background: #ff6b5a2a; border-color: #ff6b5a99; }
+  .drounds em { position: absolute; right: -5px; top: -9px; padding: 0 5px; border-radius: 99px; background: var(--accent); color: var(--accent-ink); font-style: normal; font-size: 10px; }
+  .dbud { position: relative; width: 100%; height: 22px; border-radius: 99px; background: #0006; overflow: hidden; display: grid; place-items: center; font-size: 12px; }
+  .dbud i { position: absolute; inset: 0 auto 0 0; background: var(--accent); opacity: .8; animation: dgrow 6s infinite; }
+  .dbud b { position: relative; }
+  .dnote { font-size: 12px; opacity: .8; }
+  @keyframes dgrow { 0% { width: 0; } 30%, 100% { width: 100%; } }
   @keyframes fadeS { 0% { opacity: 0; } 5%, 93% { opacity: 1; } 100% { opacity: 0; } }
 
   /* rarity strip */

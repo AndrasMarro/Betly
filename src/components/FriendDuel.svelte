@@ -9,17 +9,18 @@
   import { settings, syncWallet, wallet } from '../lib/state.svelte';
   import { say, friendList, loadFriends } from '../lib/ranks.svelte';
   import { sfx } from '../lib/sfx';
-  import { total, DECK, TRUMP } from '../games/duel';
+  import { total, DECK } from '../games/duel';
+  import { BUDGET, deckCost } from './duel/rules';
 
-  type Deck = { slot: number; name: string; cards: string[] };
-  type Last = { mine: string; theirs: string; value: number; a: number; b: number; won: 'me' | 'opp' | null };
+  type Deck = { slot: number; name: string; cards: string[]; cost?: number };
+  type Last = { mine: string; theirs: string; value: number; a: number; b: number; won: 'me' | 'opp' | null; double?: boolean };
   type FD = {
     id: string; stake: number; status: 'invited' | 'open' | 'won' | 'lost' | 'draw' | 'off'; invited_by_me: boolean;
     opp: { id: string; name: string }; deck: string[] | null; hand: string[] | null; round: number; attack: 'me' | 'opp';
-    turn: 'me' | 'opp' | null; value: number | null; played: string | null; score: [number, number]; boost: boolean;
+    turn: 'me' | 'opp' | null; value: number | null; played: string | null; score: [number, number]; margin?: [number, number]; double?: boolean; can_double?: boolean;
     last: Last | null; created_at: string; moved_at: string;
   };
-  let { decks }: { decks: Deck[] } = $props();
+  let { decks, budget: cap }: { decks: Deck[]; budget?: number } = $props();
 
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
   const DEF: Record<string, SetCardDef> = Object.fromEntries(ALL_CARDS.map((c) => [c.id, c]));
@@ -42,6 +43,8 @@
     turn: ['Du bist nicht am Zug.', 'It is not your turn.'],
     card: ['Diese Karte ist nicht auf der Hand.', 'That card is not in your hand.'],
     value: ['Ungültiger Wert.', 'Invalid value.'],
+    budget: ['Das Deck ist über dem Budget.', 'The deck is over budget.'],
+    double: ['Doppeln ist jetzt nicht erlaubt.', 'Doubling is not allowed now.'],
   };
   async function rpc<T>(fn: string, args?: object): Promise<T | undefined> {
     try {
@@ -65,7 +68,7 @@
   let stakeIn = $state(0);
   let accSlot = $state<Record<string, number>>({});
   let picked = $state<string | null>(null);
-  let trump = $state(false);
+  let dbl = $state(false);
   let reveal = $state<Last | null>(null);
   let width = $state(340);
   onDestroy(() => (alive = false));
@@ -76,8 +79,10 @@
   const outgoing = $derived(list?.filter((x) => x.status === 'invited' && x.invited_by_me) ?? []);
   const running = $derived(list?.filter((x) => x.status === 'open') ?? []);
   const done = $derived(list?.filter((x) => !['invited', 'open'].includes(x.status)) ?? []);
-  const deckSlots = $derived(decks.map((x) => x.slot));
-  const deckName = (n: number) => decks.find((x) => x.slot === n)?.name ?? `Deck ${n}`;
+  const budget = $derived(cap ?? BUDGET);
+  const over = (x: Deck) => deckCost(x.cards) > budget;
+  /** First deck that fits the budget (0 = none): the default for invitations. */
+  const okSlot = $derived(decks.find((x) => !over(x))?.slot ?? 0);
   const maxStake = $derived(Math.min(MAX_STAKE, Math.max(0, Math.floor(wallet.balance))));
 
   /** Take over a fresh list; a new round while a duel is on the table triggers the reveal of its last result. */
@@ -85,7 +90,7 @@
     const old = cur;
     list = l;
     const n = l.find((x) => x.id === curId);
-    if (old && n && n.round > old.round && n.last) { reveal = n.last; picked = null; trump = false; sfx(n.last.won === 'me' ? 'win' : n.last.won === 'opp' ? 'lose' : 'stop'); }
+    if (old && n && n.round > old.round && n.last) { reveal = n.last; picked = null; dbl = false; sfx(n.last.won === 'me' ? 'win' : n.last.won === 'opp' ? 'lose' : 'stop'); }
     if (n && old && old.status === 'open' && n.status !== 'open') syncWallet();
   }
   async function load() {
@@ -95,7 +100,7 @@
   $effect(() => {
     if (!account.user) return;
     load(); loadFriends();
-    if (!inSlot) inSlot = decks[0]?.slot ?? 0;
+    if (!inSlot) inSlot = okSlot;
   });
   onMount(() => {
     const id = setInterval(() => { if (!document.hidden && account.user && list?.some((x) => x.turn === 'opp' && x.status === 'open')) load(); }, 5000);
@@ -118,7 +123,7 @@
     if (r) { inviting = false; say(L('Einladung gesendet.', 'Invitation sent.')); load(); }
   }
   async function accept(x: FD) {
-    const r = await act('fd_accept', { p_id: x.id, p_slot: accSlot[x.id] ?? deckSlots[0] }, true);
+    const r = await act('fd_accept', { p_id: x.id, p_slot: accSlot[x.id] ?? okSlot }, true);
     if (r) { sfx('shuffle'); await load(); open(x.id); }
   }
   async function decline(x: FD) { if (await act('fd_leave', { p_id: x.id }, true)) load(); }
@@ -130,16 +135,16 @@
     if (!confirm(msg)) return;
     if (await act('fd_leave', { p_id: x.id }, true)) { curId = null; load(); }
   }
-  function open(id: string) { curId = id; picked = null; trump = false; reveal = null; }
+  function open(id: string) { curId = id; picked = null; dbl = false; reveal = null; }
   function home() { curId = null; load(); }
 
   async function play(card: string, k: number) {
     if (!cur) return;
     const before = cur;
-    const r = await act('fd_play', { p_id: before.id, p_card: card, p_value: k, p_boost: trump });
+    const r = await act('fd_play', { p_id: before.id, p_card: card, p_value: k, p_double: armed });
     if (!r) return;
     list = list!.map((x) => (x.id === r.id ? r : x));
-    picked = null; trump = false;
+    picked = null; dbl = false;
     if (r.round > before.round && r.last) {
       reveal = r.last; sfx(r.last.won === 'me' ? 'win' : r.last.won === 'opp' ? 'lose' : 'stop');
       if (r.status !== 'open') syncWallet();
@@ -151,7 +156,10 @@
     else { picked = picked === id ? null : id; sfx('card'); }
   }
   const deckDefs = $derived(cur?.deck ? cur.deck.map((id) => DEF[id]) : []);
-  const sum = (id: string, k: number) => total(DEF[id], k, deckDefs, null) + (trump ? TRUMP : 0);
+  const sum = (id: string, k: number) => total(DEF[id], k, deckDefs, null);
+  // I may double as the attacker in round 4 or 5 (the server says so with can_double; until then we guess from the round)
+  const canDouble = $derived(!!cur && cur.turn === 'me' && cur.attack === 'me' && (cur.can_double ?? (cur.round === 4 || cur.round === 5)));
+  const armed = $derived(dbl && canDouble);
   const age = (x: FD) => { const h = Math.floor((Date.now() - Date.parse(x.moved_at)) / 3600000); return h < 1 ? L('gerade eben', 'just now') : h < 48 ? L(`vor ${h} h`, `${h} h ago`) : L(`vor ${Math.floor(h / 24)} T`, `${Math.floor(h / 24)} d ago`); };
 
   const cols = $derived(width < 560 ? 3 : 6);
@@ -164,7 +172,7 @@
 {#snippet pot(n: number)}<span class="ui-badge gold"><CardIcon name="credits" size={14} />{n ? fmt(n) : L('ohne Einsatz', 'no stake')}</span>{/snippet}
 {#snippet picker(get: () => number, set: (n: number) => void)}
   <select value={get()} onchange={(e) => set(Number(e.currentTarget.value))} aria-label={L('Deck wählen', 'Pick deck')}>
-    {#each decks as x (x.slot)}<option value={x.slot}>{x.name}</option>{/each}
+    {#each decks as x (x.slot)}<option value={x.slot} disabled={over(x)}>{x.name} ({deckCost(x.cards)}/{budget}){over(x) ? ` · ${L('über Budget', 'over budget')}` : ''}</option>{/each}
   </select>
 {/snippet}
 
@@ -207,9 +215,9 @@
       {#each incoming as x (x.id)}
         <div class="row">
           <span class="who"><b>{x.opp.name}</b> {@render pot(x.stake)}</span>
-          {#if decks.length}{@render picker(() => accSlot[x.id] ?? deckSlots[0], (n) => (accSlot[x.id] = n))}{/if}
+          {#if decks.length}{@render picker(() => accSlot[x.id] ?? okSlot, (n) => (accSlot[x.id] = n))}{/if}
           <span class="chips">
-            <button class="btn primary sm" disabled={busy || !decks.length} onclick={() => accept(x)}>{L('Annehmen', 'Accept')}</button>
+            <button class="btn primary sm" disabled={busy || !okSlot} onclick={() => accept(x)}>{L('Annehmen', 'Accept')}</button>
             <button class="btn sm" disabled={busy} onclick={() => decline(x)}>{L('Ablehnen', 'Decline')}</button>
           </span>
         </div>
@@ -273,12 +281,13 @@
           <figure class:win={r.won === 'me'} class:lose={r.won === 'opp'}>{@render card(r.mine, big)}<figcaption class="mono">{r.a}</figcaption></figure>
           <figure class="flip" class:win={r.won === 'opp'} class:lose={r.won === 'me'}>{@render card(r.theirs, big)}<figcaption class="mono">{r.b}</figcaption></figure>
         </div>
-        <strong>{r.won === 'me' ? L('Punkt für dich', 'Your point') : r.won === 'opp' ? L(`Punkt für ${d.opp.name}`, `${d.opp.name} scores`) : L('Gleichstand', 'Tie')}</strong>
+        <strong>{r.double ? '×2 · ' : ''}{r.won === 'me' ? L('Punkt für dich', 'Your point') : r.won === 'opp' ? L(`Punkt für ${d.opp.name}`, `${d.opp.name} scores`) : L('Gleichstand', 'Tie')}</strong>
         <button class="btn primary go" onclick={() => (reveal = null)}>{d.status === 'open' ? L('Weiter', 'Next') : L('Ergebnis', 'Result')}</button>
       </div>
     {:else if d.status !== 'open'}
       <div class="table result">
         <h2>{d.status === 'won' ? L('Gewonnen!', 'You win!') : d.status === 'lost' ? L('Nicht gewonnen', 'Not this time') : d.status === 'draw' ? L('Unentschieden', 'Draw') : L('Abgesagt', 'Called off')}</h2>
+        {#if d.score[0] === d.score[1] && d.margin && d.status !== 'off'}<small class="muted">{d.margin[0] === d.margin[1] ? L('Gleichstand auch im Vorsprung: Einsätze zurück.', 'Level on lead too: stakes back.') : L(`Punkte gleich, entschieden nach Vorsprung ${d.margin[0]}:${d.margin[1]}.`, `Points level, decided by lead ${d.margin[0]}:${d.margin[1]}.`)}</small>{/if}
         <small class="muted">{d.status === 'won' ? L(`Du bekommst ${fmt(2 * d.stake)} Credits.`, `You get ${fmt(2 * d.stake)} credits.`) : d.status === 'draw' ? L('Jeder bekommt seinen Einsatz zurück.', 'Everyone gets their stake back.') : d.status === 'lost' ? L(`${d.opp.name} bekommt beide Einsätze.`, `${d.opp.name} takes both stakes.`) : ''}</small>
         <button class="btn" onclick={home}>{L('Zur Übersicht', 'To overview')}</button>
       </div>
@@ -310,7 +319,9 @@
         {/if}
       </div>
       <div class="chips">
-        <button class="ui-badge trump" class:sel={trump} aria-pressed={trump} disabled={!d.boost || d.turn !== 'me'} onclick={() => (trump = !trump)}><CardIcon name="spark" size={14} />{d.boost ? `${L('Trumpf', 'Trump')} +${TRUMP}` : L('Trumpf verbraucht', 'Trump used')}</button>
+        <button class="ui-badge trump" class:sel={armed} aria-pressed={armed} disabled={!canDouble} onclick={() => (dbl = !dbl)} title={L('Nur in Runde 4 und 5, wenn du angreifst, einmal pro Duell', 'Only in round 4 and 5 when you attack, once per duel')}><CardIcon name="spark" size={14} />{armed ? L('Doppel ×2 gesetzt', 'Double ×2 set') : canDouble ? L('Doppel ×2', 'Double ×2') : L('Doppel nicht jetzt', 'Double not now')}</button>
+        {#if d.double}<span class="ui-badge warn">×2 {L('diese Runde', 'this round')}</span>{/if}
+        {#if d.margin}<span class="ui-badge neutral mono">{L('Vorsprung', 'Lead')} {d.margin[0]}:{d.margin[1]}</span>{/if}
       </div>
       <div class="grid hand" style="--cols:{cols}">
         {#each d.hand ?? [] as id (id)}

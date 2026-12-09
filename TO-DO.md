@@ -28,5 +28,7 @@ Offene Punkte, die noch nicht umgesetzt sind. Nach jedem Auftrag werden sie als 
 
 - Angemeldet prüfen (v3.41.0): Wonder Pick (6 Angebote, Spitzen-Angebot kostet 4, Quelle Freund/Spieler), Kiste öffnen bis zur Walze mit fliegendem Schlüssel, Erfolgskarten-Hinweis mit Erfolgsname.
 
-- Duell 2.0 (`docs/konzept-duell-2.md`): Budget, Doppel-Marke, Topf, Ablauf, Tutorial – wartet auf Economist-Zahlen und Entscheid.
 - Danach: Spezial-Erfolge Casino/Party serverseitig begründen.
+
+- Spieler-Turniere (8 echte Spieler, Bracket wie das Bot-Turnier, freie Plätze mit Bots) als nächste Duell-Phase.
+- Duell 2.0 angemeldet prüfen: Deck bauen, Kampagne mit Doppel, Turnier bis zum Ende, Platz 5 kaufen; Turnier-Preise ggf. vom Economist nachrechnen lassen.

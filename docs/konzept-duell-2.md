@@ -44,3 +44,12 @@ Die Fähigkeiten sind der grösste Umbau. Machbar ist auch nur 1 und 2 zuerst.
 2. Migration 045: Budget, Doppel statt Trumpf, Topf, 10 Minuten Erschöpfung, mit SQL-Tests. Kampagne und Freundes-Duell bekommen dieselben Regeln.
 3. UI: Deck-Editor mit Budget, Aufdeck-Animation, Anzeige, Tutorial, Guide.
 4. Optional: Gruppen-Fähigkeiten als eigene Phase.
+
+## Ergebnis der Simulation (Economist, 2026-12-09)
+- **Heute:** Die Stärke entscheidet fast alles. Bei mittlerem Stärke-Abstand gewinnt die stärkere Seite zu 91 %, ein Top-Gold-Deck gegen ein Durchschnittsdeck zu 100 %. Etwa 9 % der Duelle enden 3:3, bei ausgeglichenen Decks 18 bis 22 %. Das ist der grösste Spannungskiller.
+- **Budget 18** (Common 1, Uncommon 2, Holo 3, Full-Art 4, Gold 5, Exklusivkarten 5): Höchstens 3 Gold plus 3 Common, und dieses Deck ist nur Mittelfeld. Das beste 18er-Deck schlägt ein Top-6 aus 60 Packs nur noch zu 60 %. Ab etwa 20 Packs bindet das Budget fast jeden.
+- **Doppel-Marke nur in Runde 4 und 5** (je Seite einmal, Runde 6 nie): Die stärkere Seite gewinnt so oft wie bisher, es gibt 3 bis 4 Punkte weniger Gleichstände, und Wenden nach Runde 4 verdoppeln sich (5 % → 11 %).
+- **Topf streichen:** Er bringt mehr Gleichstände.
+- **Gleichstand 3:3:** Es gewinnt, wer die grössere Summe der Wertvorsprünge seiner gewonnenen Runden hat (noch nicht simuliert).
+- **Kampagne:** Die Bots 10 bis 12 bekommen Decks mit Kosten 18, edge 3 bzw. 5. Der Bot doppelt in Runde 4 ab Wert 70. Die Stufen bleiben lösbar und werden steigend schwer (Stufe 12 mit 50 Packs etwa 28 %, mit 120 Packs etwa 57 %).
+- **Erschöpfung 10 Minuten:** unbedenklich, weil die Belohnung nur beim ersten Sieg kommt.
