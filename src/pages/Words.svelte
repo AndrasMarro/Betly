@@ -6,6 +6,7 @@
   import HowTo from '../components/HowTo.svelte';
   import BetInput from '../components/BetInput.svelte';
   import { LEN, BOARDS, GUESSES, DAILY_COINS, judge, lists, dailyWord, dayNo, hardRule, multFor, type Lang, type Lists, type Mark } from '../games/words';
+  import { reportFeat } from '../lib/achievements.svelte';
   import { wallet, settle, stake as takeStake, fmt, settings, skillRoom } from '../lib/state.svelte';
   import { sfx } from '../lib/sfx';
   import RankBadge from '../components/RankBadge.svelte';
@@ -134,6 +135,7 @@
     else {
       const coins = all && staked ? Math.round(staked * multFor(n, maxRows - rows.length) * 100) / 100 : 0;
       if (staked) settle(coins, coins, true);
+      if (coins && n === 8) reportFeat('words-feat-octo', { s: staked, b: coins, w: answers, g: rows });
       staked = 0;
       result = { coins, text: all ? L(`Geschafft in ${rows.length} Versuchen`, `Solved in ${rows.length} guesses`) : L('Keine Versuche mehr', 'Out of guesses') };
       if (!silent) sfx(all ? (coins > 0 ? 'win' : 'cash') : 'lose');

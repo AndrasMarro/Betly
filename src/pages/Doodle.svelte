@@ -16,6 +16,7 @@
     type Mode, type Lang, type Kind, type Entry, type Drawing,
   } from '../games/doodle';
   import { sidePots, ranks } from '../games/pot';
+  import { reportFeat } from '../lib/achievements.svelte';
   import { wallet, settle, stake as takeStake, fmt, settings } from '../lib/state.svelte';
   import { sfx } from '../lib/sfx';
 
@@ -242,6 +243,7 @@
       settledGame = share.game;
       const back = share.payouts[room.myId] ?? 0, me = share.players.find((p) => p.id === room.myId);
       settle(back, back);
+      if (me && me.stake > 0 && back > me.stake) reportFeat('doodle-feat-artist', { s: me.stake });
       sfx(back > (me?.stake ?? 0) ? 'big' : 'lose');
     }
   }

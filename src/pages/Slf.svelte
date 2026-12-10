@@ -13,6 +13,7 @@
   import { Room } from '../lib/net.svelte';
   import { CLASSIC, POINTS, defaultCats, letters, fits, norm, scoreRound, isRejected, botAnswers, looksFake, type Cat, type Lang, type BotSkill, type Points } from '../games/slf';
   import { sidePots, ranks } from '../games/pot';
+  import { reportFeat } from '../lib/achievements.svelte';
   import { wallet, settle, stake as takeStake, fmt, settings } from '../lib/state.svelte';
   import { sfx } from '../lib/sfx';
   import FullscreenButton, { fs } from '../components/FullscreenButton.svelte';
@@ -226,6 +227,17 @@
       sfx(back > (meP?.stake ?? 0) ? 'big' : back > 0 ? 'cash' : 'lose');
     }
   }
+
+  // special achievement: I called stop and every one of my answers counted
+  let perfect = '';
+  $effect(() => {
+    if (share.phase !== 'scores' || share.stopBy !== room.myId) return;
+    const key = share.game + '.' + share.round, pts = share.pts[room.myId] ?? [], list = share.answers[room.myId] ?? [];
+    if (perfect === key || list.length < 3 || pts.length !== list.length || !pts.every((x) => x > 0)) return;
+    perfect = key;
+    const details = { l: share.letter, a: list.map(norm) };
+    untrack(() => reportFeat('slf-feat-perfect', details));
+  });
 
   // ---------- the drawn letter: it scrambles, then lands ----------
   let shown = $state('?');

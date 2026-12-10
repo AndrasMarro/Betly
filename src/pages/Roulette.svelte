@@ -8,6 +8,7 @@
   import RoomBar from '../components/RoomBar.svelte';
   import { WHEEL, OUTSIDE, color, spotAt, betOf, payout, numAt, type Bet } from '../games/roulette';
   import { Room } from '../lib/net.svelte';
+  import { reportFeat } from '../lib/achievements.svelte';
   import { settings, wallet, settle, stake as takeStake, fmt } from '../lib/state.svelte';
   import { chipOf, short } from '../lib/chips';
   import { sfx, rolling } from '../lib/sfx';
@@ -135,7 +136,7 @@
     const s = lastBets.reduce((a, b) => a + b.amt, 0);
     if (!lastBets.length || !can(s - stake) || share.phase !== 'bet') return;
     snapshot();
-    bets = structuredClone(lastBets);
+    bets = $state.snapshot(lastBets);
     sfx('chip');
   }
   function double() {
@@ -300,7 +301,9 @@
     const back = mine.reduce((s, b) => s + payout(b, result, partage), 0);
     myNet = mine.length ? back - stake : null;
     if (mine.length) {
+      const put = stake;
       settle(back, back);
+      if (result === 0 && mine.some((b) => b.nums.includes(0))) reportFeat('roulette-feat-zero', { s: put, b: back, half: partage, z: mine.map((b) => [b.nums, b.amt]) });
       lastBets = mine;
       lastWin = back;
       sfx(back >= stake * 10 && back > 0 ? 'big' : back > 0 ? 'win' : 'lose');

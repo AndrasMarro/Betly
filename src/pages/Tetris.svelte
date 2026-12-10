@@ -22,6 +22,7 @@
   import { Room } from '../lib/net.svelte';
   import * as T from '../games/tetris';
   import { board as drawBoard, block, well, preview } from '../games/tetrisDraw';
+  import { reportFeat } from '../lib/achievements.svelte';
   import { settle, fmt, settings, skillRoom } from '../lib/state.svelte';
   import { sfx } from '../lib/sfx';
   import RankBadge from '../components/RankBadge.svelte';
@@ -212,6 +213,7 @@
     const won = share.winner === room.myId, bonus = won ? 50 * Math.max(1, share.players.length - 1) : 0;
     best = Math.max(best, ui.score);
     payCoins(bonus);
+    if (won) reportFeat('tetris-feat-versus', { n: share.players.length });
     sfx(won ? 'big' : 'stop');
   }
   function stopGame() { clearTimeout(countTimer); g = null; phase = 'idle'; }

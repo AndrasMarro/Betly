@@ -15,7 +15,7 @@ Offene Punkte, die noch nicht umgesetzt sind. Nach jedem Auftrag werden sie als 
 - [ ] **[extern ok, Plan zuerst]** Bank mit Zinsen (Spielgeld anlegen, Zins pro Tag, Obergrenze gegen Ausnutzen) und Börse mit Anleihen/Aktien in Betly – vorher Konzept in `docs/` und Ökonomie-Rechnung (economist), dann Migration + UI.
 - [ ] **[Andras]** Neue Kartensets (Serie 3 …): Motive, Raritäten, Packs; erstellt Andras selbst.
 - [ ] **[Andras]** Die 6 Replay-Spezial-Erfolge testen, Migration 032 ist ausgeführt (Crossy 15 Münzen, 2048 1024/2048, Tetris Vierer-Reihe, Tanks Boss & 100 Abschüsse).
-- [ ] **[extern ok, Migration: Andras]** Übrige Casino-/Party-Feats (Roulette 0, Blackjack 21er/Double/Charlie, Hold'em Monster, Jass Stöck/Match, Durak Clean/Lawine, Wortjagd Octo, Schiffe, SLF, Kritzelpost, Tetris Versus) serverseitig begründen (brauchen eigene Server-Runden/Seed-Replays oder Room-Logs statt Client-State; bleiben solange über `032` deaktiviert).
+- [ ] **[Andras]** v3.49.0 angemeldet ansehen: Spezial-Erfolge im Casino und in Party-Spielen (Meldung nach der Runde, Abholen unter «Erfolge»), auch einmal als Gast in einem Raum (Jass, Durak). Im Browser noch nicht gesehen: Blackjack mit 5 Karten, Hold'em, Wortjagd, Schiffe, Stadt Land Fluss, Kritzelpost, Tetris.
 - [ ] **[Andras]** Nach Einspielen von Migration 029 im Browser testen: Wortjagd-Erfolg (Tageswort), neue Spezial-Erfolge (`feat`/`multi`/`highwin`/`highstake`), freischaltbare Nametags im Shop anlegen, `CardZoom`-Top-Layer über Konto/Showcase und das Schliessen-X.
 - [ ] **[Andras]** Überarbeitete Besitz-/Neu-Abzeichen (Black Market ohne Check, Showroom ohne Marker, dezentes `Neu`), Trade-Log (`Verlauf`-Tab, Kartenklick, Profilklick, Hover-`#Code` kopieren, direkter Freund-Tausch-Link) sowie den `Leertaste`-Hinweis im Pack-Öffnen prüfen.
 - [ ] **[Andras]** Zerlegen-Übersicht im Album einmal echt durchlaufen lassen (Fortschritt, Splitter, Sammlung danach; nur mit Testdaten geprüft).
@@ -28,7 +28,6 @@ Offene Punkte, die noch nicht umgesetzt sind. Nach jedem Auftrag werden sie als 
 
 - Angemeldet prüfen (v3.41.0): Wonder Pick (6 Angebote, Spitzen-Angebot kostet 4, Quelle Freund/Spieler), Kiste öffnen bis zur Walze mit fliegendem Schlüssel, Erfolgskarten-Hinweis mit Erfolgsname.
 
-- Danach: Spezial-Erfolge Casino/Party serverseitig begründen.
 
 - v3.47.0 angemeldet prüfen: Tagesaufgaben und Bonus abholen, neue Kartenrücken kaufen, Tausch-Suchleiste, Duell-Ende. Schwierigkeit beobachten: simuliert mit 50 Packs gewinnt man Stufe 11 zu 58–71 %, Stufe 12 zu 15–61 % (je nach Spielweise), das Tagesturnier zu 18–36 %.
 - Duell 2.0 angemeldet prüfen: Deck bauen, Kampagne mit Doppel, Turnier bis zum Ende, Platz 5 kaufen.

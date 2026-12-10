@@ -11,6 +11,7 @@
   import * as D from '../games/durak';
   import type { Card, Durak, Action, Opts } from '../games/durak';
   import { Room } from '../lib/net.svelte';
+  import { reportFeat } from '../lib/achievements.svelte';
   import { settings, wallet, stake, settle, fmt } from '../lib/state.svelte';
   import { pickDeck, DURAK } from '../lib/decks';
   import { tr, type DLang, type TKey } from '../lib/durakText';
@@ -109,7 +110,7 @@
   // ---------- running the game (host / solo) ----------
   function start() {
     if (isGuest || bet > wallet.balance || bet < 1) return;
-    stake(bet); staked = bet;
+    stake(bet); staked = bet; took = false;
     match++;
     g = D.newGame(players, $state.snapshot(opts), lastLoser);
     bubbles = Array(6).fill('');
@@ -119,6 +120,7 @@
   function guestStart() {
     staked = bet > 0 && bet <= wallet.balance ? bet : 0;
     if (staked) stake(staked);
+    took = false;
   }
   function doAct(p: number, a: Action) {
     if (!g) return false;
@@ -132,10 +134,24 @@
     if (g.phase === 'over') { lastLoser = g.loser; finish(); }
     return true;
   }
+  // special achievements: did I pick up in this match, and did a bout with my cards make somebody else take six or more?
+  let took = false, myBout = false, dumped = '';
+  $effect(() => {
+    if (!g) return;
+    const { taker, taking, defender, lastTake, table } = $state.snapshot(g);
+    untrack(() => {
+      if (taker === me || (taking && defender === me)) took = true;
+      if (table.length) { myBout = defender !== me && table.some((x) => x.ab === me); return; }
+      const key = lastTake.map((c) => `${c.s}.${c.r}`).join();
+      if (taker >= 0 && taker !== me && myBout && staked && lastTake.length >= 6 && key !== dumped) { dumped = key; reportFeat('durak-feat-dump', { c: lastTake.map((c) => [c.s, c.r]) }); }
+      myBout = false;
+    });
+  });
   function finish() {
     if (!g || !staked) return;
     const won = g.loser === -1 ? staked : g.loser === me ? 0 : Math.round(staked * D.payout(g.n) * 100) / 100;
     settle(won, won); // the stake already left the wallet at the start
+    if (won > staked && !took) reportFeat('durak-feat-clean', { s: staked, n: g.n });
     sfx(g.loser === me ? 'lose' : 'big');
     staked = 0;
   }

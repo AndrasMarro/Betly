@@ -3211,4 +3211,131 @@ async function best(db: PGlite, uid: string, score: number) {
   }
 }
 
+// ---------- 055 casino and party feats: tied to the booked round ----------
+{
+  const BJ = await import('../src/games/blackjack.ts'), R = await import('../src/games/roulette.ts'), J = await import('../src/games/jass.ts');
+  const { multFor } = await import('../src/games/words.ts'); const D = await import('../src/games/durak.ts');
+  const db = await fresh(true);
+  await db.exec(readFileSync(new URL('055_booked_feats.sql', dir), 'utf8')); // repeat safe
+  const mk = async () => { const u = await user(db); await db.query(`update public.wallets set balance = 100000 where user_id = $1`, [u]); return u; };
+  const call = (uid: string | null, sql: string, args: unknown[] = []) => as(db, uid, () => db.query<Record<string, any>>(sql, args));
+  const feat = async (u: string, id: string, p: unknown) => (await call(u, `select public.report_feat($1, $2) r`, [id, JSON.stringify(p)])).rows[0].r as boolean;
+  const bet = (u: string, g: string, x: number) => call(u, `select public.bet($1, $2)`, [g, x]);
+  const pay = (u: string, g: string, x: number) => call(u, `select * from public.pay($1, $2)`, [g, x]);
+  const age = (u: string, min: number) => db.query(`update public.ledger set created_at = created_at - make_interval(mins => $2) where user_id = $1`, [u, min]);
+
+  // rights: no guests without login, helpers and record_feat stay locked
+  await assert.rejects(call(null, `select public.report_feat('roulette-feat-zero', '{}')`), /permission denied/);
+  const a = await mk();
+  await assert.rejects(call(a, `select public.feat_paid($1, 'roulette', 1)`, [a]), /permission denied/);
+  await assert.rejects(call(a, `select public.record_feat('roulette-feat-zero')`), /permission denied/);
+
+  // roulette: only with a booked round that fits stake and payout; garbage is refused, not an error
+  const bets = [{ nums: [0], amt: 10 }, { nums: [0, 2, 3], amt: 30 }, { nums: R.OUTSIDE.red, amt: 40 }];
+  const back = bets.reduce((x, y) => x + R.payout(y, 0, true), 0);
+  const zero = { s: 80, b: back, half: true, z: bets.map((x) => [x.nums, x.amt]) };
+  assert.equal(await feat(a, 'roulette-feat-zero', zero), false); // nothing booked
+  await bet(a, 'roulette', 80);
+  assert.equal(await feat(a, 'roulette-feat-zero', zero), false); // not paid yet
+  await pay(a, 'roulette', back);
+  for (const bad of [null, [], {}, { ...zero, s: 'x' }, { ...zero, s: 79 }, { ...zero, b: back + 1 }, { ...zero, half: false }, { ...zero, z: [[[0, 7], 80]] }, { ...zero, z: [[R.OUTSIDE.red, 80]] }]) assert.equal(await feat(a, 'roulette-feat-zero', bad), false, JSON.stringify(bad));
+  await age(a, 6); assert.equal(await feat(a, 'roulette-feat-zero', zero), false); // too old
+  await bet(a, 'roulette', 5); await bet(a, 'roulette', 80); await pay(a, 'roulette', back); // a lost round before does not matter
+  assert.equal(await feat(a, 'roulette-feat-zero', zero), true);
+  assert.equal(await feat(a, 'roulette-feat-zero', {}), true); // already unlocked
+  assert.equal(await feat(await mk(), 'roulette-feat-zero', zero), false); // someone else's round
+  // claimable exactly once
+  await call(a, `select public.claim_achievement('roulette-feat-zero')`);
+  await assert.rejects(call(a, `select public.claim_achievement('roulette-feat-zero')`), /claimed/);
+
+  // blackjack: the server settles the hands like the game does (the game itself computes stake and payout here)
+  const c = (...r: number[]) => r.map((x, i) => ({ r: x, s: i % 4 }));
+  const bj = async (u: string, hands: object[], dealer: number[], ins = 0) => {
+    const st = BJ.newTable(); Object.assign(st.seats[0], { owner: 'me', hands, ins }); st.dealer = c(...dealer); st.phase = 'dealer';
+    BJ.settle(st);
+    const seat = st.seats[0], s = seat.hands.reduce((x, h) => x + h.bet, 0) + ins, b = seat.net + s;
+    await bet(u, 'blackjack', s); if (b) await pay(u, 'blackjack', b);
+    return { s, b, bj: 1.5, ins, dealer, h: seat.hands.map((h) => ({ c: h.cards.map((y) => y.r), bet: h.bet, d: !!h.doubled, sp: !!h.split, su: !!h.surrendered })) };
+  };
+  let p: any = await bj(a, [{ cards: c(1, 13), bet: 10 }], [10, 9], 5);
+  assert.equal(await feat(a, 'blackjack-feat-double', p), false);
+  assert.equal(await feat(a, 'blackjack-feat-natural', { ...p, dealer: [1, 13] }), false);
+  assert.equal(await feat(a, 'blackjack-feat-natural', p), true);
+  p = await bj(a, [{ cards: c(1, 13), bet: 10, split: true }, { cards: c(5, 6, 10), bet: 20, doubled: true }, { cards: c(10, 8, 9), bet: 10 }], [10, 6, 4]);
+  assert.equal(await feat(a, 'blackjack-feat-charlie', p), false);
+  assert.equal(await feat(a, 'blackjack-feat-double', p), true);
+  p = await bj(a, [{ cards: c(2, 3, 2, 4, 6), bet: 10 }], [10, 7]); // push with five cards
+  assert.equal(await feat(a, 'blackjack-feat-charlie', p), true);
+
+  // hold'em: needs a seat that was paid for, and the hand must be one
+  const quads = [[1, 0], [1, 1], [1, 2], [1, 3], [9, 0]], steel = [[1, 2], [10, 2], [11, 2], [12, 2], [13, 2], [4, 0], [4, 1]];
+  assert.equal(await feat(a, 'holdem-feat-monster', { c: quads }), false);
+  await bet(a, 'holdem', 1000);
+  for (const bad of [[[1, 0], [1, 0], [1, 2], [1, 3], [9, 0]], [[1, 0], [1, 1], [1, 2], [9, 3], [9, 0]], [[1, 0], [10, 2], [11, 2], [12, 2], [13, 2]], [[12, 2], [13, 2], [1, 2], [2, 2], [3, 2]]]) assert.equal(await feat(a, 'holdem-feat-monster', { c: bad }), false);
+  const h2 = await mk(); await bet(h2, 'holdem', 1000);
+  assert.equal(await feat(a, 'holdem-feat-monster', { c: quads }), true);
+  assert.equal(await feat(h2, 'holdem-feat-monster', { c: steel }), true);
+
+  // jass: own Stöck, and a clean sweep replayed trick by trick
+  const hand = [...[6, 7, 8, 9, 10, 11, 12, 13, 14].map((r) => [1, r])];
+  assert.equal(await feat(a, 'jass-feat-stoeck', { m: 1, h: hand }), false);
+  await bet(a, 'jass', 50);
+  assert.equal(await feat(a, 'jass-feat-stoeck', { m: 2, h: hand }), false);
+  assert.equal(await feat(a, 'jass-feat-stoeck', { m: 1, h: hand }), true);
+  const mk4 = (m: 0 | 'obe') => { // seat 0 holds suit 0, the others follow nothing: every trick goes to seat 0
+    const t = [];
+    for (let k = 0; k < 9; k++) {
+      const plays = [0, 1, 2, 3].map((q) => ({ p: q, c: { s: q, r: 14 - k } }));
+      assert.equal(J.trickWinner(plays, m), 0);
+      t.push(plays.map((x) => [x.p, x.c.s, x.c.r]));
+    }
+    return t;
+  };
+  const t = mk4('obe');
+  assert.equal(await feat(a, 'jass-feat-match', { m: 4, t }), false); // seat missing
+  assert.equal(await feat(a, 'jass-feat-match', { m: 4, me: 1, t }), false); // other team
+  assert.equal(await feat(a, 'jass-feat-match', { m: 1, me: 0, t }), false); // seat 1 would trump
+  assert.equal(await feat(a, 'jass-feat-match', { m: 4, me: 0, t: [...t.slice(0, 8), t[0]] }), false); // a card twice
+  assert.equal(await feat(a, 'jass-feat-match', { m: 4, me: 0, t }), true);
+
+  // durak: paid like a win at this table; a pick-up of six needs a running game
+  const six = [[0, 6], [1, 6], [2, 6], [3, 6], [0, 7], [1, 7]];
+  assert.equal(await feat(a, 'durak-feat-dump', { c: six }), false);
+  await bet(a, 'durak', 100);
+  assert.equal(await feat(a, 'durak-feat-dump', { c: six.slice(1) }), false);
+  assert.equal(await feat(a, 'durak-feat-dump', { c: six }), true);
+  await pay(a, 'durak', 100); assert.equal(await feat(a, 'durak-feat-clean', { s: 100, n: 4 }), false); // a draw
+  await bet(a, 'durak', 100); await pay(a, 'durak', Math.round(100 * D.payout(4) * 100) / 100);
+  assert.equal(await feat(a, 'durak-feat-clean', { s: 100, n: 6 }), false);
+  assert.equal(await feat(a, 'durak-feat-clean', { s: 100, n: 4 }), true);
+
+  // words: eight words, all among the guesses, the payout of that many guesses
+  const w = ['apfel', 'birne', 'katze', 'stuhl', 'tisch', 'lampe', 'regen', 'sonne'], g = [...w.slice(1), 'kraft', 'apfel'];
+  const back8 = Math.round(50 * multFor(8, 13 - g.length) * 100) / 100;
+  await bet(a, 'words', 50); await pay(a, 'words', back8);
+  assert.equal(await feat(a, 'words-feat-octo', { s: 50, b: back8, w, g: g.slice(0, 8) }), false);
+  assert.equal(await feat(a, 'words-feat-octo', { s: 50, b: back8, w, g }), true);
+
+  // party pots: a profit, not just the stake back
+  for (const [id, gm, x] of [['ships-feat-flawless', 'ships', { lost: 1 }], ['doodle-feat-artist', 'doodle', {}]] as const) {
+    await bet(a, gm, 20); await pay(a, gm, 20); assert.equal(await feat(a, id, { s: 20, ...x }), false);
+    await bet(a, gm, 20); await pay(a, gm, 40);
+    if (gm === 'ships') assert.equal(await feat(a, id, { s: 20, lost: 2 }), false);
+    assert.equal(await feat(a, id, { s: 20, ...x }), true);
+  }
+  const slf = { l: 'B', a: ['berlin', 'belgien', 'birke'] };
+  assert.equal(await feat(a, 'slf-feat-perfect', slf), false);
+  await bet(a, 'slf', 10);
+  assert.equal(await feat(a, 'slf-feat-perfect', { l: 'B', a: ['berlin', '', 'birke'] }), false);
+  assert.equal(await feat(a, 'slf-feat-perfect', { l: 'B', a: ['berlin', 'ungarn', 'birke'] }), false);
+  assert.equal(await feat(a, 'slf-feat-perfect', slf), true);
+  await pay(a, 'tetris', 40); assert.equal(await feat(a, 'tetris-feat-versus', { n: 2 }), false);
+  await pay(a, 'tetris', 110); assert.equal(await feat(a, 'tetris-feat-versus', { n: 4 }), false);
+  assert.equal(await feat(a, 'tetris-feat-versus', { n: 3 }), true);
+
+  // replay-checked feats can not be reported this way
+  assert.equal(await feat(a, 'tetris-feat-quad', { n: 4 }), false);
+  assert.equal((await db.query(`select 1 from public.achievement_feats where user_id = $1`, [a])).rows.length, 14);
+}
+
 console.log('sql checks passed');

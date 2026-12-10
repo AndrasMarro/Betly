@@ -14,6 +14,7 @@
     SEATS, type Table, type Move,
   } from '../games/poker';
   import { Room } from '../lib/net.svelte';
+  import { reportFeat } from '../lib/achievements.svelte';
   import { settings, wallet, stake, credit, fmt } from '../lib/state.svelte';
   import { chipOf, short } from '../lib/chips';
   import { sfx } from '../lib/sfx';
@@ -297,7 +298,7 @@
   });
 
   // ---------- sounds from table changes (works for host and guests) ----------
-  let seenLog = 0, seenBoard = 0, seenHand = 0;
+  let seenLog = 0, seenBoard = 0, seenHand = 0, wonHand = -1;
   $effect(() => {
     const hand = view.hand, log = view.log.length, board = view.board.length, street = view.street;
     untrack(() => {
@@ -310,6 +311,7 @@
       if (board > seenBoard) { seenBoard = board; sfx('card'); }
       if (street === 'showdown' && view.winners.some((w) => w.seat === myIndex)) {
         sfx('win');
+        if (mine && myHand && ['quads', 'straightFlush', 'royal'].includes(myHand.cat) && wonHand !== hand) { wonHand = hand; reportFeat('holdem-feat-monster', { c: [...mine.cards, ...view.board].map((c) => [c.r, c.s]) }); }
       }
     });
   });

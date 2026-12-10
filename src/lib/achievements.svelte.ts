@@ -1,5 +1,5 @@
 import { sb, account } from './account.svelte';
-import { settings, syncWallet } from './state.svelte';
+import { settings, syncWallet, afterBooked } from './state.svelte';
 import { loadCollection } from './cards.svelte';
 import { supplies, loadSupplies } from './market.svelte';
 import { loadShop, itemName } from './shop.svelte';
@@ -47,6 +47,22 @@ export async function loadAchievements(force = false) {
   return run;
 }
 
+/** Reports a special achievement with the details of the round just played. The server checks them against the booked round (migration 055). */
+export function reportFeat(id: string, p: object) {
+  const uid = account.user?.id;
+  if (!uid) return;
+  const details = JSON.parse(JSON.stringify(p)); // as it is now, the round moves on
+  afterBooked(async () => {
+    if (achievements.uid !== uid || !achievements.loaded || achievements.failed) await loadAchievements();
+    const a = achievements.list.find((x) => x.id === id);
+    if (!a || a.done || account.user?.id !== uid) return;
+    const { data, error } = await (await sb()).rpc('report_feat', { p_id: id, p: details });
+    if (error || data !== true) return;
+    say(L(`Spezial-Erfolg geschafft: ${a.name_de}. Belohnung unter «Erfolge» abholen.`, `Special achievement done: ${a.name_en}. Collect the reward under "Achievements".`));
+    await loadAchievements(true);
+  });
+}
+
 /** Collects the reward. Returns an error text or null. */
 export async function claimAchievement(id: string): Promise<string | null> {
   try {
@@ -83,19 +99,19 @@ const FEAT_TEXT: Record<string, [string, string]> = {
   'roulette-feat-zero': ['Eine Runde mit Einsatz auf Grün (0) gewinnen', 'Win a round with a bet on Green (0)'],
   'blackjack-feat-natural': ['Einen natürlichen Blackjack (21 beim Austeilen) treffen', 'Hit a Natural Blackjack on the deal'],
   'blackjack-feat-double': ['Eine verdoppelte Hand gewinnen', 'Win a Doubled Down hand'],
-  'blackjack-feat-charlie': ['21 oder ohne Überkaufen mit 5 Karten stehen', 'Reach 21 or stand with 5 cards without busting'],
+  'blackjack-feat-charlie': ['Mit mindestens 5 Karten gewinnen oder gleichziehen', 'Win or push with 5 or more cards'],
   'holdem-feat-monster': ['Mit Vierling, Straight Flush oder Royal Flush gewinnen', 'Win a showdown with Four of a Kind, Straight Flush or Royal Flush'],
-  'jass-feat-stoeck': ['Stöck (König & Ober/Dame Trumpf) ansagen', 'Score Stöck (Trump King & Queen)'],
+  'jass-feat-stoeck': ['Stöck (König und Ober/Dame vom Trumpf) selbst ansagen', 'Call Stöck yourself (King and Queen of trump)'],
   'jass-feat-match': ['Alle 9 Stiche in einer Runde holen (Match)', 'Win all 9 tricks in one round (Match)'],
   'durak-feat-clean': ['Eine Partie gewinnen, ohne jemals Karten aufzunehmen', 'Win a match without ever picking up cards'],
-  'durak-feat-dump': ['Dem Gegner mindestens 6 Karten in einem Zug aufdrücken', 'Force an opponent to pick up 6+ cards in one turn'],
+  'durak-feat-dump': ['Einen Gegner mit deinem Angriff mindestens 6 Karten aufnehmen lassen', 'Make an opponent pick up 6+ cards with your attack'],
   'crossy-feat-highway': ['In einem Lauf 15 Münzen sammeln', 'Collect 15 coins in one run'],
   'g2048-feat-1024': ['Die 1024-Kachel erreichen', 'Reach the 1024 tile'],
   'g2048-feat-2048': ['Die 2048-Kachel erreichen', 'Reach the 2048 tile'],
-  'words-feat-octo': ['Eine Arcade-Runde mit 8 Wörtern lösen', 'Solve an 8-word Arcade round'],
-  'ships-feat-flawless': ['Gewinnen und höchstens 1 Schiff verlieren', 'Win a match losing at most 1 ship'],
-  'slf-feat-perfect': ['Alle Kategorien füllen und zuerst auf Stopp drücken', 'Fill every category and hit Stop first'],
-  'doodle-feat-artist': ['Eine Runde Kritzelpost mit voller Punktzahl oder Blitz-Tipp holen', 'Win a round or guess correctly in under 5 s'],
+  'words-feat-octo': ['Eine Arcade-Runde mit 8 Wörtern und Einsatz lösen', 'Solve an 8-word Arcade round with a stake'],
+  'ships-feat-flawless': ['Mit Einsatz gewinnen und höchstens 1 Schiff verlieren', 'Win a match with a stake, losing at most 1 ship'],
+  'slf-feat-perfect': ['Mit Einsatz alle Kategorien passend füllen und zuerst Stopp drücken', 'With a stake, fill every category correctly and hit Stop first'],
+  'doodle-feat-artist': ['Eine Partie Kritzelpost mit Gewinn beenden', 'Finish a game with a profit'],
   'tanks-feat-boss': ['Einen Boss-Panzer besiegen', 'Defeat a Boss tank'],
   'tanks-feat-kills': ['Insgesamt 100 gegnerische Panzer zerstören', 'Destroy 100 enemy tanks total'],
   'tetris-feat-quad': ['4 Reihen auf einmal abräumen (Tetris)', 'Clear 4 lines at once (Tetris)'],

@@ -15,6 +15,7 @@
   import { advise } from '../games/strategy';
   import { newShoe } from '../lib/cards';
   import { Room } from '../lib/net.svelte';
+  import { reportFeat } from '../lib/achievements.svelte';
   import { settings, wallet, settle, stake, risk, fmt } from '../lib/state.svelte';
   import { chipOf, short } from '../lib/chips';
   import { sfx } from '../lib/sfx';
@@ -252,6 +253,12 @@
       const back = Math.max(0, Math.round((net + taken) * 100) / 100); // all that comes back, insurance included
       const won = seats.reduce((a, s) => a + s.hands.reduce((x, h) => x + (h.payout ?? 0), 0), 0); // as before: hands only
       settle(back, won);
+      const hs = seats.flatMap((s) => s.hands);
+      const round = { s: taken, b: back, bj: st.rules.bjPays, ins: seats.reduce((a, s) => a + (s.ins ?? 0), 0), dealer: st.dealer.map((c) => c.r),
+        h: hs.map((h) => ({ c: h.cards.map((c) => c.r), bet: h.bet, d: !!h.doubled, sp: !!h.split, su: !!h.surrendered })) };
+      if (hs.some((h) => h.result === 'bj')) reportFeat('blackjack-feat-natural', round);
+      if (hs.some((h) => h.doubled && h.result === 'win')) reportFeat('blackjack-feat-double', round);
+      if (hs.some((h) => h.cards.length >= 5 && (h.result === 'win' || h.result === 'push'))) reportFeat('blackjack-feat-charlie', round);
       sfx(seats.some((s) => s.hands.some((h) => h.result === 'bj')) ? 'big' : net > 0 ? 'win' : net < 0 ? 'lose' : 'stop');
     });
   });

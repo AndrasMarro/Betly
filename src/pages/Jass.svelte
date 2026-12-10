@@ -15,6 +15,7 @@
   import BetInput from '../components/BetInput.svelte';
   import * as J from '../games/jass';
   import type { JCard, Mode, Play, Weis, Deck } from '../games/jass';
+  import { reportFeat } from '../lib/achievements.svelte';
   import { wallet, settle, stake, settings, fmt } from '../lib/state.svelte';
   import { pickDeck, JASS } from '../lib/decks';
   import DeckSelect from '../components/DeckSelect.svelte';
@@ -284,6 +285,26 @@
     if (tricks.length === 9) return endRound();
     turn = w;
   }
+
+  // special achievements, from what every seat can see (host and guests alike)
+  let nine: JCard[] = [], seen: number[][][] = [], lastSeen = '';
+  $effect(() => {
+    const ph = phase, m = mode, mineNow = $state.snapshot(hands[me] ?? []) as JCard[], tr = $state.snapshot(trick) as Play[], sweep = summary?.match;
+    untrack(() => {
+      if (ph === 'choose') { nine = []; seen = []; lastSeen = ''; return; }
+      if (m === null) return;
+      const code = m === 'obe' ? 4 : m === 'unde' ? 5 : m;
+      if (ph === 'play') {
+        if (mineNow.length === 9) nine = mineNow;
+        // called once both König and Ober have left my hand
+        const has = (h: JCard[], r: number) => h.some((c) => c.s === m && c.r === r);
+        if (nine.length && has(nine, 12) && has(nine, 13) && !has(mineNow, 12) && !has(mineNow, 13)) { reportFeat('jass-feat-stoeck', { m: code, h: nine.map((c) => [c.s, c.r]) }); nine = []; }
+      }
+      const key = JSON.stringify(tr);
+      if (tr.length === 4 && key !== lastSeen) { lastSeen = key; seen.push(tr.map((x) => [x.p, x.c.s, x.c.r])); }
+      if ((ph === 'round' || ph === 'over') && sweep === me % 2 && seen.length === 9) { reportFeat('jass-feat-match', { m: code, me, t: seen }); seen = []; }
+    });
+  });
 
   function endRound() {
     const m = mode!;

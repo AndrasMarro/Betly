@@ -133,7 +133,7 @@
   {#if kind === 'title'}
     <div class="ui-head sect"><h2>{L('Freischaltbare Titel (Erfolge)', 'Unlockable titles (Achievements)')}</h2><span class="ui-sub">{L('Diese Nametags können nicht gekauft werden — du schaltest sie über spezielle Erfolge frei.', 'These nametags cannot be bought — unlock them through special achievements.')}</span></div>
     <div class="grid ugrid">
-      {#each UNLOCK_TITLES.filter((u) => !u.pending || owns(u.id)) as u, i (u.id)}
+      {#each UNLOCK_TITLES as u, i (u.id)}
         {@const eq = cur.title === u.id}
         {@const have = owns(u.id)}
         {@const g = byId(u.game)}

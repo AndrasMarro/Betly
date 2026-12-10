@@ -13,6 +13,7 @@
   import Warship from '../components/Warship.svelte';
   import { N, FLEET, ARSENAL, canPlace, randomFleet, validFleet, fire as shoot, bomb, sonar, peil, canDive, layMines, withKinds, open as shootable, sunkAll, aim, cellsOf, type Ship, type Skill, type Weapon, type Intel, type Ammo } from '../games/ships';
   import { sidePots } from '../games/pot';
+  import { reportFeat } from '../lib/achievements.svelte';
   import { wallet, settle, stake as takeStake, fmt, settings } from '../lib/state.svelte';
   import { sfx } from '../lib/sfx';
   import { rng } from '../lib/daily';
@@ -312,6 +313,7 @@
       settledRound = share.round;
       const back = share.payouts[room.myId] ?? 0, me = share.players.find((p) => p.id === room.myId);
       settle(back, back);
+      if (me?.alive && me.stake > 0 && back > me.stake && me.wrecks.length <= 1) reportFeat('ships-feat-flawless', { s: me.stake, lost: me.wrecks.length });
       sfx(back > (me?.stake ?? 0) ? 'big' : 'lose');
     }
   }

@@ -117,6 +117,9 @@ function op(fn: () => Promise<number | undefined>) {
   return q;
 }
 
+/** Runs fn once every stake and payout so far has reached the server; its errors stay silent. */
+export const afterBooked = (fn: () => Promise<unknown>) => { q = q.then(fn).catch(() => {}); };
+
 /** After sign-in, account change and on focus: bring in the local balance once (new accounts), then take over the server's wallet. */
 export function syncWallet() {
   op(async () => {
