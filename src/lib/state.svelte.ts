@@ -154,7 +154,7 @@ function bookPayout(net: number, skill: boolean) {
 }
 
 /** Send a payout to the server (no call for 0). The server may pay less (hourly window); then its balance wins. */
-function payOut(net: number, localCut: number) {
+function payOut(net: number, localCut: number, onPaid?: (paid: number, bonus: number) => void) {
   if (!(net > 0)) return;
   const g = gameId(), amt = round2(net);
   // all slot machines book as 'slots'; the server needs the machine for the slot of the day
@@ -162,14 +162,15 @@ function payOut(net: number, localCut: number) {
   op(async () => {
     const r = row(await rpc('pay', { p_game: g, p_amt: amt, ...(m && { p_machine: m }) }));
     const cut = round2(amt - Number(r.paid));
+    onPaid?.(Number(r.paid), Number(r.bonus) || 0);
     if (Number(r.bonus) > 0) say(L(`Tagesspiel-Bonus: +${fmt(Number(r.bonus))}`, `Daily game bonus: +${fmt(Number(r.bonus))}`));
     if (cut - localCut > 0.005) say(L(`Gewinnfenster der Stunde erreicht: ${fmt(cut)} nicht ausgezahlt.`, `Hourly win window reached: ${fmt(cut)} not paid.`));
     return Number(r.balance);
   });
 }
 
-/** Apply the gross payout of a finished round (the stake was already taken off). */
-export function settle(net: number, won = 0, skill = false) {
+/** Apply the gross payout of a finished round (the stake was already taken off). onPaid: what the server really booked, with the daily bonus. */
+export function settle(net: number, won = 0, skill = false, onPaid?: (paid: number, bonus: number) => void) {
   if (!Number.isFinite(net) || !Number.isFinite(won) || won < 0) throw new Error('invalid result');
   const r = bookPayout(net, skill);
   won = Math.max(0, won - r.cut);
@@ -177,7 +178,7 @@ export function settle(net: number, won = 0, skill = false) {
   wallet.rounds++;
   risk.amt = 0;
   if (won > wallet.biggestWin) wallet.biggestWin = won;
-  payOut(net, r.cut);
+  payOut(net, r.cut, onPaid);
 }
 
 /** Take a stake off the balance up front (arcade games pay back via settle(win, win)). Needs the server; throws without it. */

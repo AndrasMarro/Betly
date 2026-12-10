@@ -1,3 +1,11 @@
+<script module lang="ts">
+  // this visit's result over all machines (until the page is reloaded or the player resets it)
+  type Hit = { id: number; name: string; win: number; cost: number; bonus: number; free: boolean };
+  const fresh = () => ({ staked: 0, won: 0, bonus: 0, spins: 0, hits: [] as Hit[] });
+  const session = $state(fresh());
+  let hitId = 0;
+</script>
+
 <script lang="ts">
   import { onDestroy, tick } from 'svelte';
   import { Tween } from 'svelte/motion';
@@ -13,7 +21,7 @@
   const ART = Object.fromEntries(Object.entries(import.meta.glob('../assets/cases/*.webp', { eager: true, import: 'default' })).map(([k, v]) => [k.split('/').pop()!.replace('.webp', ''), v as string]));
   import GameArt from '../components/GameArt.svelte';
   import { slotArt } from '../lib/slotArt';
-  import { dailySlot, dailyPct } from '../lib/daily';
+  import { dailySlot, dailyPct, isDaily } from '../lib/daily';
   const MACHINES = [...BASE, CARDS, CROSSY, SNAKE, ...ARMORY];
   const today = MACHINES.find((x) => x.id === dailySlot());
   // the joker of the Russian Atlas deck, for every deck until the others have their own
@@ -47,6 +55,11 @@
   let betIdx = $state(1);
   const lineBet = $derived(m.bets[Math.min(betIdx, m.bets.length - 1)]);
   const cost = $derived(lineBet * m.lines.length);
+  // the server pays the bonus on the slot of the day, and on every machine when slots are the classic of the day
+  const bonusHere = $derived(m.id === today?.id || isDaily('slots'));
+  const net = $derived(Math.round((session.won + session.bonus - session.staked) * 100) / 100);
+  const signed = (x: number) => (x > 0 ? '+' : x < 0 ? '−' : '') + fmt(Math.abs(x));
+  const times = (h: Hit) => fmt(Math.round((h.win / h.cost) * 100) / 100) + '×';
 
   type Reel = { items: string[]; k: number; dur: number; moving?: boolean };
   let reels = $state<Reel[]>([]);
@@ -58,6 +71,7 @@
   $effect(() => { shownWin.set(win, { duration: win ? 900 : 0 }); });
   let freeLeft = $state(0);
   let autoLeft = $state(0);
+  const busy = $derived(spinning || freeLeft > 0 || autoLeft > 0);
   let turbo = $state(false);
   let alive = true;
   onDestroy(() => (alive = false));
@@ -75,9 +89,10 @@
     if (spinning) return;
     const free = freeLeft > 0;
     if (!free && wallet.balance < cost) { autoLeft = 0; return; }
+    if (free) freeLeft--; else { stake(cost); session.staked += cost; } // throws without a connection, before the reels lock
     spinning = true;
+    session.spins++;
     wins = []; win = 0;
-    if (free) freeLeft--; else stake(cost);
     sfx('spin');
     const grid = spinGrid(m, reelStrips);
     const durs = grid.map((_, i) => (turbo ? 380 + i * 120 : 900 + i * 260));
@@ -104,7 +119,17 @@
     const mult = free ? m.scatter!.mult : 1;
     win = res.total * mult;
     wins = res.wins;
-    settle(win, win);
+    if (win > 0) {
+      const id = ++hitId, sum = win;
+      session.won += sum;
+      session.hits = [{ id, name: m.name, win: sum, cost, bonus: 0, free }, ...session.hits].slice(0, 8);
+      // the server may cap the payout and adds the daily bonus: show what it really booked
+      settle(sum, sum, false, (paid, bonus) => {
+        const h = session.hits.find((x) => x.id === id);
+        if (id > resetAt) { session.won += paid - sum; session.bonus += bonus; }
+        if (h) { h.win = paid; h.bonus = bonus; }
+      });
+    } else settle(0, 0);
     if (res.free) freeLeft += res.free;
     if (win > 0) sfx(win >= cost * 10 ? 'big' : 'win');
     spinning = false;
@@ -112,6 +137,9 @@
     if (freeLeft > 0) setTimeout(() => alive && spin(), turbo ? 700 : 1300);
     else if (autoLeft > 0) setTimeout(() => { if (alive && autoLeft > 0) { autoLeft--; spin(); } }, turbo ? 350 : 700);
   }
+
+  let resetAt = 0; // payouts still on their way when the player resets belong to the old session
+  function resetSession() { resetAt = hitId; Object.assign(session, fresh()); }
 
   function auto(n: number) {
     autoLeft = n - 1;
@@ -182,7 +210,7 @@
 <section class="wrap page">
   <header class="head">
     <div>
-      <p class="eyebrow">Slots{#if m.id === today?.id}<span class="dbadge mono">{t('daily.badge')} +{fmt(dailyPct(wallet.balance))} %</span>{/if} · {m.lines.length} {t('s.lines')} · {m.weights.length}×{m.rows}</p>
+      <p class="eyebrow">Slots{#if bonusHere}<span class="dbadge mono">{t('daily.badge')} +{fmt(dailyPct(wallet.balance))} %</span>{/if} · {m.lines.length} {t('s.lines')} · {m.weights.length}×{m.rows}</p>
       <div class="h1row">
         <button class="btn sm back" disabled={spinning || freeLeft > 0} onclick={() => open(-1)}>← {L('Alle Automaten', 'All machines')}</button>
         <h1>{m.name}</h1><HowTo id="slots" />
@@ -192,6 +220,7 @@
   </header>
 
 
+  <div class="stage">
   <div class="cabinet {m.id}" class:armory={m.id.startsWith('arm')}>
     <div class="marquee">
       <span class="serif">{m.name}</span>
@@ -249,6 +278,38 @@
       </div>
       <div><span class="eyebrow">{t('bet.total')}</span><strong class="mono">{fmt(cost)}</strong></div>
     </div>
+  </div>
+
+  <aside class="session panel" aria-label={L('Deine Session', 'Your session')}>
+    <div class="sbar">
+      <span class="eyebrow">Session</span>
+      <button class="btn sm ghost" disabled={busy || !session.spins} onclick={resetSession}>{L('Zurücksetzen', 'Reset')}</button>
+    </div>
+    <div class="net">
+      <strong class="mono" class:up={net > 0} class:down={net < 0}>{signed(net)}</strong>
+      <span class="muted small facts"><span>{session.spins} {session.spins === 1 ? L('Drehung', 'spin') : L('Drehungen', 'spins')}</span> <span>{L('Einsatz', 'Staked')} {fmt(session.staked)}</span> <span>{L('Gewinne', 'Won')} {fmt(session.won)}</span></span>
+    </div>
+    <div class="bonus" class:on={bonusHere}>
+      {#if bonusHere}
+        <span><b class="mono">+{fmt(dailyPct(wallet.balance))} %</b> {L('Bonus auf dein Plus von heute', "bonus on today's profit")}</span>
+      {:else if today}
+        <span>{L('Bonus gibt es heute bei', "Today's bonus is on")} <button class="link" disabled={busy} onclick={() => open(MACHINES.indexOf(today))}>{today.name}</button></span>
+      {/if}
+      {#if bonusHere || session.bonus > 0}<span class="muted small">{L('In dieser Session erhalten', 'Received this session')}: <b class="mono">{signed(session.bonus)}</b></span>{/if}
+    </div>
+    <span class="eyebrow">{L('Letzte Gewinne', 'Last wins')}</span>
+    {#if session.hits.length}
+      <ol class="hits">
+        {#each session.hits as h (h.id)}
+          <li in:fly={{ y: -8, duration: 250 }} title={h.name}>
+            <strong class="mono">{fmt(h.win)}</strong>
+            <span class="mono muted" class:good={h.win > h.cost}>{times(h)}</span>
+            <span class="tag">{#if h.bonus > 0}<em class="mono">+{fmt(h.bonus)} {L('Bonus', 'bonus')}</em>{:else if h.free}{L('Freispiel', 'Free spin')}{:else}{h.name}{/if}</span>
+          </li>
+        {/each}
+      </ol>
+    {:else}<p class="muted small none">{L('Noch kein Gewinn in dieser Session.', 'No win in this session yet.')}</p>{/if}
+  </aside>
   </div>
 
   <div class="dock panel">
@@ -392,6 +453,34 @@
   .pos { color: #6ff0a6; }
   .stepper { display: flex; align-items: center; gap: 10px; }
   .stepper .btn { background: rgba(255,255,255,.06); color: #f4f2ee; border-color: rgba(255,255,255,.2); }
+
+  /* session: beside the machine on wide screens, below it otherwise */
+  .stage { display: grid; gap: 16px; justify-content: center; grid-template-columns: minmax(0, auto); }
+  .session { display: grid; align-content: start; gap: 10px; padding: 16px; border-radius: 24px; min-width: 0; }
+  .sbar, .session .net, .session .bonus { display: grid; gap: 4px; }
+  .session .sbar { grid-template-columns: 1fr auto; align-items: center; }
+  .facts { display: flex; flex-wrap: wrap; gap: 0 12px; }
+  .facts span { white-space: nowrap; }
+  .session .net strong { font-size: 1.9rem; line-height: 1.1; }
+  .session .up, .session .good { color: color-mix(in srgb, #1fae68 75%, var(--text)); }
+  .session .down { color: color-mix(in srgb, #e5484d 80%, var(--text)); }
+  .session .bonus { padding: 10px 12px; border-radius: 14px; border: 1px solid var(--line); font-size: 0.85rem; }
+  .session .bonus.on { border-color: color-mix(in srgb, var(--gold) 55%, transparent); background: color-mix(in srgb, var(--gold) 10%, transparent); }
+  .link { padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+  .hits { display: flex; gap: 6px; margin: 0; padding: 0 0 4px; list-style: none; overflow-x: auto; scrollbar-width: thin; }
+  .hits li { flex: none; display: grid; grid-template-columns: auto auto; gap: 2px 10px; align-items: baseline; padding: 8px 10px; border-radius: 12px; border: 1px solid var(--line); font-size: 0.8rem; }
+  .hits strong { font-size: 0.95rem; }
+  .hits .tag { grid-column: 1 / -1; color: var(--muted); font-size: 0.72rem; }
+  .hits em { font-style: normal; color: var(--gold); }
+  .none { margin: 0; }
+  @media (min-width: 1320px) {
+    .stage { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: start; }
+    .stage .cabinet { grid-column: 2; }
+    .session { width: 100%; max-width: 270px; }
+    .hits { display: grid; gap: 0; overflow: visible; }
+    .hits li { grid-template-columns: minmax(0, 1fr) auto auto; padding: 7px 0; border: 0; border-top: 1px solid var(--line); border-radius: 0; }
+    .hits .tag { grid-column: 3; grid-row: 1; min-width: 78px; text-align: right; }
+  }
 
   .dock {
     position: sticky; bottom: 12px; z-index: 20; max-width: 880px; margin: 20px auto 0; padding: 12px 16px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
