@@ -8,6 +8,7 @@
   import { toCard, DUST, PITY_AT, PACKS } from '../lib/cards.svelte';
   import { tick } from 'svelte';
   import { settings } from '../lib/state.svelte';
+  import DuelGuide from '../components/duel/DuelGuide.svelte';
   import { BUDGET } from '../components/duel/rules';
 
   let { id }: { id?: string; page?: string } = $props(); // id = chapter to open, from #/cards-guide/<id>
@@ -37,9 +38,7 @@
     { id: 'trades', icon: 'trade', h: ['Tauschen', 'Trading'], href: '#/trades', link: ['Zu den Tauschangeboten', 'Go to trades'],
       p: ['Tauschen startet am 3. Dezember um 16:00. Getauscht wird nur mit Freunden und mit Google-Konto; Konten, die nach dem Start entstehen, dürfen nach 7 Tagen. Je Seite höchstens 5 Karten-Arten und 10 Karten; ein Angebot läuft nach 3 Tagen ab. Jeder Tausch kostet beide 1 Tauschmarke (+1 pro Tag, höchstens 3).',
           'Trading opens on 3 December at 16:00. Trades are friends only and need a Google account; accounts created after the start can trade after 7 days. Each side offers at most 5 kinds and 10 cards; an offer expires after 3 days. Every trade costs both of you 1 trade token (+1 per day, 3 at most).'] },
-    { id: 'duel', icon: 'duel', h: ['Duell', 'Duel'], href: '#/duel', link: ['Zum Duell', 'Go to duel'],
-      p: [`Dein Deck hat 6 Karten und höchstens ${BUDGET} Kosten: Common 1, Uncommon 2, Holo 3, Full-Art 4, Gold und Exklusiv 5. Es gibt 6 Runden. Wer angreift, wählt Karte und Wert, die höhere Zahl gewinnt; du greifst in den ungeraden Runden an. Die Doppel-Marke gibt es einmal pro Duell, nur in Runde 4 oder 5 und nur als Angreifer: Die Runde zählt 2 Punkte. Steht es nach Punkten gleich, gewinnt der grössere Vorsprung, also die Summe der Wertunterschiede deiner gewonnenen Runden (gedoppelte zählen doppelt). Sind auch die gleich, gilt es als Niederlage. Pause: Nach jedem Kampagnen-Duell ruht das Deck 15 Minuten, das Leihdeck nie. Plätze: 2 Decks sind offen, Platz 3 kommt mit dem Sieg in Stufe 4, Platz 4 mit Stufe 8, Platz 5 kostet ${fmt(25000)} Credits. Turnier: täglich ein Bot-Turnier mit 8 Teilnehmern, Startgeld ${fmt(1000)}, Sieger ${fmt(5000)}.`,
-          `Your deck has 6 cards and at most ${BUDGET} cost: common 1, uncommon 2, holo 3, full-art 4, gold and exclusive 5. There are 6 rounds. The attacker picks a card and a value, the higher number wins; you attack in odd rounds. The double mark exists once per duel, only in round 4 or 5 and only for the attacker: the round counts 2 points. If points are level, the bigger lead wins: the sum of the value gaps of your won rounds (doubled ones count twice). If that is level too, it counts as a loss. Rest: after every campaign duel the deck rests 15 minutes, the loan deck never. Slots: 2 decks are open, slot 3 comes with beating stage 4, slot 4 with stage 8, slot 5 costs ${fmt(25000)} credits. Tournament: one bot tournament a day with 8 entrants, entry ${fmt(1000)}, winner ${fmt(5000)}.`] },
+    { id: 'duel', icon: 'duel', h: ['Duell', 'Duel'], href: '#/duel', link: ['Zum Duell', 'Go to duel'], p: ['', ''] },
   ];
 
   const RARITY: { k: string; n: string; d: number }[] = [
@@ -205,7 +204,7 @@
     </div>
 
     <h3><span class="num">{cur + 1}</span>{L(...chapters[cur].h)}</h3>
-    <p>{L(...chapters[cur].p)}</p>
+    {#if chapters[cur].id === 'duel'}<DuelGuide />{:else}<p>{L(...chapters[cur].p)}</p>{/if}
     <a class="go" href={chapters[cur].href}>{L(...chapters[cur].link)} <span aria-hidden="true">→</span></a>
   </section>
 </div>

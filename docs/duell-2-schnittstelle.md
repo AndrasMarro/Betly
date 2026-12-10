@@ -43,3 +43,25 @@ Fehler (raise): `login`, `deck`, `budget`, `slot`, `rest`, `stage`, `locked`, `d
 - `cup_state()` → `{ day, fee: 1000, prizes: {win:5000, final:2000, semi:1000}, entry: null | { slot, round, status: 'playing'|'out'|'won', prize, bracket: [ {name, me: bool, cost} ×8 ], results: [[w0,w1,w2,w3],[w0,w1],[w0]] } }`. `results` sind Indizes der Sieger je Runde, so weit gespielt.
 - `cup_enter(p_slot int)` → `cup_state`; `done` (heute schon), `funds`, `rest`, `budget`, `duel` (ein anderes Duell läuft).
 - `cup_next()` → startet die nächste eigene Partie als `duel` (`kind: 'cup'`) und gibt `duel_state` zurück; `duel`, `done`.
+
+## Erster Turniersieg (053)
+- Einmal pro Konto, beim ersten Sieg in einem Tagesturnier oder Spieler-Turnier: **10 000 Credits, ein Sammler-Pack und der Nametag `title-cup-champion`** («Turniersieger» / «Tournament Champion»).
+- `cup_state()` hat neu oben `first: { credits: 10000, pack: 'sammler', title: 'title-cup-champion', got: bool }` und in `entry` neu `first_win: null | { credits, pack, cards: text[], title }` (gesetzt, wenn genau dieses Turnier ihn gebracht hat).
+
+## Spieler-Turnier (054)
+Regeln:
+- 8 Plätze, Startgeld 2 000. Angemeldet wird für das gerade sammelnde Turnier. Es beginnt sofort mit 8 Spielern, sonst 24 Stunden nach der ersten Anmeldung mit mindestens 2 Spielern; Bots füllen auf. Vor dem Start kann man zurücktreten (Geld zurück). Nur ein Spieler-Turnier gleichzeitig pro Konto, kein Gast (Regel `trade_ok` wie beim Einsatz unter Freunden).
+- Das Deck wird bei der Anmeldung festgehalten und gilt für das ganze Turnier (keine Pause, kein Leihdeck).
+- Spieler gegen Spieler läuft über das Freundes-Duell (`fd_list`, `fd_play`, `fd_leave`) ohne Einsatz, aber mit Uhr: jeder hat **24 Stunden Bedenkzeit pro Partie** (Summe über alle Züge). Wer sie aufbraucht, verliert. Unentschieden: das günstigere Deck kommt weiter, sonst das Los.
+- Spieler gegen Bot läuft über `duel_play` (`kind: 'cup'`); dafür hat man 24 Stunden ab Rundenbeginn.
+- Topf = alle Startgelder. Gewichte: Sieger 6, Finalist 3, Halbfinal-Aus je 1; verteilt wird nur unter Spielern (Bots bekommen nichts). Erreicht kein Spieler das Halbfinale, bekommt jeder sein Startgeld zurück. Den Preis holt man selbst ab.
+
+RPCs (alle geben `pc_state` zurück, ausser `pc_next`):
+- `pc_state()` → `{ fee: 2000, wait_hours: 24, clock_hours: 24, weights: {win:6, final:3, semi:1}, lobby: { n, names: text[], starts_at: timestamptz|null }, mine: null | Cup }`
+  - `Cup = { id, status: 'gather'|'playing'|'done', n (Spieler), pot, starts_at, round: 1..3, seats: [ { name, me: bool, bot: bool, cost } ×8 ] (leer solange 'gather'), results: [[w0,w1,w2,w3],[w0,w1],[w0]] (Platz-Indizes; null = noch offen; spätere Runden fehlen), out: null|1|2|3 (Runde, in der ich ausgeschieden bin), champion: bool, match: null | { round, kind: 'bot'|'player', duel: uuid|null (Id des Freundes-Duells), opp: name, deadline: timestamptz|null (nur Bot), turn: 'me'|'opp'|null }, prize: int, paid: bool, first_win: null | { credits, pack, cards, title } }`
+  - `mine` ist das laufende Turnier, sonst das letzte beendete (bleibt sichtbar, bis man sich neu anmeldet). Neu anmelden geht, sobald `status = 'done'`; ein nicht abgeholter Preis wird vorher verlangt (Fehler `prize`).
+- `pc_join(p_slot int)`: Fehler `login`, `account`, `done` (schon in einem Turnier), `prize`, `deck`, `slot`, `budget`, `funds`
+- `pc_leave()`: nur vor dem Start, Geld zurück. Fehler `login`, `done`
+- `pc_next()`: Partie gegen einen Bot starten oder fortsetzen, gibt `duel_state` zurück. Fehler `login`, `duel` (anderes Duell offen), `done` (nichts zu spielen)
+- `pc_collect()`: Preis (oder Rückzahlung) und den Bonus für den ersten Sieg abholen. Fehler `login`, `done`
+- `fd_list` / `fd_view`: neu `cup: uuid|null` und `clock: null | [ich, gegner]` in Sekunden Restzeit (nur Turnier). Turnier-Partien erscheinen nicht unter Freunde, sondern im Turnier.

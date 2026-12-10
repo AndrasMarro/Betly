@@ -30,7 +30,6 @@ Offene Punkte, die noch nicht umgesetzt sind. Nach jedem Auftrag werden sie als 
 
 - Danach: Spezial-Erfolge Casino/Party serverseitig begründen.
 
-- v3.47.0 angemeldet prüfen: Tagesaufgaben und Bonus abholen, neue Kartenrücken kaufen, Tausch-Suchleiste, Duell-Ende. Schwierigkeit der Stufe 12 (simuliert rund 25 % Siege mit 50 Packs) und der Turnier-Bots nach den neuen Kartenwerten beobachten.
-- Spieler-Turniere (8 echte Spieler, Bracket wie das Bot-Turnier, freie Plätze mit Bots) als nächste Duell-Phase.
-- Duell 2.0 angemeldet prüfen: Deck bauen, Kampagne mit Doppel, Turnier bis zum Ende, Platz 5 kaufen; Turnier-Preise ggf. vom Economist nachrechnen lassen.
-- Duell-Anleitung (Guide-Kapitel und Tutorial) neu schreiben, nachdem das Duell allgemein überarbeitet ist.
+- v3.47.0 angemeldet prüfen: Tagesaufgaben und Bonus abholen, neue Kartenrücken kaufen, Tausch-Suchleiste, Duell-Ende. Schwierigkeit beobachten: simuliert mit 50 Packs gewinnt man Stufe 11 zu 58–71 %, Stufe 12 zu 15–61 % (je nach Spielweise), das Tagesturnier zu 18–36 %.
+- Duell 2.0 angemeldet prüfen: Deck bauen, Kampagne mit Doppel, Turnier bis zum Ende, Platz 5 kaufen.
+- v3.48.0 angemeldet prüfen: Tagesturnier spielen (Partien starteten bis v3.47.0 nicht), Preis für den ersten Sieg, Spieler-Turnier mit mindestens zwei Konten (Anmelden, Partie gegen einen Spieler mit Uhr, Abholen), neues Tutorial. Die Partie Spieler gegen Spieler im Turnier ist nur per SQL-Test geprüft, nicht im Browser.

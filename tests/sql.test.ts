@@ -2716,7 +2716,7 @@ async function best(db: PGlite, uid: string, score: number) {
       const bt = (await db.query<{ b: { name: string; deck: string[]; skill: number; edge: number; cost: number } }>(`select public.cup_bot($1::date, $2) b`, [day, s])).rows[0].b;
       assert.equal(new Set(bt.deck).size, 6); names.add(bt.name);
       assert.ok(bt.cost <= 18 && bt.cost === deckCost(bt.deck.map((id) => CARD_SET_1.find((c) => c.id === id)!)), `${day} seat ${s}`);
-      assert.equal(bt.skill, 25 + 10 * s);
+      assert.deepEqual([bt.skill, bt.edge], [35 + 9 * s, [3, 6, 6, 11, 11, 12, 12][s - 1]]);
     }
     assert.equal(names.size, 7);
   }
@@ -2784,10 +2784,14 @@ async function best(db: PGlite, uid: string, score: number) {
   cs = await cup(c1);
   assert.deepEqual([cs.entry.status, cs.entry.prize, cs.entry.results.map((x: number[]) => x.length)], ['won', CUP.win, [4, 2, 1]]);
   assert.deepEqual(cs.entry.results.map((x: number[]) => x[0]), [0, 0, 0]);
-  assert.equal(await bal(c1), b0 - CUP.fee + CUP.win);
+  assert.equal(await bal(c1), b0 - CUP.fee + CUP.win + 10000); // the first win pays 10 000 extra
   await assert.rejects(j(c1, `public.duel_play($1, 0)`, [cheap[0]]), /duel/); // nothing more to play
   await assert.rejects(j(c1, `public.cup_next()`), /done/);
-  assert.equal(await bal(c1), b0 - CUP.fee + CUP.win); // prize exactly once
+  assert.equal(await bal(c1), b0 - CUP.fee + CUP.win + 10000); // prize exactly once
+  // 053: bonus for the first win: pack, title, once per account
+  assert.deepEqual([cs.first.got, cs.entry.first_win.credits, cs.entry.first_win.pack, cs.entry.first_win.cards.length, cs.entry.first_win.title], [true, 10000, 'sammler', 5, 'title-cup-champion']);
+  assert.equal((await db.query(`select 1 from public.owned_items where user_id = $1 and item_id = 'title-cup-champion'`, [c1])).rows.length, 1);
+  await assert.rejects(call(c1, `select public.cup_first_win($1, current_date, null)`, [c1]), /permission denied/);
   assert.equal((await db.query(`select 1 from public.ledger where user_id = $1 and delta = $2 and reason = 'duel'`, [c1, CUP.win])).rows.length, 1);
   assert.ok((await j(c1, `public.duel_state()`)).decks[0].rest_until); // the deck rests after the win
   await assert.rejects(j(c1, `public.duel_start(1, 1)`), /rest/);
@@ -2802,11 +2806,151 @@ async function best(db: PGlite, uid: string, score: number) {
   for (const x of brackets) assert.deepEqual(x, brackets[0]);
   for (const x of [e1, e2, e3, cs]) assert.deepEqual(x.entry.results[0].slice(1), cs.entry.results[0].slice(1));
   for (const x of [e1, e2, e3, cs]) assert.equal(x.entry.results[1][1], cs.entry.results[1][1]); // the other semi-final too
+  for (const x of [e1, e2, e3]) assert.deepEqual([x.first.got, x.entry.first_win], [false, null]); // no win, no bonus
+  // a second cup win the next day pays the normal prize only
+  await db.query(`update public.duel_cups set day = day - 1 where user_id = $1`, [c1]);
+  await db.query(`update public.duel_cup_first set cup_day = cup_day - 1 where user_id = $1`, [c1]);
+  await db.query(`update public.duel_decks set rest_until = null where user_id = $1`, [c1]);
+  const b2 = await bal(c1), again = await runCup(c1, [true, true, true]);
+  assert.deepEqual([again.entry.status, again.entry.first_win, await bal(c1)], ['won', null, b2 - CUP.fee + CUP.win]);
   // next day: a new cup is possible again once the deck has rested
   await db.query(`update public.duel_cups set day = day - 1 where user_id = $1`, [c2]);
   await db.query(`update public.duel_decks set rest_until = null where user_id = $1`, [c2]);
   assert.equal((await cup(c2)).entry, null);
   assert.equal((await j(c2, `public.cup_enter(1)`)).entry.round, 1);
+}
+
+// ---------- 054 player cup: lobby, start with bots, clock, pot, collect ----------
+{
+  const { CARD_SET_1 } = await import('../src/lib/cardSet1.ts');
+  const { cost } = await import('../src/games/duel.ts');
+  const db = await fresh(true);
+  for (const f of ['053_cup_bots_first_win.sql', '054_player_cup.sql']) await db.exec(readFileSync(new URL(f, dir), 'utf8')); // repeat safe
+  await db.exec(`create or replace function public.trade_start() returns timestamptz language sql stable set search_path = '' as $$ select now() - interval '30 days' $$`);
+  const call = (uid: string | null, sql: string, args: unknown[] = []) => as(db, uid, () => db.query<Record<string, any>>(sql, args));
+  const j = async (uid: string, sql: string, args: unknown[] = []) => (await call(uid, `select ${sql} r`, args)).rows[0].r;
+  const bal = async (u: string) => Number((await db.query<{ balance: string }>(`select balance from public.wallets where user_id = $1`, [u])).rows[0].balance);
+  const total = async (us: string[]) => { let t = 0; for (const u of us) t += await bal(u); return t; };
+  const cheap = CARD_SET_1.filter((c) => cost(c) === 1).slice(0, 6).map((c) => c.id);
+  const mk = async () => {
+    const id = await user(db);
+    await db.query(`update public.profiles set created_at = now() - interval '10 days', guest = false where id = $1`, [id]);
+    await call(id, `select * from public.my_wallet()`);
+    await db.query(`update public.wallets set balance = 10000 where user_id = $1`, [id]);
+    await db.query(`insert into public.inventory (user_id, card_id, qty) select $1, id, 1 from public.cards`, [id]);
+    await j(id, `public.duel_save_deck(1, 'A', $1)`, [cheap]);
+    return id;
+  };
+  const st = (u: string) => j(u, `public.pc_state()`);
+  const ledgerOk = async (us: string[]) => { for (const u of us) assert.equal((await db.query<{ n: number }>(`select count(*)::int n from public.ledger where user_id = $1 and reason = 'duel' and delta = -2000`, [u])).rows[0].n, 1); };
+
+  // ----- access and lobby -----
+  const a = await mk(), b = await mk(), g = await mk();
+  for (const f of ['pc_state()', 'pc_join(1)', 'pc_leave()', 'pc_next()', 'pc_collect()']) await assert.rejects(call(null, `select public.${f}`), /permission denied/);
+  for (const f of ['pc_tick()', `pc_start(gen_random_uuid())`, `pc_decide(gen_random_uuid(), 1, 0, true)`, `pc_view(gen_random_uuid())`]) await assert.rejects(call(a, `select public.${f}`), /permission denied/);
+  for (const t of ['pcups', 'pcup_seats', 'pcup_matches']) await assert.rejects(call(a, `select * from public.${t}`), /permission denied/);
+  await db.query(`update public.profiles set guest = true where id = $1`, [g]);
+  await assert.rejects(j(g, `public.pc_join(1)`), /account/);
+  await assert.rejects(j(a, `public.pc_join(2)`), /deck/);
+  await assert.rejects(j(a, `public.pc_join(0)`), /deck/); // no loan deck
+  await db.query(`update public.wallets set balance = 1999 where user_id = $1`, [a]);
+  await assert.rejects(j(a, `public.pc_join(1)`), /funds/);
+  await db.query(`update public.wallets set balance = 10000 where user_id = $1`, [a]);
+  let s = await j(a, `public.pc_join(1)`);
+  assert.deepEqual([s.mine.status, s.mine.n, s.lobby.n, s.mine.seats.length, await bal(a)], ['gather', 1, 1, 0, 8000]);
+  await assert.rejects(j(a, `public.pc_join(1)`), /done/); // once only
+  s = await j(a, `public.pc_leave()`);
+  assert.deepEqual([s.mine, s.lobby.n, await bal(a)], [null, 0, 10000]);
+  await assert.rejects(j(a, `public.pc_leave()`), /done/); assert.equal(await bal(a), 10000);
+  // alone nothing starts, even after 24 h; the second player starts it then
+  await j(a, `public.pc_join(1)`);
+  await db.query(`update public.pcups set first_at = now() - interval '25 hours'`);
+  assert.equal((await st(a)).mine.status, 'gather');
+  s = await j(b, `public.pc_join(1)`);
+  assert.deepEqual([s.mine.status, s.mine.n, s.mine.pot, s.mine.seats.length, s.mine.seats.filter((x: any) => x.bot).length, s.lobby.n], ['playing', 2, 4000, 8, 6, 0]);
+  assert.equal(new Set(s.mine.seats.map((x: any) => x.name)).size >= 7, true);
+  assert.ok(Math.abs(s.mine.seats.findIndex((x: any) => x.me) - s.mine.seats.findIndex((x: any) => !x.bot && !x.me)) >= 4); // two players sit in different halves
+  assert.equal(s.mine.results[0].filter((x: number | null) => x !== null).length, 2); // bot against bot is decided at once
+  await assert.rejects(j(b, `public.pc_leave()`), /done/); // no way back after the start
+
+  // ----- matches against bots -----
+  const botMatch = async (u: string, win: boolean) => {
+    let d = (await j(u, `public.pc_next()`)).duel;
+    assert.deepEqual([d.kind, d.status], ['cup', 'open']);
+    assert.equal((await j(u, `public.pc_next()`)).duel.round, d.round); // resumes, does not restart
+    await assert.rejects(j(u, `public.cup_next()`), /duel/);
+    await db.query(`update public.duels set bot_edge = $2, bot_skill = 0 where user_id = $1`, [u, win ? -200 : 200]);
+    while (d.status === 'open') d = await j(u, `public.duel_play($1, 0)`, [d.hand[0]]);
+    return st(u);
+  };
+  assert.equal(s.mine.match.kind, 'bot'); assert.ok(s.mine.match.deadline);
+  s = await botMatch(b, true); assert.deepEqual([s.mine.out, s.mine.match], [null, null]); // waits for the others
+  await assert.rejects(j(b, `public.pc_next()`), /done/);
+  s = await botMatch(a, false); // last match of the round: round 2 begins
+  assert.deepEqual([s.mine.out, s.mine.round], [1, 2]);
+  s = await botMatch(b, true); assert.equal(s.mine.round, 3);
+  s = await botMatch(b, true);
+  assert.deepEqual([s.mine.status, s.mine.champion, s.mine.prize, s.mine.paid, s.mine.first_win, await bal(b)], ['done', true, 4000, false, null, 8000]); // the only player past round 1 takes the pot
+  await assert.rejects(j(b, `public.pc_join(1)`), /prize/);
+  s = await j(b, `public.pc_collect()`);
+  assert.deepEqual([s.mine.paid, s.mine.first_win.cards.length, await bal(b)], [true, 5, 8000 + 4000 + 10000]);
+  await assert.rejects(j(b, `public.pc_collect()`), /done/); assert.equal(await bal(b), 22000);
+  await assert.rejects(j(a, `public.pc_collect()`), /done/); assert.equal(await bal(a), 8000); // nothing for going out early
+  await ledgerOk([b]);
+
+  // ----- eight players: starts at once, all money goes back to players -----
+  const p = []; for (let i = 0; i < 8; i++) p.push(await mk());
+  for (const u of p) s = await j(u, `public.pc_join(1)`);
+  assert.deepEqual([s.mine.status, s.mine.n, s.mine.pot, s.mine.seats.filter((x: any) => x.bot).length], ['playing', 8, 16000, 0]);
+  assert.equal(await total(p), 64000);
+  const view = async (u: string) => (await st(u)).mine;
+  const fd = async (u: string, id: string) => (await j(u, `public.fd_list()`)).find((x: { id: string }) => x.id === id);
+  const m0 = (await view(p[0])).match;
+  assert.equal(m0.kind, 'player');
+  const f0 = await fd(p[0], m0.duel);
+  assert.deepEqual([f0.stake, f0.status, f0.clock.length], [0, 'open', 2]); assert.ok(f0.cup && f0.clock[0] > 86000);
+  await assert.rejects(j(p[0], `public.pc_next()`), /done/); // not a bot
+  // clock: time is charged to whoever moves; used up = lost, decided by pc_tick
+  const opp = f0.opp.id, mover = f0.turn === 'me' ? p[0] : opp, other = mover === p[0] ? opp : p[0];
+  await db.query(`update public.friend_duels set moved_at = now() - interval '23 hours' where id = $1`, [m0.duel]);
+  await db.query(`update public.friend_duels set a_used = '0', b_used = '0' where id = $1`, [m0.duel]);
+  await j(mover, `public.fd_play($1, $2, 0)`, [m0.duel, cheap[0]]);
+  const f1 = await fd(mover, m0.duel);
+  assert.ok(f1.clock[0] <= 3600 && f1.clock[0] > 3500 && f1.clock[1] > 86000, String(f1.clock));
+  await db.query(`update public.friend_duels set a_used = '23 hours', b_used = '23 hours', moved_at = moved_at where id = $1`, [m0.duel]);
+  assert.equal((await fd(mover, m0.duel)).status, 'open');
+  await db.query(`update public.friend_duels set a_used = '25 hours', b_used = '25 hours' where id = $1`, [m0.duel]);
+  assert.equal((await view(other)).out, 1); assert.equal((await view(mover)).out, null); // the other side was on the move
+  assert.equal((await fd(other, m0.duel)).status, 'lost');
+  // the rest of the cup: players give up until one is left
+  for (let i = 0; i < 20; i++) {
+    let open = null;
+    for (const u of p) { const v = await view(u); if (v.match?.duel) { open = [u, v.match.duel]; break; } }
+    if (!open) break;
+    await j(open[0], `public.fd_leave($1)`, [open[1]]);
+  }
+  const ends = []; for (const u of p) ends.push(await view(u));
+  assert.ok(ends.every((v) => v.status === 'done')); assert.equal(ends.filter((v) => v.champion).length, 1);
+  assert.deepEqual(ends.map((v) => v.prize).sort((x, y) => y - x), [8727, 4363, 1454, 1454, 0, 0, 0, 0]);
+  for (let i = 0; i < 8; i++) if (ends[i].prize) await j(p[i], `public.pc_collect()`);
+  assert.equal(await total(p), 64000 + 8727 + 4363 + 2 * 1454 + 10000);
+
+  // ----- a draw sends the cheaper deck on; a deleted account loses; nobody in the semi-finals = money back -----
+  const x1 = p[1], x2 = p[2];
+  await db.query(`update public.wallets set balance = 10000 where user_id = any ($1)`, [[x1, x2]]);
+  await j(x1, `public.pc_join(1)`); await db.query(`update public.pcups set first_at = now() - interval '25 hours' where status = 'gather'`);
+  await j(x2, `public.pc_join(1)`);
+  await db.query(`update public.pcups set round_at = now() - interval '25 hours' where status = 'playing'`); // nobody plays: the bots advance
+  for (const u of [x1, x2]) { const v = await view(u); assert.deepEqual([v.out, v.prize, v.status, v.paid], [1, 2000, 'done', false]); await j(u, `public.pc_collect()`); assert.equal(await bal(u), 10000); }
+  for (const u of p) await j(u, `public.pc_join(1)`);
+  const mm = (await view(x1)).match, fx = await fd(x1, mm.duel), y = fx.opp.id;
+  await db.query(`update public.friend_duels set a_deck = case when a = $2 then a_deck else array['place-jackpot'] end, b_deck = case when b = $2 then b_deck else array['place-jackpot', 'rank-hall', 'place-jackpot'] end where id = $1`, [mm.duel, x1]);
+  await db.query(`update public.friend_duels set status = 'draw' where id = $1`, [mm.duel]);
+  const cheaperX = (await db.query<{ c: boolean }>(`select public.duel_deck_cost(case when a = $2 then a_deck else b_deck end) < public.duel_deck_cost(case when a = $2 then b_deck else a_deck end) c from public.friend_duels where id = $1`, [mm.duel, x1])).rows[0].c;
+  assert.equal((await view(cheaperX ? y : x1)).out, 1); assert.equal((await view(cheaperX ? x1 : y)).out, null);
+  const z = p.find((u) => u !== x1 && u !== y)!, zo = (await fd(z, (await view(z)).match.duel)).opp.id;
+  await db.query(`delete from auth.users where id = $1`, [z]);
+  const vz = await view(zo); assert.equal(vz.out, null); assert.equal(vz.match, null);
 }
 
 // ---------- 047 deck rules: slot 5 only after stage 8, a card sits in one deck only ----------

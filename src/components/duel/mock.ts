@@ -4,7 +4,7 @@ import { ALL_CARDS } from '../../lib/cardSet1';
 import { collection } from '../../lib/cards.svelte';
 import { wallet } from '../../lib/state.svelte';
 import { total } from '../../games/duel';
-import { BUDGET, DEF, deckCost, type Cup, type CupEntry, type Duel, type State } from './rules';
+import { BUDGET, DEF, deckCost, type Cup, type CupEntry, type Duel, type PCState, type PCup, type State } from './rules';
 
 const S1 = ALL_CARDS.filter((c) => !c.id.startsWith('ach-'));
 const ids = (from: number) => Array.from({ length: 6 }, (_, i) => S1[(from + i * 7) % S1.length].id);
@@ -32,12 +32,19 @@ const st: State = {
 st.decks.forEach((d) => (d.cost = deckCost(d.cards)));
 let bot: string[] = [];
 let used = { me: false, bot: false };
-let cup: Cup = { day: '2026-12-09', fee: 1000, prizes: { win: 5000, final: 2000, semi: 1000 }, entry: null };
+let cup: Cup = { day: '2026-12-09', fee: 1000, prizes: { win: 5000, final: 2000, semi: 1000 }, first: { credits: 10000, pack: 'sammler', title: 'title-cup-champion', got: false }, entry: null };
 const NM = ['Du', 'Nina', 'Bruno', 'Ayla', 'Kasimir', 'Lotta', 'Moe', 'Pia'];
-const entry = (round: number, results: number[][], status: CupEntry['status'] = 'playing', prize = 0): CupEntry => ({
+const entry = (round: number, results: (number | null)[][], status: CupEntry['status'] = 'playing', prize = 0): CupEntry => ({
   slot: 1, round, status, prize, results, bracket: NM.map((name, i) => ({ name: i === 2 ? 'Du' : name === 'Du' ? 'Ole' : name, me: i === 2, cost: 12 + ((i * 5) % 7) })),
 });
 if (/mock=cup/.test(location.hash)) cup.entry = entry(2, [[0, 2, 4, 7]]);
+
+// player tournament: `?mock` = nothing yet (join to gather), `?mock=pcup` running with a bot match, `?mock=pdone` won
+const seats = (round: number) => NM.map((name, i) => ({ name: i === 2 ? 'Du' : name === 'Du' ? 'Ole' : name, me: i === 2, bot: i > 4, cost: 12 + ((i * 5) % 7) })).slice(0, round ? 8 : 0);
+const pcup = (o: Partial<PCup>): PCup => ({ id: 'mock', status: 'gather', n: 1, pot: 2000, starts_at: new Date(Date.now() + 23.5 * 3600000).toISOString(), round: 1, seats: [], results: [], out: null, champion: false, match: null, prize: 0, paid: false, first_win: null, ...o });
+const pcs: PCState = { fee: 2000, wait_hours: 24, clock_hours: 24, weights: { win: 6, final: 3, semi: 1 }, lobby: { n: 3, names: ['Nina', 'Bruno', 'Ayla'], starts_at: null }, mine: null };
+if (/mock=pcup/.test(location.hash)) pcs.mine = pcup({ status: 'playing', n: 5, pot: 10000, round: 2, seats: seats(1), results: [[0, 2, 4, 7]], match: { round: 2, kind: 'bot', duel: null, opp: 'Kasimir', deadline: new Date(Date.now() + 20 * 3600000).toISOString(), turn: null } });
+if (/mock=pdone/.test(location.hash)) pcs.mine = pcup({ status: 'done', n: 5, pot: 10000, round: 3, seats: seats(1), results: [[0, 2, 4, 7], [2, 4], [2]], champion: true, prize: 6000, first_win: { credits: 10000, pack: 'sammler', cards: S1.slice(10, 15).map((c) => c.id), title: 'title-cup-champion' } });
 
 const pts = (g: string | null, deck: string[], id: string, k: number) => total(DEF[id], k, deck.map((x) => DEF[x]), g as never);
 
@@ -57,6 +64,10 @@ export async function mockRpc(fn: string, a: any = {}): Promise<unknown> {
   switch (fn) {
     case 'duel_state': return structuredClone(st);
     case 'cup_state': return structuredClone(cup);
+    case 'pc_state': return structuredClone(pcs);
+    case 'pc_join': pcs.mine = pcup({ n: pcs.lobby.n + 1 }); pcs.lobby.n++; pcs.lobby.names.push('Du'); wallet.balance -= pcs.fee; return structuredClone(pcs);
+    case 'pc_leave': pcs.mine = null; pcs.lobby.n--; pcs.lobby.names.pop(); wallet.balance += pcs.fee; return structuredClone(pcs);
+    case 'pc_collect': if (pcs.mine) { pcs.mine.paid = true; wallet.balance += pcs.mine.prize; } return structuredClone(pcs);
     case 'duel_save_deck': {
       if (deckCost(a.p_cards) > BUDGET) throw new Error('budget');
       if (st.decks.some((x) => x.slot !== a.p_slot && x.cards.some((c: string) => a.p_cards.includes(c)))) throw new Error('used');
@@ -65,13 +76,13 @@ export async function mockRpc(fn: string, a: any = {}): Promise<unknown> {
       return true;
     }
     case 'duel_buy_slot': if (!st.cleared.includes(8)) throw new Error('locked'); st.slots!.bought = true; wallet.balance -= 25000; return { open: 3, balance: wallet.balance };
-    case 'duel_start': case 'cup_next': {
-      const s = st.stages.find((x) => x.n === (fn === 'cup_next' ? 4 : a.p_stage))!;
-      const mine = fn === 'cup_next' ? st.decks[0] : st.decks.find((x) => x.slot === a.p_slot);
+    case 'duel_start': case 'cup_next': case 'pc_next': {
+      const s = st.stages.find((x) => x.n === (fn !== 'duel_start' ? 4 : a.p_stage))!;
+      const mine = fn !== 'duel_start' ? st.decks[0] : st.decks.find((x) => x.slot === a.p_slot);
       const deck = mine?.cards ?? st.loan;
       bot = s.bot ?? ids(1); used = { me: false, bot: false };
-      st.duel = bump({ kind: fn === 'cup_next' ? 'cup' : 'campaign', stage: s.n, field: s.field, edge: s.edge, loan: !mine, deck, hand: [...deck], round: 1, attack: 'me', value: null, score: [0, 0], margin: [0, 0], status: 'open', last: null, reward: null });
-      return structuredClone(st.duel);
+      st.duel = bump({ kind: fn !== 'duel_start' ? 'cup' : 'campaign', stage: s.n, field: s.field, edge: s.edge, loan: !mine, deck, hand: [...deck], round: 1, attack: 'me', value: null, score: [0, 0], margin: [0, 0], status: 'open', last: null, reward: null });
+      return structuredClone(fn === 'duel_start' ? st.duel : st);
     }
     case 'duel_leave': {
       if (!d || d.status !== 'open') throw new Error('duel');
@@ -96,7 +107,7 @@ export async function mockRpc(fn: string, a: any = {}): Promise<unknown> {
         const [s0, s1] = d.score, [m0, m1] = d.margin!;
         d.status = s0 > s1 || (s0 === s1 && m0 > m1) ? 'won' : 'lost';
         d.reward = d.status === 'won' ? { credits: 400, shards: 10, pack: null, cards: [S1[3].id] } : null;
-        if (d.kind === 'cup' && cup.entry) cup.entry = d.status === 'won' ? entry(3, [[0, 2, 4, 7], [2, 4], [2]], 'won', 5000) : entry(2, [[0, 2, 4, 7], [0, 4]], 'out', 1000);
+        if (d.kind === 'cup' && cup.entry) cup.entry = d.status === 'won' ? { ...entry(3, [[0, 2, 4, 7], [2, 4], [2]], 'won', 5000), first_win: { credits: 10000, pack: 'sammler', cards: S1.slice(10, 15).map((c) => c.id), title: 'title-cup-champion' } } : entry(2, [[0, 2, 4, 7], [0, 4]], 'out', 1000);
       } else bump(d);
       return structuredClone(d);
     }

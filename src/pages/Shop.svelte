@@ -137,13 +137,14 @@
         {@const eq = cur.title === u.id}
         {@const have = owns(u.id)}
         {@const g = byId(u.game)}
+        {@const cupT = u.game === 'duel-cup'}
         <div class="cpanel it rise" class:locked={!have} style="--i:{Math.min(i, 8)}">
           <div class="pv">{@render preview('title', u.id)}</div>
           <h3 class="chead">{itemName(u.id)}</h3>
           <div class="row">
             {#if !have}
-              <span class="cprice mut">{g ? gameName(g) : u.game}</span>
-              <a class="ui-pill ach" href="#/achievements" title={L('Zum Erfolg', 'Go to achievement')} aria-label={L('Zum Erfolg', 'Go to achievement')}><CardIcon name="trophy" size={16} /></a>
+              <span class="cprice mut">{cupT ? L('Duell-Turnier', 'Duel tournament') : g ? gameName(g) : u.game}</span>
+              <a class="ui-pill ach" href={cupT ? '#/duel?t=cup' : '#/achievements'} title={cupT ? L('Zum Turnier', 'Go to tournament') : L('Zum Erfolg', 'Go to achievement')} aria-label={cupT ? L('Zum Turnier', 'Go to tournament') : L('Zum Erfolg', 'Go to achievement')}><CardIcon name="trophy" size={16} /></a>
             {:else}
               <span class="ui-badge ok"><CardIcon name="check" size={14} /> {eq ? L('Angelegt', 'Equipped') : L('Freigeschaltet', 'Unlocked')}</span>
               {#if !eq}

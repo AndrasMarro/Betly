@@ -1,6 +1,6 @@
 <script lang="ts">
   // Quartett-Duell gegen Freunde mit Einsatz: the server plays it (migration 040), this only shows the state and sends the picks.
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
   import BetlyCard from './BetlyCard.svelte';
   import CardIcon from './CardIcon.svelte';
   import { ALL_CARDS, type SetCardDef } from '../lib/cardSet1';
@@ -20,8 +20,10 @@
     opp: { id: string; name: string }; deck: string[] | null; hand: string[] | null; round: number; attack: 'me' | 'opp';
     turn: 'me' | 'opp' | null; value: number | null; played: string | null; score: [number, number]; margin?: [number, number]; double?: boolean; can_double?: boolean;
     last: Last | null; created_at: string; moved_at: string;
+    /** Tournament match (no stake): id of the tournament and seconds of thinking time left [me, opponent]. */
+    cup?: string | null; clock?: [number, number] | null;
   };
-  let { decks, budget: cap }: { decks: Deck[]; budget?: number } = $props();
+  let { decks, budget: cap, openId = null, onhome }: { decks: Deck[]; budget?: number; openId?: string | null; onhome?: () => void } = $props();
 
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
   const DEF: Record<string, SetCardDef> = Object.fromEntries(ALL_CARDS.map((c) => [c.id, c]));
@@ -36,6 +38,7 @@
     self: ['Du kannst dich nicht selbst einladen.', 'You cannot invite yourself.'],
     friend: ['Nur Freunde können eingeladen werden.', 'Only friends can be invited.'],
     stake: ['Ungültiger Einsatz (0 bis 1 000).', 'Invalid stake (0 to 1,000).'],
+    prize: ['Der Preis ist schon abgeholt.', 'The prize was already collected.'],
     account: ['Mit Einsatz geht es erst mit einem älteren, angemeldeten Konto (kein Gast).', 'With a stake you need an older, signed-in account (no guest).'],
     deck: ['Dieses Deck geht nicht (6 verschiedene eigene Karten).', 'This deck does not work (6 different cards you own).'],
     funds: ['Zu wenig Credits für den Einsatz.', 'Not enough credits for the stake.'],
@@ -61,7 +64,9 @@
 
   let alive = true;
   let list = $state<FD[] | null>(null);
-  let curId = $state<string | null>(null);
+  let curId = $state<string | null>(untrack(() => openId));
+  let now = $state(Date.now());
+  let listAt = Date.now();
   let busy = $state(false);
   let inviting = $state(false);
   let to = $state('');
@@ -76,10 +81,11 @@
 
   const cur = $derived(list?.find((x) => x.id === curId) ?? null);
   const friends = $derived((friendList.list ?? []).filter((f) => f.state === 'friend'));
-  const incoming = $derived(list?.filter((x) => x.status === 'invited' && !x.invited_by_me) ?? []);
-  const outgoing = $derived(list?.filter((x) => x.status === 'invited' && x.invited_by_me) ?? []);
-  const running = $derived(list?.filter((x) => x.status === 'open') ?? []);
-  const done = $derived(list?.filter((x) => !['invited', 'open'].includes(x.status)) ?? []);
+  const shown = $derived(list?.filter((x) => !x.cup) ?? []);
+  const incoming = $derived(shown.filter((x) => x.status === 'invited' && !x.invited_by_me));
+  const outgoing = $derived(shown.filter((x) => x.status === 'invited' && x.invited_by_me));
+  const running = $derived(shown.filter((x) => x.status === 'open'));
+  const done = $derived(shown.filter((x) => !['invited', 'open'].includes(x.status)));
   const budget = $derived(cap ?? BUDGET);
   const over = (x: Deck) => deckCost(x.cards) > budget;
   /** First deck that fits the budget (0 = none): the default for invitations. */
@@ -89,7 +95,7 @@
   /** Take over a fresh list; a new round while a duel is on the table triggers the reveal of its last result. */
   function take(l: FD[]) {
     const old = cur;
-    list = l;
+    list = l; listAt = Date.now();
     const n = l.find((x) => x.id === curId);
     if (old && n && n.round > old.round && n.last) { reveal = n.last; picked = null; dbl = false; sfx(n.last.won === 'me' ? 'win' : n.last.won === 'opp' ? 'lose' : 'stop'); }
     if (n && old && old.status === 'open' && n.status !== 'open') syncWallet();
@@ -103,9 +109,12 @@
     load(); loadFriends();
     if (!inSlot) inSlot = okSlot;
   });
+  // an opened duel that is not in the list (any more): back to where we came from
+  $effect(() => { if (openId && list && !cur) onhome?.(); });
   onMount(() => {
+    const tick = setInterval(() => (now = Date.now()), 1000);
     const id = setInterval(() => { if (!document.hidden && account.user && list?.some((x) => x.turn === 'opp' && x.status === 'open')) load(); }, 5000);
-    return () => clearInterval(id);
+    return () => { clearInterval(id); clearInterval(tick); };
   });
 
   async function act(fn: string, args: object, wallet_ = false) {
@@ -128,16 +137,21 @@
     if (r) { sfx('shuffle'); await load(); open(x.id); }
   }
   async function decline(x: FD) { if (await act('fd_leave', { p_id: x.id }, true)) load(); }
-  const claim = (x: FD) => x.status === 'open' && x.turn === 'opp' && Date.now() - Date.parse(x.moved_at) > DAY;
+  const claim = (x: FD) => !x.cup && x.status === 'open' && x.turn === 'opp' && Date.now() - Date.parse(x.moved_at) > DAY;
   async function leave(x: FD) {
-    const msg = claim(x)
+    const msg = x.cup
+      ? L('Wirklich aufgeben? Du scheidest aus dem Turnier aus.', 'Really give up? You drop out of the tournament.')
+      : claim(x)
       ? L('Der Gegner ist seit über 24 Stunden am Zug. Duell für dich beenden und beide Einsätze nehmen?', 'Your opponent has been on the move for over 24 hours. End the duel in your favour and take both stakes?')
       : L(`Wirklich aufgeben? ${x.opp.name} bekommt beide Einsätze (${fmt(2 * x.stake)}).`, `Really give up? ${x.opp.name} gets both stakes (${fmt(2 * x.stake)}).`);
     if (!confirm(msg)) return;
     if (await act('fd_leave', { p_id: x.id }, true)) { curId = null; load(); }
   }
   function open(id: string) { curId = id; picked = null; dbl = false; reveal = null; }
-  function home() { curId = null; load(); }
+  function home() { if (onhome) { onhome(); return; } curId = null; load(); }
+  /** Thinking time left (s) for one side, counted down since the list arrived (only the side on the move runs). */
+  const left = (x: FD, i: 0 | 1) => (x.clock ? Math.max(0, Math.floor(x.clock[i] - ((i === 0 ? x.turn === 'me' : x.turn === 'opp') && x.status === 'open' ? (now - listAt) / 1000 : 0))) : null);
+  const hms = (s: number) => `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 
   async function play(card: string, k: number) {
     if (!cur) return;
@@ -272,7 +286,9 @@
       <small class="muted">{L('Runde', 'Round')} {reveal ? d.round - 1 : Math.min(d.round, DECK)}/{DECK}</small>
       <span><b>{d.score[1]}</b> {d.opp.name}</span>
     </div>
-    {@render pot(d.stake)}
+    {#if d.cup}
+      {#if d.clock}<span class="ui-badge" class:warn={(left(d, 0) ?? 1) < 3600}><CardIcon name="clock" size={13} />{L('Deine Zeit', 'Your time')} {hms(left(d, 0)!)}</span> <span class="ui-badge neutral"><CardIcon name="clock" size={13} />{d.opp.name} {hms(left(d, 1)!)}</span>{/if}
+    {:else}{@render pot(d.stake)}{/if}
 
     {#if reveal}
       {@const r = reveal}
@@ -288,9 +304,10 @@
     {:else if d.status !== 'open'}
       <div class="table result">
         <h2>{d.status === 'won' ? L('Gewonnen!', 'You win!') : d.status === 'lost' ? L('Nicht gewonnen', 'Not this time') : d.status === 'draw' ? L('Unentschieden', 'Draw') : L('Abgesagt', 'Called off')}</h2>
-        {#if d.score[0] === d.score[1] && d.margin && d.status !== 'off'}<small class="muted">{d.margin[0] === d.margin[1] ? L('Gleichstand auch im Vorsprung: Einsätze zurück.', 'Level on lead too: stakes back.') : L(`Punkte gleich, entschieden nach Vorsprung ${d.margin[0]}:${d.margin[1]}.`, `Points level, decided by lead ${d.margin[0]}:${d.margin[1]}.`)}</small>{/if}
-        <small class="muted">{d.status === 'won' ? L(`Du bekommst ${fmt(2 * d.stake)} Credits.`, `You get ${fmt(2 * d.stake)} credits.`) : d.status === 'draw' ? L('Jeder bekommt seinen Einsatz zurück.', 'Everyone gets their stake back.') : d.status === 'lost' ? L(`${d.opp.name} bekommt beide Einsätze.`, `${d.opp.name} takes both stakes.`) : ''}</small>
-        <button class="btn" onclick={home}>{L('Zur Übersicht', 'To overview')}</button>
+        {#if d.cup && d.score[0] === d.score[1] && d.status !== 'off'}<small class="muted">{L('Unentschieden: das günstigere Deck kommt weiter, sonst entscheidet das Los.', 'Draw: the cheaper deck advances, otherwise lots decide.')}</small>
+        {:else if d.score[0] === d.score[1] && d.margin && d.status !== 'off'}<small class="muted">{d.margin[0] === d.margin[1] ? L('Gleichstand auch im Vorsprung: Einsätze zurück.', 'Level on lead too: stakes back.') : L(`Punkte gleich, entschieden nach Vorsprung ${d.margin[0]}:${d.margin[1]}.`, `Points level, decided by lead ${d.margin[0]}:${d.margin[1]}.`)}</small>{/if}
+        <small class="muted">{d.cup ? (d.status === 'won' ? L('Du bist eine Runde weiter.', 'You advance.') : d.status === 'lost' ? L('Du bist ausgeschieden.', 'You are out.') : '') : d.status === 'won' ? L(`Du bekommst ${fmt(2 * d.stake)} Credits.`, `You get ${fmt(2 * d.stake)} credits.`) : d.status === 'draw' ? L('Jeder bekommt seinen Einsatz zurück.', 'Everyone gets their stake back.') : d.status === 'lost' ? L(`${d.opp.name} bekommt beide Einsätze.`, `${d.opp.name} takes both stakes.`) : ''}</small>
+        <button class="btn" onclick={home}>{onhome ? L('Zum Turnier', 'To tournament') : L('Zur Übersicht', 'To overview')}</button>
       </div>
     {:else}
       <div class="table">
@@ -305,8 +322,7 @@
           <small class="muted">{L(`${d.opp.name} ist am Zug …`, `Waiting for ${d.opp.name} …`)}</small>
         {:else if d.attack === 'opp'}
           <small class="muted">{L(`${d.opp.name} greift an mit`, `${d.opp.name} attacks with`)}</small>
-          <strong class="call">{d.value === 0 ? L('Kraft', 'Power') : L(`Wert ${d.value}`, `Value ${d.value}`)}</strong>
-          {#if d.value}<span class="ui-badge neutral">{[...new Set((d.hand ?? []).map((id) => label(DEF[id], d.value!)))].join(' / ')}</span>{/if}
+          <strong class="call">{[...new Set((d.hand ?? []).map((id) => label(DEF[id], d.value!)))].join(' / ')}</strong>
           <small class="muted">{L('Wähle deine Karte.', 'Pick your card.')}</small>
         {:else if picked}
           <small class="muted">{nm(DEF[picked])}: {L('Wähle den Wert.', 'Pick the value.')}</small>
@@ -335,7 +351,7 @@
         {/each}
       </div>
       <button class="btn sm ghost" disabled={busy} onclick={() => leave(d)}>
-        {claim(d) ? L('Gegner ist 24 h nicht am Zug: Sieg beanspruchen', 'Opponent idle for 24 h: claim the win') : L('Aufgeben (Gegner bekommt beide Einsätze)', 'Give up (opponent gets both stakes)')}
+        {d.cup ? L('Aufgeben (du scheidest aus dem Turnier aus)', 'Give up (you drop out of the tournament)') : claim(d) ? L('Gegner ist 24 h nicht am Zug: Sieg beanspruchen', 'Opponent idle for 24 h: claim the win') : L('Aufgeben (Gegner bekommt beide Einsätze)', 'Give up (opponent gets both stakes)')}
       </button>
     {/if}
   {/if}

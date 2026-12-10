@@ -48,9 +48,24 @@ export type Slots = { open: number; unlock: Record<string, number>; price: numbe
 export type State = { decks: Deck[]; slots?: Slots; budget?: number; cleared: number[]; stages: Stage[]; loan: string[]; duel: Duel | null };
 export type CupEntry = {
   slot: number; round: number; status: 'playing' | 'out' | 'won'; prize?: number;
-  bracket: { name: string; me: boolean; cost: number }[]; results: number[][];
+  bracket: Seat[]; results: (number | null)[][]; first_win?: FirstWin | null;
 };
-export type Cup = { day: string; fee: number; prizes: { win: number; final: number; semi: number }; entry: CupEntry | null };
+export type Seat = { name: string; me: boolean; cost: number; bot?: boolean };
+/** Special prize of the first tournament win: credits, a pack, the nametag `title-cup-champion`. */
+export type CupFirst = { credits: number; pack: string; title: string; got: boolean };
+export type FirstWin = { credits: number; pack: string; cards: string[]; title: string };
+export type Cup = { day: string; fee: number; prizes: { win: number; final: number; semi: number }; first?: CupFirst | null; entry: CupEntry | null };
+/** Player tournament (migration 054): 8 seats, bots fill up. Seats are empty while gathering. */
+export type PCup = {
+  id: string; status: 'gather' | 'playing' | 'done'; n: number; pot: number; starts_at: string | null; round: number;
+  seats: Seat[]; results: (number | null)[][]; out: number | null; champion: boolean;
+  match: null | { round: number; kind: 'bot' | 'player'; duel: string | null; opp: string; deadline: string | null; turn: 'me' | 'opp' | null };
+  prize: number; paid: boolean; first_win: FirstWin | null;
+};
+export type PCState = {
+  fee: number; wait_hours: number; clock_hours: number; weights: { win: number; final: number; semi: number };
+  lobby: { n: number; names: string[]; starts_at: string | null }; mine: PCup | null;
+};
 
 export const SLOTS_DEFAULT: Slots = { open: 2, unlock: { '3': 4, '4': 8 }, price: 25000, bought: false };
 
@@ -69,6 +84,8 @@ const WHY: Record<string, [string, string]> = {
   double: ['Doppeln ist jetzt nicht erlaubt.', 'Doubling is not allowed now.'],
   funds: ['Zu wenig Credits.', 'Not enough credits.'],
   done: ['Das ist schon erledigt.', 'That is already done.'],
+  account: ['Für Turniere braucht es ein älteres, angemeldetes Konto (kein Gast).', 'Tournaments need an older, signed-in account (no guest).'],
+  prize: ['Der Preis ist schon abgeholt.', 'The prize was already collected.'],
 };
 /** Dev only (never true in a production build): `#/duel?mock` runs the page on made-up data. */
 export const isMock = () => import.meta.env.DEV && /[?&]mock\b/.test(location.hash);

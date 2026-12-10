@@ -33,7 +33,7 @@ export const ITEM_NAMES: Record<string, [string, string]> = {
   'title-wordsmith': ['Wortschmied', 'Wordsmith'], 'title-oracle': ['Wort-Orakel', 'Word Oracle'],
   'title-eidetic': ['Fotogedächtnis', 'Eidetic'], 'title-fleet-admiral': ['Flottenadmiral', 'Fleet Admiral'],
   'title-lexicon': ['Wandelndes Lexikon', 'Walking Lexicon'], 'title-tank-ace': ['Panzerass', 'Tank Ace'],
-  'title-architect': ['Baumeister', 'Block Architect'],
+  'title-architect': ['Baumeister', 'Block Architect'], 'title-cup-champion': ['Turniersieger', 'Tournament Champion'],
   'frame-silver': ['Silberrahmen', 'Silver frame'], 'frame-gold': ['Goldrahmen', 'Gold frame'], 'frame-neon': ['Neonrahmen', 'Neon frame'],
 };
 export const UNLOCK_TITLES: { id: string; game: string; pending?: true }[] = [
@@ -57,7 +57,7 @@ export const UNLOCK_TITLES: { id: string; game: string; pending?: true }[] = [
   { id: 'title-wordsmith', game: 'words' }, { id: 'title-oracle', game: 'words' },
   { id: 'title-eidetic', game: 'memory' }, { id: 'title-fleet-admiral', game: 'ships' },
   { id: 'title-lexicon', game: 'slf' }, { id: 'title-tank-ace', game: 'tanks' },
-  { id: 'title-architect', game: 'tetris' },
+  { id: 'title-architect', game: 'tetris' }, { id: 'title-cup-champion', game: 'duel-cup' },
 ];
 export const itemName = (id: string | null | undefined) => (id ? (ITEM_NAMES[id] ? L(...ITEM_NAMES[id]) : id) : '');
 
