@@ -10,7 +10,7 @@ export interface SetCardDef {
   type: CardType;
   rarity: Exclude<Rarity, 'variant'>;
   power: number;
-  /** Zwei gruppenspezifische Werte 1..99 (Labels: STAT_LABELS); null bei Orten und Ranglisten. */
+  /** Zwei gruppenspezifische Werte 1..99 (Labels: STAT_LABELS); bei allen Gruppen gesetzt. */
   stats: [number, number] | null;
   flavor: [string, string];
   /** 2 = exklusive Erfolgs-Karte (sonst Serie 1). */
@@ -36,9 +36,9 @@ export const STAT_LABELS: Record<CardGroup, [[string, string], [string, string]]
   derby: [['Tempo', 'Speed'], ['Ausdauer', 'Stamina']],
   cards: [['Köpfchen', 'Brains'], ['Glück', 'Luck']],
   doodle: [['Fantasie', 'Imagination'], ['Chaos', 'Chaos']],
-  place: null,
-  rank: null,
-  ach: null,
+  place: [['Atmosphäre', 'Atmosphere'], ['Andrang', 'Crowd']],
+  rank: [['Ruhm', 'Fame'], ['Ausdauer', 'Endurance']],
+  ach: [['Glanz', 'Shine'], ['Seltenheit', 'Rarity']],
 };
 
 const c = (
@@ -332,61 +332,61 @@ export const CARD_SET_1: readonly SetCardDef[] = [
   ]),
 
   // Orte (067–072)
-  c(67, 'place-lobby', ['Lobby', 'Lobby'], 'place', 'place', 'common', 38, null, [
+  c(67, 'place-lobby', ['Lobby', 'Lobby'], 'place', 'place', 'common', 38, [31, 27], [
     'Hier fängt jede Serie an. Zwischen Neonschild und Papp-Skyline wartet der nächste Tisch auf dich.',
     'Every streak starts right here. Between the neon sign and the paper skyline, the next table is waiting for you.',
   ]),
-  c(68, 'place-arena', ['Panzer-Arena', 'Tank Arena'], 'place', 'place', 'common', 42, null, [
+  c(68, 'place-arena', ['Panzer-Arena', 'Tank Arena'], 'place', 'place', 'common', 42, [30, 34], [
     'Sand, Kisten und acht scharfe Ecken für Abpraller. Wer hier gewinnt, hat die Wand besser gelesen als den Gegner.',
     'Sand, crates, and eight sharp corners for ricochets. Whoever wins here read the wall better than the opponent.',
   ]),
-  c(69, 'place-lotto-drum', ['Lotto-Trommel', 'Lotto Drum'], 'place', 'place', 'common', 35, null, [
+  c(69, 'place-lotto-drum', ['Lotto-Trommel', 'Lotto Drum'], 'place', 'place', 'common', 35, [29, 25], [
     'Handkurbel aus Blech, Kugeln aus Papier. Einmal am Tag dreht sie sich für alle und zieht die Gewinnzahlen.',
     'Hand-cranked tin drum packed with paper balls. Once a day it turns for everyone and draws the winning numbers.',
   ]),
-  c(70, 'place-bonus', ['Tagesbonus', 'Daily Bonus'], 'place', 'place', 'uncommon', 47, null, [
+  c(70, 'place-bonus', ['Tagesbonus', 'Daily Bonus'], 'place', 'place', 'uncommon', 47, [33, 39], [
     'Alle fünfzehn Minuten ein warmes Leuchten aus der Kiste. Wer wartet, bekommt etwas Spielgeld zum Weiterspielen.',
     'Every fifteen minutes, a warm glow from the gift box. Those who wait get a little play money to keep going.',
   ]),
-  c(71, 'place-lotto-draw', ['Lotto-Ziehung', 'Lotto Draw'], 'place', 'place', 'uncommon', 54, null, [
+  c(71, 'place-lotto-draw', ['Lotto-Ziehung', 'Lotto Draw'], 'place', 'place', 'uncommon', 54, [44, 39], [
     'Bunte Papierkugeln rollen über die Papprutsche. Sechs Zahlen entscheiden, wer heute den Topf teilt.',
     'Colored paper balls rolling down the cardboard chute. Six numbers decide who shares today\'s pot.',
   ]),
-  c(72, 'place-vault', ['Tresor', 'Vault'], 'place', 'place', 'holo', 75, null, [
+  c(72, 'place-vault', ['Tresor', 'Vault'], 'place', 'place', 'holo', 75, [53, 62], [
     'Schwere Blechtür, einen Spalt breit für Gewinner offen. Dahinter liegt, was der Tisch über die Wochen behalten hat.',
     'Heavy tin door left ajar with warm light spilling out. Behind it lies whatever the table has kept over the weeks.',
   ]),
 
   // Ranglisten-Spezial (073–080)
-  c(73, 'rank-cup-bronze', ['Bronze-Pokal', 'Bronze Cup'], 'rank', 'place', 'common', 36, null, [
+  c(73, 'rank-cup-bronze', ['Bronze-Pokal', 'Bronze Cup'], 'rank', 'place', 'common', 36, [30, 25], [
     'Der dritte Podestplatz zählt genauso. Wer ihn holt, steht in der Rangliste und hat den Anfang geschafft.',
     'The third step on the podium counts just as much. Whoever takes it is on the leaderboard and has made a start.',
   ]),
-  c(74, 'rank-cup-silver', ['Silber-Pokal', 'Silver Cup'], 'rank', 'place', 'common', 41, null, [
+  c(74, 'rank-cup-silver', ['Silber-Pokal', 'Silver Cup'], 'rank', 'place', 'common', 41, [29, 34], [
     'Knapp vorbei ist manchmal richtig stark. Nur ein einziger Lauf trennt dich vom obersten Platz.',
     'Just short of first can still be a mighty run. A single attempt separates you from the top spot.',
   ]),
-  c(75, 'rank-stamp', ['Stempelkarte', 'Stamp Card'], 'rank', 'place', 'common', 33, null, [
+  c(75, 'rank-stamp', ['Stempelkarte', 'Stamp Card'], 'rank', 'place', 'common', 33, [27, 23], [
     'Jeder geprüfte Lauf bekommt einen runden Abdruck. Gestempelt heisst: nachgespielt und für echt befunden.',
     'Every verified run earns one crisp ink stamp. Stamped means replayed and found genuine.',
   ]),
-  c(76, 'rank-flag', ['Zielflagge', 'Finish Flag'], 'rank', 'arcade', 'uncommon', 56, null, [
+  c(76, 'rank-flag', ['Zielflagge', 'Finish Flag'], 'rank', 'arcade', 'uncommon', 56, [40, 46], [
     'Kariertes Papier am Blechmast: Endspurt. Wer zuerst darunter durchläuft, schreibt seinen Namen aufs Brett.',
     'Checkered paper on a tin pole: final sprint. Whoever crosses beneath it first writes their name on the board.',
   ]),
-  c(77, 'rank-stopwatch', ['Stoppuhr', 'Stopwatch'], 'rank', 'place', 'uncommon', 58, null, [
+  c(77, 'rank-stopwatch', ['Stoppuhr', 'Stopwatch'], 'rank', 'place', 'uncommon', 58, [48, 41], [
     'Jede Zehntelsekunde zählt auf dem Server. Geschummelt wird hier nicht, die Uhr läuft für alle gleich.',
     'Every tenth of a second is measured by the server. No cheating here, the clock runs the same for everyone.',
   ]),
-  c(78, 'rank-cup-gold', ['Gold-Pokal', 'Gold Cup'], 'rank', 'place', 'holo', 77, null, [
+  c(78, 'rank-cup-gold', ['Gold-Pokal', 'Gold Cup'], 'rank', 'place', 'holo', 77, [55, 63], [
     'Zwei Henkel, ein Podest, null Zweifel. Der Platz an der Spitze gehört dem, der am Ende vorn liegt.',
     'Two handles, one podium, zero doubt. The top spot belongs to whoever is ahead when the week ends.',
   ]),
-  c(79, 'rank-medal', ['Wochensieger-Medaille', 'Weekly Winner Medal'], 'rank', 'place', 'holo', 74, null, [
+  c(79, 'rank-medal', ['Wochensieger-Medaille', 'Weekly Winner Medal'], 'rank', 'place', 'holo', 74, [60, 53], [
     'Verliehen am Montag um Mitternacht Zürcher Zeit. Die Woche endet, das Brett wird archiviert, die Besten bleiben.',
     'Awarded Monday at midnight, Zurich time. The week ends, the board is archived, and the best stay on record.',
   ]),
-  c(80, 'rank-hall', ['Ruhmeshalle', 'Hall of Fame'], 'rank', 'place', 'ultra', 91, null, [
+  c(80, 'rank-hall', ['Ruhmeshalle', 'Hall of Fame'], 'rank', 'place', 'ultra', 91, [65, 74], [
     'Regal um Regal voller Pokale im warmen Licht. Hier stehen alle, die einmal ganz oben waren.',
     'Shelf after shelf of cups bathed in warm light. Everyone who ever reached the very top stands here.',
   ]),
@@ -412,43 +412,43 @@ export const CARD_SET_1: readonly SetCardDef[] = [
     'Zieht eine leuchtende Tintenlinie über nachtblaues Papier.',
     'Draws a glowing line of ink across dark blue paper.',
   ]),
-  c(86, 'place-jackpot', ['Goldene Ziehung', 'Golden Draw'], 'place', 'place', 'gold', 99, null, [
+  c(86, 'place-jackpot', ['Goldene Ziehung', 'Golden Draw'], 'place', 'place', 'gold', 99, [80, 72], [
     'Die Blechtrommel läuft über vor Goldkugeln und Konfetti. Einmal gezogen, gehört der ganze Topf einem einzigen Namen.',
     'The tin drum overflows with golden balls and confetti. Once drawn, the entire pot belongs to a single name.',
   ]),
 ];
 
 /** Serie 2 «Exklusiv»: je eine Ultra-Karte pro Spiel, nur über Spezial- und Meister-Erfolge (024–026). */
-const x = (no: number, game: string, name: [string, string], type: CardType, power: number, flavor: [string, string]): SetCardDef =>
-  ({ ...c(no, 'ach-' + game, name, 'ach', type, 'ultra', power, null, flavor), series: 2 });
+const x = (no: number, game: string, name: [string, string], type: CardType, power: number, stats: [number, number], flavor: [string, string]): SetCardDef =>
+  ({ ...c(no, 'ach-' + game, name, 'ach', type, 'ultra', power, stats, flavor), series: 2 });
 export const CARD_ACH: readonly SetCardDef[] = [
-  x(1, 'blackjack', ['Einundzwanzig', 'Twenty-One'], 'cards', 90, ['Tausend Hände gespielt, und die Karten zählen jetzt für dich.', 'A thousand hands played, and now the cards count for you.']),
-  x(2, 'holdem', ['Königspaar', 'Royal Pair'], 'cards', 91, ['Zwei Kronen auf der Hand, und der ganze Tisch wird still.', 'Two crowns in hand, and the whole table goes quiet.']),
-  x(3, 'jass', ['Stöckmeister', 'Stöck Master'], 'cards', 90, ['Wer tausend Runden gejasst hat, ruft Stöck schon im Schlaf.', 'After a thousand rounds of Jass you call Stöck in your sleep.']),
-  x(4, 'durak', ['Trumpfkrone', 'Trump Crown'], 'cards', 90, ['Nie mehr der Narr am Tisch: der Trumpf gehorcht dir.', 'Never the fool at the table again: trumps obey you.']),
-  x(5, 'roulette', ['Messingkessel', 'Brass Wheel'], 'slot', 91, ['Der Kessel dreht sich, die Kugel kennt deinen Namen.', 'The wheel spins, and the ball knows your name.']),
-  x(6, 'slots', ['Sternenautomat', 'Star Machine'], 'slot', 92, ['Tausend Hebel gezogen, und jede Walze leuchtet wie ein Stern.', 'A thousand pulls, and every reel shines like a star.']),
-  x(7, 'rocket', ['Goldschweif', 'Gold Trail'], 'arcade', 91, ['Zieht einen goldenen Schweif bis ganz nach oben.', 'Leaves a golden trail all the way to the top.']),
-  x(8, 'mines', ['Diamantfeld', 'Diamond Field'], 'arcade', 90, ['Unter jedem Feld ein Diamant, wenn man weiss, wo man tritt.', 'A diamond under every tile, if you know where to step.']),
-  x(9, 'plinko', ['Messingregen', 'Brass Rain'], 'arcade', 90, ['Tausend Kugeln gefallen, und alle klingen nach Gewinn.', 'A thousand balls dropped, and every one rings like a win.']),
-  x(10, 'tanks', ['Lorbeerpanzer', 'Laurel Tank'], 'tank', 93, ['Ein Papp-Veteran mit Lorbeer am Rohr.', 'A cardboard veteran with laurels on its barrel.']),
-  x(11, 'derby', ['Siegerpferd', 'Winning Horse'], 'derby', 91, ['Tausend Rennen gelaufen, immer eine Nasenlänge vorn.', 'A thousand races run, always a nose ahead.']),
-  x(12, 'baccarat', ['Samtschlitten', 'Velvet Shoe'], 'cards', 90, ['Zwei Karten, ein Paar, und der Schlitten glänzt wie neu.', 'Two cards, a pair, and the shoe shines like new.']),
-  x(13, 'threecard', ['Drei Kronen', 'Three Crowns'], 'cards', 91, ['Drei Könige in einer Reihe, so selten wie ein Sternschnuppen-Abend.', 'Three kings in a row, rare as a night of shooting stars.']),
-  x(14, 'keno', ['Goldraster', 'Golden Grid'], 'arcade', 90, ['Die Kugeln fallen genau dorthin, wo du sie haben wolltest.', 'The balls land exactly where you wanted them.']),
-  x(15, 'scratch', ['Silberlocke', 'Silver Curl'], 'arcade', 90, ['Unter der Folie drei Sterne und ein leises Klingeln.', 'Under the foil, three stars and a quiet chime.']),
-  x(16, 'hop', ['Brillenhuhn', 'Goggle Hen'], 'arcade', 90, ['Mit Schutzbrille über jeden Bach, ohne nasse Füsse.', 'Goggles on, over every stream, feet still dry.']),
-  x(17, 'crossy', ['Kronenhuhn', 'Crowned Hen'], 'arcade', 91, ['Hundert Schritte weit, und die Krone sitzt noch.', 'A hundred steps on, and the crown still sits tight.']),
-  x(18, 'g2048', ['Goldkachel', 'Golden Tile'], 'arcade', 91, ['Kupfer, Silber, Gold: am Ende bleibt nur eine Kachel.', 'Copper, silver, gold: in the end only one tile remains.']),
-  x(19, 'tetris', ['Blechturm', 'Tin Stack'], 'arcade', 91, ['Jede Lücke gefüllt, jede Reihe verschwunden.', 'Every gap filled, every row gone.']),
-  x(20, 'snake', ['Schlangenkönigin', 'Serpent Queen'], 'arcade', 90, ['So lang, dass sie sich selbst kaum noch sieht.', 'So long she can barely see her own tail.']),
-  x(21, 'minesweeper', ['Fähnchenmeister', 'Flag Master'], 'arcade', 90, ['Jede Mine markiert, bevor die Uhr nervös wird.', 'Every mine flagged before the clock gets nervous.']),
-  x(22, 'memory', ['Sternenpaar', 'Star Pair'], 'doodle', 90, ['Zwei Sterne, sofort gefunden, als wäre es ein Kinderspiel.', 'Two stars, found at once, as if it were child\'s play.']),
-  x(23, 'words', ['Wortlupe', 'Word Lens'], 'arcade', 90, ['Drei Versuche genügen, wenn die Lupe richtig liegt.', 'Three guesses are enough when the lens sits right.']),
-  x(24, 'lotto', ['Goldkurbel', 'Golden Crank'], 'place', 91, ['Die Trommel dreht sich, und deine Zahlen rollen heraus.', 'The drum turns, and your numbers roll out.']),
-  x(25, 'ships', ['Flottenadmiral', 'Fleet Admiral'], 'place', 91, ['Kein Schiff blieb unentdeckt, keine Welle unberührt.', 'No ship went unfound, no wave untouched.']),
-  x(26, 'slf', ['Heftmeister', 'Notebook Master'], 'doodle', 90, ['Jede Spalte gefüllt, bevor der Stift stumpf wird.', 'Every column filled before the pencil goes blunt.']),
-  x(27, 'doodle', ['Tintenwesen', 'Ink Creature'], 'doodle', 90, ['Aus einem Klecks wurde ein Wesen, das alle erraten.', 'A blot became a creature everyone guessed.']),
+  x(1, 'blackjack', ['Einundzwanzig', 'Twenty-One'], 'cards', 90, [64, 74], ['Tausend Hände gespielt, und die Karten zählen jetzt für dich.', 'A thousand hands played, and now the cards count for you.']),
+  x(2, 'holdem', ['Königspaar', 'Royal Pair'], 'cards', 91, [74, 65], ['Zwei Kronen auf der Hand, und der ganze Tisch wird still.', 'Two crowns in hand, and the whole table goes quiet.']),
+  x(3, 'jass', ['Stöckmeister', 'Stöck Master'], 'cards', 90, [64, 74], ['Wer tausend Runden gejasst hat, ruft Stöck schon im Schlaf.', 'After a thousand rounds of Jass you call Stöck in your sleep.']),
+  x(4, 'durak', ['Trumpfkrone', 'Trump Crown'], 'cards', 90, [74, 64], ['Nie mehr der Narr am Tisch: der Trumpf gehorcht dir.', 'Never the fool at the table again: trumps obey you.']),
+  x(5, 'roulette', ['Messingkessel', 'Brass Wheel'], 'slot', 91, [65, 74], ['Der Kessel dreht sich, die Kugel kennt deinen Namen.', 'The wheel spins, and the ball knows your name.']),
+  x(6, 'slots', ['Sternenautomat', 'Star Machine'], 'slot', 92, [75, 66], ['Tausend Hebel gezogen, und jede Walze leuchtet wie ein Stern.', 'A thousand pulls, and every reel shines like a star.']),
+  x(7, 'rocket', ['Goldschweif', 'Gold Trail'], 'arcade', 91, [65, 74], ['Zieht einen goldenen Schweif bis ganz nach oben.', 'Leaves a golden trail all the way to the top.']),
+  x(8, 'mines', ['Diamantfeld', 'Diamond Field'], 'arcade', 90, [74, 64], ['Unter jedem Feld ein Diamant, wenn man weiss, wo man tritt.', 'A diamond under every tile, if you know where to step.']),
+  x(9, 'plinko', ['Messingregen', 'Brass Rain'], 'arcade', 90, [64, 74], ['Tausend Kugeln gefallen, und alle klingen nach Gewinn.', 'A thousand balls dropped, and every one rings like a win.']),
+  x(10, 'tanks', ['Lorbeerpanzer', 'Laurel Tank'], 'tank', 93, [76, 66], ['Ein Papp-Veteran mit Lorbeer am Rohr.', 'A cardboard veteran with laurels on its barrel.']),
+  x(11, 'derby', ['Siegerpferd', 'Winning Horse'], 'derby', 91, [65, 74], ['Tausend Rennen gelaufen, immer eine Nasenlänge vorn.', 'A thousand races run, always a nose ahead.']),
+  x(12, 'baccarat', ['Samtschlitten', 'Velvet Shoe'], 'cards', 90, [74, 64], ['Zwei Karten, ein Paar, und der Schlitten glänzt wie neu.', 'Two cards, a pair, and the shoe shines like new.']),
+  x(13, 'threecard', ['Drei Kronen', 'Three Crowns'], 'cards', 91, [65, 74], ['Drei Könige in einer Reihe, so selten wie ein Sternschnuppen-Abend.', 'Three kings in a row, rare as a night of shooting stars.']),
+  x(14, 'keno', ['Goldraster', 'Golden Grid'], 'arcade', 90, [74, 64], ['Die Kugeln fallen genau dorthin, wo du sie haben wolltest.', 'The balls land exactly where you wanted them.']),
+  x(15, 'scratch', ['Silberlocke', 'Silver Curl'], 'arcade', 90, [64, 74], ['Unter der Folie drei Sterne und ein leises Klingeln.', 'Under the foil, three stars and a quiet chime.']),
+  x(16, 'hop', ['Brillenhuhn', 'Goggle Hen'], 'arcade', 90, [74, 64], ['Mit Schutzbrille über jeden Bach, ohne nasse Füsse.', 'Goggles on, over every stream, feet still dry.']),
+  x(17, 'crossy', ['Kronenhuhn', 'Crowned Hen'], 'arcade', 91, [65, 74], ['Hundert Schritte weit, und die Krone sitzt noch.', 'A hundred steps on, and the crown still sits tight.']),
+  x(18, 'g2048', ['Goldkachel', 'Golden Tile'], 'arcade', 91, [74, 65], ['Kupfer, Silber, Gold: am Ende bleibt nur eine Kachel.', 'Copper, silver, gold: in the end only one tile remains.']),
+  x(19, 'tetris', ['Blechturm', 'Tin Stack'], 'arcade', 91, [65, 74], ['Jede Lücke gefüllt, jede Reihe verschwunden.', 'Every gap filled, every row gone.']),
+  x(20, 'snake', ['Schlangenkönigin', 'Serpent Queen'], 'arcade', 90, [74, 64], ['So lang, dass sie sich selbst kaum noch sieht.', 'So long she can barely see her own tail.']),
+  x(21, 'minesweeper', ['Fähnchenmeister', 'Flag Master'], 'arcade', 90, [64, 74], ['Jede Mine markiert, bevor die Uhr nervös wird.', 'Every mine flagged before the clock gets nervous.']),
+  x(22, 'memory', ['Sternenpaar', 'Star Pair'], 'doodle', 90, [74, 64], ['Zwei Sterne, sofort gefunden, als wäre es ein Kinderspiel.', 'Two stars, found at once, as if it were child\'s play.']),
+  x(23, 'words', ['Wortlupe', 'Word Lens'], 'arcade', 90, [64, 74], ['Drei Versuche genügen, wenn die Lupe richtig liegt.', 'Three guesses are enough when the lens sits right.']),
+  x(24, 'lotto', ['Goldkurbel', 'Golden Crank'], 'place', 91, [74, 65], ['Die Trommel dreht sich, und deine Zahlen rollen heraus.', 'The drum turns, and your numbers roll out.']),
+  x(25, 'ships', ['Flottenadmiral', 'Fleet Admiral'], 'place', 91, [65, 74], ['Kein Schiff blieb unentdeckt, keine Welle unberührt.', 'No ship went unfound, no wave untouched.']),
+  x(26, 'slf', ['Heftmeister', 'Notebook Master'], 'doodle', 90, [74, 64], ['Jede Spalte gefüllt, bevor der Stift stumpf wird.', 'Every column filled before the pencil goes blunt.']),
+  x(27, 'doodle', ['Tintenwesen', 'Ink Creature'], 'doodle', 90, [64, 74], ['Aus einem Klecks wurde ein Wesen, das alle erraten.', 'A blot became a creature everyone guessed.']),
 ];
 /** Alles, was im Inventar liegen kann (Besitz auflösen, anzeigen). Packs, Markt und Wonder Pick bleiben bei CARD_SET_1. */
 export const ALL_CARDS: readonly SetCardDef[] = [...CARD_SET_1, ...CARD_ACH];

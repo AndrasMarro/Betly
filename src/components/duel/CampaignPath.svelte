@@ -50,7 +50,7 @@
     <div class="zone z-{z.field}" style="top:{z.from * ROW}px;height:{(z.to - z.from + 1) * ROW}px" aria-hidden="true">
       {#each stages.slice(z.from, z.to + 1) as s, j (s.n)}
         {@const i = z.from + j}
-        <span class="deco" class:l={xs[i] >= 50} style="top:{(j + 0.5) * ROW}px;--r:{(i % 3 - 1) * 9}deg"><FieldIcon name={z.field} size={pw < 560 ? 62 : 92} /></span>
+        <span class="deco" class:l={xs[i] >= 50} style="top:{(j + 0.5) * ROW}px;--r:{(i % 3 - 1) * 9}deg"><FieldIcon name={z.field} size={pw < 560 ? 44 : 64} sw={1.1} /></span>
       {/each}
     </div>
   {/each}
@@ -115,8 +115,8 @@
   .z-derby { --t: #4fae5b; } .z-derby::before { background: repeating-linear-gradient(90deg, color-mix(in srgb, var(--t) 38%, transparent) 0 30px, transparent 30px 60px); }
   .z-cards { --t: #2f8f66; } .z-cards::before { background: linear-gradient(45deg, color-mix(in srgb, var(--t) 40%, transparent) 25%, transparent 25% 75%, color-mix(in srgb, var(--t) 40%, transparent) 75%) 0 0 / 30px 30px, linear-gradient(45deg, color-mix(in srgb, var(--t) 40%, transparent) 25%, transparent 25% 75%, color-mix(in srgb, var(--t) 40%, transparent) 75%) 15px 15px / 30px 30px; opacity: .3; }
   .z-doodle { --t: #d8c7a0; } .z-doodle::before { background: repeating-linear-gradient(180deg, transparent 0 25px, color-mix(in srgb, #5b8fd8 50%, transparent) 25px 26px); }
-  .deco { position: absolute; right: 2.5%; color: var(--t); opacity: .3; transform: translateY(-50%) rotate(var(--r)); filter: drop-shadow(0 0 12px color-mix(in srgb, var(--t) 50%, transparent)); }
-  .deco.l { right: auto; left: 2.5%; }
+  .deco { position: absolute; right: 4%; color: var(--t); opacity: .22; transform: translateY(-50%) rotate(var(--r)); }
+  .deco.l { right: auto; left: 4%; }
 
   .st { position: absolute; width: 0; height: 0; z-index: 2; }
   .node { position: absolute; left: -36px; top: -36px; z-index: 2; display: grid; place-items: center; width: 72px; height: 72px; border-radius: 50%; border: 3px solid var(--accent); background: radial-gradient(circle at 35% 28%, color-mix(in srgb, var(--accent) 34%, var(--surface-2)), var(--surface-2) 70%); color: var(--accent); font: inherit; cursor: pointer; box-shadow: 0 6px 0 -1px color-mix(in srgb, var(--accent) 45%, #000), 0 12px 20px -8px #000b; transition: transform .3s var(--spring-snappy), box-shadow .2s var(--ease-snap); }

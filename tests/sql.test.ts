@@ -944,6 +944,7 @@ async function best(db: PGlite, uid: string, score: number) {
   await db.exec(`drop function public.my_quests()`); // 031 added a column
   await db.exec(readFileSync(new URL('011_market.sql', dir), 'utf8')); // running it twice changes nothing
   await db.exec(readFileSync(new URL('031_claim_overflow_quests_lotto.sql', dir), 'utf8')); // re-running an old migration must not undo 031 here
+  await db.exec(readFileSync(new URL('049_quest_bonus.sql', dir), 'utf8')); // 011/031 just put back the old quest claim, 049 replaces it again (and running it twice changes nothing)
   await db.exec(`alter table public.ledger drop constraint if exists ledger_reason_check; alter table public.ledger add constraint ledger_reason_check check (reason in ('start', 'import', 'bonus', 'stake', 'payout', 'lotto', 'pack', 'market', 'shop', 'case', 'reward'))`); // 011 narrowed it again, 023 widens it
   await db.exec(readFileSync(new URL('015_wonder_trade.sql', dir), 'utf8')); // 015 replaces the lucky pick again
   await db.exec(`create or replace function public.trade_start() returns timestamptz language sql stable set search_path = '' as $$ select now() - interval '30 days' $$`);
@@ -1027,15 +1028,15 @@ async function best(db: PGlite, uid: string, score: number) {
   await fill(a, q1, !['run', 'pick'].includes(q1) && false);
   await set(a, `energy = 1, tokens = 1`);
   let r = (await claim(a, q1)).rows[0] as { energy: number; tokens: number };
-  assert.deepEqual([r.energy, r.tokens], [2, 1]);
+  assert.deepEqual([r.energy, r.tokens], [1, 1]); // since 049 a quest pays credits only, supplies stay (the bonus gives them)
   await assert.rejects(claim(a, q1), /claimed/);
   assert.equal((await quests(a))[0].claimed, true);
   await assert.rejects(claim(b, q1), /progress/);
   for (const bad of ['nope', ['pack', 'games3', 'stake5k', 'win2k', 'bonus3', 'run', 'pick'].find((x) => !qa.some((y) => y.quest === x))!]) await assert.rejects(claim(a, bad), /quest/, bad);
   await fill(a, q3);
-  r = (await claim(a, q3)).rows[0] as { energy: number; tokens: number }; assert.deepEqual([r.energy, r.tokens], [2, 2]); // third quest: a token
+  r = (await claim(a, q3)).rows[0] as { energy: number; tokens: number }; assert.deepEqual([r.energy, r.tokens], [1, 1]); // third quest: no token any more (049)
   await fill(a, q2); await set(a, `energy = 3`);
-  r = (await claim(a, q2)).rows[0] as { energy: number; tokens: number }; assert.equal(r.energy, 3); // capped
+  r = (await claim(a, q2)).rows[0] as { energy: number; tokens: number }; assert.equal(r.energy, 3); // unchanged (049)
   assert.equal((await call(b, `select * from public.quest_claims`)).rows.length, 0);
   assert.equal((await call(a, `select * from public.quest_claims`)).rows.length, 3);
   // claims of another day do not count today
@@ -1181,14 +1182,14 @@ async function best(db: PGlite, uid: string, score: number) {
   const fund = async (u: string, amt: number) => { await db.query(`update public.wallets set balance = balance + $2 where user_id = $1`, [u, amt]); await db.query(`insert into public.ledger (user_id, delta, reason) values ($1, $2, 'import')`, [u, amt]); };
   const buy = (u: string, item: string, req: string | null = crypto.randomUUID()) => call(u, `select public.buy_item($1, $2) r`, [item, req]).then((r) => (r.rows[0] as { r: { item: string; balance: number } }).r);
   const a = await user(db), b = await user(db), g = await user(db, { anon: true });
-  await fund(a, 50000);
+  await fund(a, 120000);
 
   // closed to anon, no direct writes
   for (const f of [`shop_list()`, `buy_item('theme-ember', null)`, `set_cosmetic('title', null)`]) await assert.rejects(call(null, `select * from public.${f}`), /permission denied/, f);
   await assert.rejects(call(a, `insert into public.owned_items (user_id, item_id) values ($1, 'theme-ember')`, [a]));
   await assert.rejects(call(a, `update public.shop_items set price = 1`));
   await assert.rejects(call(a, `update public.profiles set frame = 'frame-gold' where id = $1`, [a]));
-  assert.equal((await call(null, `select * from public.shop_items where not unlock_only`)).rows.length, 12);
+  assert.equal((await call(null, `select * from public.shop_items where not unlock_only`)).rows.length, 15);
 
   // purchase: -price, ownership, ledger
   const before = await bal(a);
@@ -1197,7 +1198,7 @@ async function best(db: PGlite, uid: string, score: number) {
   assert.equal((await q(db, `select 1 from public.owned_items where user_id = $1 and item_id = 'title-lucky'`, [a])).length, 1);
   assert.equal((await one<{ delta: string }>(db, `select delta::text from public.ledger where user_id = $1 and reason = 'shop'`, [a])).delta, '-10000.00');
   const list = (await call(a, `select * from public.shop_list()`)).rows as { id: string; kind: string; owned: boolean }[];
-  assert.equal(list.length, 12); assert.deepEqual(list.filter((x) => x.owned).map((x) => x.id), ['title-lucky']);
+  assert.equal(list.length, 15); assert.deepEqual(list.filter((x) => x.owned).map((x) => x.id), ['title-lucky']);
   assert.deepEqual(list.map((x) => x.kind), [...list.map((x) => x.kind)].sort());
 
   // second purchase: owned, nothing booked
@@ -1219,10 +1220,23 @@ async function best(db: PGlite, uid: string, score: number) {
   // same request twice: one booking
   const req = crypto.randomUUID(), b0 = await bal(a);
   await buy(a, 'back-gold', req); const again = await buy(a, 'back-gold', req);
-  assert.equal(again.item, 'back-gold'); assert.equal(await bal(a), b0 - 8000);
-  assert.equal((await q(db, `select 1 from public.ledger where user_id = $1 and delta = -8000`, [a])).length, 1);
+  assert.equal(again.item, 'back-gold'); assert.equal(await bal(a), b0 - 80000);
+  assert.equal((await q(db, `select 1 from public.ledger where user_id = $1 and delta = -80000`, [a])).length, 1);
   await assert.rejects(call(b, `select public.buy_item('back-night', $1)`, [req])); // a's request id is not reusable by b
   assert.equal((await q(db, `select 1 from public.owned_items where user_id = $1`, [b])).length, 0);
+
+  // 051: card backs by material; new price is booked, too little credit is refused, nothing is booked then
+  const cb = await user(db); // own player: the checks below expect b to own nothing
+  assert.deepEqual((await call(null, `select id, price from public.shop_items where kind = 'cardback' order by sort`)).rows.map((x: { price: number }) => x.price), [8000, 12000, 20000, 35000, 50000, 80000]);
+  await db.query(`update public.wallets set balance = 34999 where user_id = $1`, [cb]);
+  await assert.rejects(buy(cb, 'back-obsidian'), /funds/);
+  assert.equal(await bal(cb), 34999);
+  await db.query(`update public.wallets set balance = 35000 where user_id = $1`, [cb]);
+  assert.equal(Number((await buy(cb, 'back-obsidian')).balance), 0);
+  assert.equal((await q(db, `select 1 from public.ledger where user_id = $1 and reason = 'shop' and delta = -35000`, [cb])).length, 1);
+  // running 051 again keeps what the buyer owns
+  await db.exec(readFileSync(new URL('051_card_back_prices.sql', dir), 'utf8'));
+  assert.equal((await q(db, `select 1 from public.owned_items where user_id = $1 and item_id = 'back-obsidian'`, [cb])).length, 1);
 
   // guest: guest, nothing booked
   await fund(g, 50000);
@@ -1785,7 +1799,7 @@ async function best(db: PGlite, uid: string, score: number) {
   );
   await db.query(`insert into public.friends (from_id, to_id, accepted) values ($1, $2, true)`, [a, b]);
 
-  // shop_list keeps 12 store items; unlock-only titles cannot be bought or equipped before unlocking
+  // shop_list keeps 12 store items (this block stops before 051); unlock-only titles cannot be bought or equipped before unlocking
   assert.equal((await call(a, `select * from public.shop_list()`)).rows.length, 12);
   await db.query(`update public.wallets set balance = 50000 where user_id in ($1, $2)`, [a, b]);
   await assert.rejects(call(a, `select public.buy_item('title-eagle-eye', $1)`, [crypto.randomUUID()]), /item/);
@@ -1903,13 +1917,13 @@ async function best(db: PGlite, uid: string, score: number) {
   await assert.rejects(claim(b, 'jass-wins-5'), /notyet/);
   await assert.rejects(call(null, `select public.claim_achievement('jass-wins-5')`), /permission denied/);
 
-  // quest: credits on top of the energy/token, once
+  // quest: credits only (since 049), once
   const todays = (await q<{ quest: string }>(db, `select quest from public.quests_for(public.card_day()) order by ord`)).map((x) => x.quest);
   const quest = todays.find((x) => ['pack', 'bonus3', 'stake5k', 'win2k'].includes(x))!;
   assert.ok(quest);
   const rows = (await call(b, `select * from public.my_quests()`)).rows as { quest: string; credits: number }[];
   const credits = rows.find((x) => x.quest === quest)!.credits;
-  assert.ok(credits >= 500 && credits <= 2000);
+  assert.ok(credits >= 500 && credits <= 2500); // 049 raised the hard quests to 2 500
   if (quest === 'pack') await db.query(`insert into public.pack_opens (user_id, pack, cards) values ($1, 'basis', '{}')`, [b]);
   if (quest === 'bonus3') for (let i = 0; i < 3; i++) await db.query(`insert into public.ledger (user_id, delta, reason) values ($1, 1, 'bonus')`, [b]);
   if (quest === 'stake5k') await db.query(`insert into public.ledger (user_id, delta, reason, game) values ($1, -5000, 'stake', 'lotto')`, [b]);
@@ -2225,7 +2239,7 @@ async function best(db: PGlite, uid: string, score: number) {
     assert.equal(await bonus(200), 8);
   }
 
-  // full storage: the quest pays 2 500 credits instead of the energy or token
+  // full storage: since 049 a single quest pays only its credits (the 2 500 for full storage moved to the bonus for all three, see the 049 block)
   const q = await user(db);
   const first = (await db.query<{ quest: string }>(`select quest from public.quests_for(public.card_day()) order by ord`)).rows;
   const idx = first.findIndex((x) => ['pack', 'bonus3', 'stake5k', 'win2k'].includes(x.quest)), quest = first[idx].quest;
@@ -2239,7 +2253,7 @@ async function best(db: PGlite, uid: string, score: number) {
   const had = await bal(q);
   const r = (await call(q, `select * from public.claim_quest($1)`, [quest])).rows[0];
   assert.deepEqual([r.energy, r.tokens], [3, 3]);
-  assert.equal(await bal(q), had + credits + 2500);
+  assert.equal(await bal(q), had + credits);
   await assert.rejects(call(q, `select * from public.claim_quest($1)`, [quest]), /claimed/);
 }
 
@@ -2306,6 +2320,10 @@ async function best(db: PGlite, uid: string, score: number) {
   const { total, values, cost } = await import('../src/games/duel.ts');
   const db = await fresh(true);
   await db.exec(readFileSync(new URL('045_duel2.sql', dir), 'utf8')); // repeat safe
+  await db.exec(readFileSync(new URL('050_card_stats_all.sql', dir), 'utf8')); // repeat safe, stats stay the same
+  await db.exec(readFileSync(new URL('052_duel_stages_rebalance.sql', dir), 'utf8')); // repeat safe; 045 above had put the old decks back
+  assert.deepEqual((await db.query(`select n, edge, public.duel_deck_cost(bot) cost, (select count(*)::int from public.cards c where c.id = any (bot)) cards from public.duel_stages where n >= 11 order by n`)).rows,
+    [{ n: 11, edge: 3, cost: 18, cards: 6 }, { n: 12, edge: 7, cost: 18, cards: 6 }]);
   { // 039 itself stays repeat safe on the state before 045 (replaying it on top of 045 would bring the old rules back)
     const old = await fresh('044z'); await old.exec(readFileSync(new URL('039_duel.sql', dir), 'utf8'));
   }
@@ -2971,6 +2989,82 @@ async function best(db: PGlite, uid: string, score: number) {
   await assert.rejects(call(a, `select public.lucky_pick($1, null)`, [o5.id]), /energy/);
   await db.query(`update public.dust set energy = 4 where user_id = $1`, [a]);
   assert.equal((await call(a, `select public.lucky_pick($1, null) r`, [o5.id])).rows[0].r.energy, 0);
+}
+
+// ---------- 049 quest bonus ----------
+{
+  const db = await fresh(true); const a = await user(db), b = await user(db);
+  const call = (uid: string | null, sql: string, args: unknown[] = []) => as(db, uid, () => db.query(sql, args));
+  const bal = async (u: string) => Number((await db.query(`select balance from public.wallets where user_id = $1`, [u])).rows[0].balance);
+  const rewards = async (u: string) => Number((await db.query(`select coalesce(sum(delta), 0) s from public.ledger where user_id = $1 and reason = 'reward'`, [u])).rows[0].s);
+  const sup = async (u: string) => (await call(u, `select * from public.my_supplies()`)).rows[0] as { energy: number; tokens: number };
+  const setSup = async (u: string, e: number, t: number) => { await sup(u); await db.query(`update public.dust set energy = $2, tokens = $3 where user_id = $1`, [u, e, t]); }; // my_supplies first creates the row
+  const status = async (u: string) => (await call(u, `select * from public.my_quest_bonus()`)).rows[0] as { ready: boolean; claimed: boolean };
+  const today = (await q<{ quest: string }>(db, `select quest from public.quests_for(public.card_day()) order by ord`)).map((x) => x.quest);
+  assert.equal(today.length, 3);
+  // fake the three claims directly; the claim rules themselves are tested above
+  const claimed = (u: string, n: number) => db.query(`insert into public.quest_claims (user_id, day, quest) select $1, public.card_day(), x from unnest($2::text[]) x`, [u, today.slice(0, n)]);
+  const bonus = (u: string) => call(u, `select * from public.claim_quest_bonus()`);
+
+  // closed to anon, no direct write
+  for (const f of ['claim_quest_bonus()', 'my_quest_bonus()']) await assert.rejects(call(null, `select * from public.${f}`), /permission denied/, f);
+  await assert.rejects(call(a, `insert into public.quest_claims (user_id, day, quest) values ($1, current_date, 'bonus')`, [a]));
+
+  // before all 3: no bonus, status not ready; supplies and wallet untouched
+  await setSup(a, 1, 1);
+  const b0 = await bal(a);
+  assert.deepEqual(await status(a), { ready: false, claimed: false });
+  await assert.rejects(bonus(a), /notyet/);
+  await claimed(a, 2);
+  assert.equal((await status(a)).ready, false);
+  await assert.rejects(bonus(a), /notyet/);
+  assert.deepEqual([(await sup(a)).energy, (await sup(a)).tokens, await bal(a)], [1, 1, b0]);
+
+  // all 3: one energy and one token, once
+  await db.query(`delete from public.quest_claims where user_id = $1`, [a]); await claimed(a, 3);
+  assert.deepEqual(await status(a), { ready: true, claimed: false });
+  const r = (await bonus(a)).rows[0] as { energy: number; tokens: number };
+  assert.deepEqual([r.energy, r.tokens], [2, 2]);
+  assert.equal(await bal(a), b0);
+  assert.deepEqual(await status(a), { ready: true, claimed: true });
+  await assert.rejects(bonus(a), /claimed/);
+  assert.deepEqual([(await sup(a)).energy, (await sup(a)).tokens, await bal(a)], [2, 2, b0]); // second call changed nothing
+  // not mine, not yesterday: b has no claims
+  await assert.rejects(bonus(b), /notyet/);
+  assert.equal((await call(b, `select * from public.quest_claims`)).rows.length, 0);
+  await db.query(`update public.quest_claims set day = day - 1 where user_id = $1`, [a]);
+  assert.deepEqual(await status(a), { ready: false, claimed: false });
+  await assert.rejects(bonus(a), /notyet/);
+
+  // both parallel: exactly one wins
+  await db.query(`update public.quest_claims set day = day + 1 where user_id = $1`, [a]);
+  await db.query(`delete from public.quest_claims where user_id = $1 and quest = 'bonus'`, [a]);
+  await setSup(a, 0, 0);
+  const res = await Promise.allSettled([bonus(a), bonus(a)]);
+  assert.equal(res.filter((x) => x.status === 'fulfilled').length, 1);
+  assert.deepEqual([(await sup(a)).energy, (await sup(a)).tokens], [1, 1]);
+  assert.equal((await db.query(`select 1 from public.quest_claims where user_id = $1 and quest = 'bonus'`, [a])).rows.length, 1);
+
+  // overflow: energy 4 and tokens 3 pay 2 500 credits each, once, booked in the ledger; one full part only pays that part
+  await claimed(b, 3);
+  await setSup(b, 4, 3);
+  const bb = await bal(b);
+  const rb = (await bonus(b)).rows[0] as { energy: number; tokens: number };
+  assert.deepEqual([rb.energy, rb.tokens], [4, 3]);
+  assert.equal(await bal(b), bb + 5000);
+  assert.equal(await rewards(b), 5000);
+  await assert.rejects(bonus(b), /claimed/);
+  assert.equal(await bal(b), bb + 5000);
+  const c = await user(db); await claimed(c, 3); await setSup(c, 4, 0);
+  const bc = await bal(c);
+  const rc = (await bonus(c)).rows[0] as { energy: number };
+  assert.deepEqual([rc.energy, await bal(c) - bc], [4, 2500]);
+  assert.equal((await sup(c)).tokens, 1);
+
+  // quests pay credits only: a claimed quest leaves energy and tokens alone
+  for (const [id, cr] of [['pack', 1000], ['games3', 1000], ['stake5k', 1500], ['win2k', 2500], ['bonus3', 500], ['run', 2500], ['pick', 500]] as const) {
+    assert.equal((await one<{ c: number }>(db, `select public.quest_credits($1) c`, [id])).c, cr, id);
+  }
 }
 
 console.log('sql checks passed');

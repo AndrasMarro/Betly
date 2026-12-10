@@ -11,7 +11,7 @@ export type ShopItem = { id: string; kind: ItemKind; price: number; owned: boole
 /** Display names; profiles.title/frame store the item id. */
 export const ITEM_NAMES: Record<string, [string, string]> = {
   'theme-ember': ['Glut', 'Ember'], 'theme-jade': ['Jade', 'Jade'],
-  'back-copper': ['Kupferblech', 'Copper plate'], 'back-night': ['Nachtblau', 'Night blue'], 'back-gold': ['Goldprägung', 'Gold stamp'],
+  'back-copper': ['Kupferblech', 'Copper plate'], 'back-night': ['Nachtblau', 'Night blue'], 'back-silver': ['Silberprägung', 'Silver stamp'], 'back-obsidian': ['Obsidian', 'Obsidian'], 'back-rose': ['Roségold', 'Rose gold'], 'back-gold': ['Goldprägung', 'Gold stamp'],
   'title-collector': ['Sammler', 'Collector'], 'title-highroller': ['Hochstapler', 'High roller'], 'title-lucky': ['Glückspilz', 'Lucky one'], 'title-dealer': ['Kartengeber', 'Dealer'],
   'title-eagle-eye': ['Adlerauge', 'Eagle Eye'], 'title-master-sketcher': ['Meisterzeichner', 'Master Sketcher'],
   'title-bullseye': ['Volltreffer', 'Bullseye'], 'title-card-counter': ['Kartenzähler', 'Card Counter'],

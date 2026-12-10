@@ -6,12 +6,13 @@
   import { settings, ui } from '../lib/state.svelte';
   import { account, signIn } from '../lib/account.svelte';
   import { myFriends, type Friend } from '../lib/ranks.svelte';
-  import { CARD_SET_1, ALL_CARDS } from '../lib/cardSet1';
+  import { CARD_SET_1, ALL_CARDS, CARD_GROUPS, type CardGroup } from '../lib/cardSet1';
   import { loadCollection, toCard } from '../lib/cards.svelte';
   import { trades, loadTrades, offerTrade, acceptTrade, declineTrade, cancelTrade, friendAlbum, myFree, type Item, type Trade } from '../lib/trades.svelte';
   import Avatar from '../components/Avatar.svelte';
   import PlayerTag from '../components/PlayerTag.svelte';
   import BetlyCard from '../components/BetlyCard.svelte';
+  import RarityMark from '../components/RarityMark.svelte';
   import CardZoom from '../components/CardZoom.svelte';
 
   const L = (de: string, en: string) => (settings.lang === 'de' ? de : en);
@@ -30,6 +31,11 @@
   let give = $state<Record<string, number>>({});
   let want = $state<Record<string, number>>({});
   let zoom = $state<ReturnType<typeof toCard> | null>(null);
+  // compact filter for the pickers (shared by both sides)
+  let q = $state(''), fr = $state<string | null>(null), fg = $state<CardGroup | null>(null);
+  const RARS = ['common', 'uncommon', 'holo', 'ultra', 'gold'];
+  const GRPS = [...new Set(CARD_SET_1.map((d) => d.group))];
+  const shown = (d: (typeof CARD_SET_1)[number]) => (!q.trim() || d.name.some((n) => n.toLowerCase().includes(q.trim().toLowerCase()))) && (!fr || d.rarity === fr) && (!fg || d.group === fg);
   let hashTo = $state(new URLSearchParams(location.hash.split('?')[1] ?? '').get('to'));
 
   const list = $derived(
@@ -135,9 +141,18 @@
   </div>
 {/snippet}
 
+{#snippet filterBar()}
+  <div class="fbar">
+    <input class="fq" type="search" bind:value={q} placeholder={L('Suchen …', 'Search …')} aria-label={L('Kartenname', 'Card name')} />
+    <span class="fch">{#each RARS as r}<button type="button" class="fc" class:on={fr === r} aria-pressed={fr === r} aria-label={r} title={r} onclick={() => (fr = fr === r ? null : r)}><RarityMark rarity={r} size={11} /></button>{/each}</span>
+    <span class="fch">{#each GRPS as g}<button type="button" class="fc t" class:on={fg === g} aria-pressed={fg === g} onclick={() => (fg = fg === g ? null : g)}>{L(...CARD_GROUPS[g])}</button>{/each}</span>
+  </div>
+{/snippet}
+
 {#snippet picker(pool: Record<string, number>, sel: Record<string, number>)}
+  {@render filterBar()}
   <div class="pool">
-    {#each CARD_SET_1.filter((d) => pool[d.id] > 0) as d (d.id)}
+    {#each CARD_SET_1.filter((d) => pool[d.id] > 0 && shown(d)) as d (d.id)}
       <button class="cell" class:on={sel[d.id] > 0} onclick={() => bump(sel, d.id, pool[d.id])} aria-label={L(d.name[0], d.name[1])} aria-pressed={sel[d.id] > 0}>
         <BetlyCard card={toCard(d)} width={72} strength={0} />
         <span class="own">{pool[d.id]}</span>
@@ -318,6 +333,11 @@
   .m b, .sel { position: absolute; top: -5px; right: -5px; background: var(--accent); color: var(--accent-ink); font-size: .7rem; padding: 1px 6px; border-radius: 999px; }
   .none { color: var(--muted); font-size: .85rem; margin: 8px 0 0; }
   .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 16px; }
+  .fbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 8px; }
+  .fq { flex: 1 1 110px; min-width: 0; max-width: 170px; height: 26px; padding: 0 9px; font-size: .78rem; border-radius: 999px; border: 1px solid var(--line); background: var(--bg-2); color: var(--text); }
+  .fch { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+  .fc { display: inline-grid; place-items: center; min-width: 24px; height: 24px; padding: 0 7px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--muted); font: inherit; font-size: .68rem; cursor: pointer; }
+  .fc.on { border-color: var(--accent); color: var(--text); background: color-mix(in srgb, var(--accent) 16%, var(--surface)); }
   .pool { display: grid; grid-template-columns: repeat(auto-fill, minmax(80px, 1fr)); gap: 10px; max-height: 60vh; overflow-y: auto; padding: 6px; justify-items: center; }
   .cell { position: relative; background: none; border: 2px solid transparent; border-radius: 12px; padding: 2px; color: inherit; cursor: pointer; transition: border-color .2s var(--ease-snap), transform .2s var(--ease-snap); }
   .cell.on { border-color: var(--accent); }

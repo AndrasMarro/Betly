@@ -34,7 +34,7 @@
 {#snippet minis(ids: string[], w: number)}<span class="minis">{#each ids as id (id)}<BetlyCard card={toCard(DEF[id])} width={w} strength={0} />{/each}</span>{/snippet}
 
 <button type="button" class="trigger" aria-haspopup="dialog" aria-label={label || L('Deck wählen', 'Pick a deck')} onclick={() => (open = true)}>
-  <span class="t-head"><b>{shown}</b>{#if cur}<span class="ui-badge neutral mono">{deckCost(cur.cards)}/{budget}</span>{/if}<span class="chg muted">{L('ändern', 'change')}</span></span>
+  <span class="t-head"><b>{shown}</b>{#if cur}<span class="ui-badge neutral mono">{deckCost(cur.cards)}/{budget}</span>{/if}<span class="chg muted">{L('wechseln', 'switch')}</span></span>
   {#if curCards.length}{@render minis(curCards, 34)}{/if}
 </button>
 
@@ -75,7 +75,7 @@
   .trigger { display: grid; gap: 6px; justify-items: start; width: min(340px, 100%); padding: 8px 12px; border-radius: 12px; border: 1px solid var(--line-2); background: var(--bg-2); color: var(--text); font: inherit; text-align: left; cursor: pointer; transition: border-color .2s var(--ease-snap), transform .25s var(--spring-snappy); }
   .trigger:hover { border-color: var(--accent); }
   .t-head { display: flex; align-items: center; gap: 8px; width: 100%; }
-  .chg { margin-left: auto; font-size: .78rem; }
+  .chg { margin-left: auto; font-size: .8rem; font-weight: 700; color: var(--accent); }
   .minis { display: flex; gap: 3px; pointer-events: none; }
   .back { position: fixed; inset: 0; z-index: 400; background: #000a; animation: fade .25s var(--ease-snap) backwards; }
   .modal { position: fixed; z-index: 401; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(560px, calc(100% - 20px)); max-height: 88dvh; display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 12px; padding: 18px 16px; border-radius: 22px; background: var(--surface); border: 1px solid var(--line-2); box-shadow: 0 30px 80px -20px #000d; animation: pop .45s var(--spring-snappy) backwards; }

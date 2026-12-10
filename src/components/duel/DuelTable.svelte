@@ -102,7 +102,6 @@
 
 <section class="dt" bind:this={root}>
   <div class="felt" bind:clientWidth={width} style="--field-ico:1">
-    {#if d.field}<span class="motif" aria-hidden="true"><FieldIcon name={d.field} size={360} /></span>{/if}
 
     <header class="top">
       <div class="bar">
@@ -122,7 +121,7 @@
       <div class="score mono" aria-live="polite">
         <span class="me"><small>{L('Du', 'You')}</small><b>{score[0]}</b></span>
         <span class="colon">:</span>
-        <span class="foe"><b>{score[1]}</b><small>{L('Gegner', 'Foe')}</small></span>
+        <span class="foe"><small>{L('Gegner', 'Foe')}</small><b>{score[1]}</b></span>
       </div>
       <ol class="rounds" aria-label={L('Runden', 'Rounds')}>
         {#each Array(DECK) as _, i (i)}
@@ -249,7 +248,6 @@
   .felt { position: relative; isolation: isolate; display: flex; flex-direction: column; align-items: center; gap: 14px; padding: clamp(10px, 2.4vw, 26px); min-height: 100%; box-sizing: border-box; border-radius: 22px; overflow: hidden;
     background: radial-gradient(120% 90% at 50% 45%, #2c7a54 0%, #1d5a3d 45%, #0d2c1f 100%); box-shadow: inset 0 0 0 5px #5b3a1f, inset 0 0 0 7px #8a5e32, inset 0 0 120px 20px #000a; color: #f3f1e6; }
   .felt::before { content: ''; position: absolute; inset: 0; z-index: -1; background: repeating-linear-gradient(45deg, #ffffff06 0 2px, transparent 2px 5px); }
-  .motif { position: absolute; z-index: -1; left: 50%; top: 50%; transform: translate(-50%, -50%); color: #ffffff; opacity: .07; pointer-events: none; }
   .felt :global(.muted), .felt .score small, .felt .rounds small { color: #cfe3d6; }
 
   .top { align-self: stretch; display: grid; justify-items: center; gap: 8px; }

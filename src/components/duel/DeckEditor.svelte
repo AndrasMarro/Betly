@@ -260,8 +260,8 @@
   .cost { position: absolute; left: 4px; top: 4px; display: grid; place-items: center; min-width: 22px; height: 22px; padding: 0 4px; border-radius: 999px; background: #0c0d12e8; color: #fff; border: 1px solid #fff5; font-size: .78rem; line-height: 1; }
   .cost.hi { background: var(--gold); color: #1d1505; border-color: #fff8; }
 
-  .back { position: fixed; inset: 0; z-index: 1; background: #000b; animation: fade .25s var(--ease-snap) backwards; }
-  .pv { position: fixed; z-index: 2; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(720px, calc(100% - 20px)); max-height: calc(100dvh - 20px); overflow-y: auto; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 18px 28px; padding: 22px 18px; border-radius: 22px; background: var(--surface); border: 1px solid var(--line-2); box-shadow: 0 30px 80px -20px #000d; animation: pop .45s var(--spring-snappy) backwards; }
+  .back { position: fixed; inset: 0; z-index: 20; background: #000b; animation: fade .25s var(--ease-snap) backwards; }
+  .pv { position: fixed; z-index: 21; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(720px, calc(100% - 20px)); max-height: calc(100dvh - 20px); overflow-y: auto; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 18px 28px; padding: 22px 18px; border-radius: 22px; background: var(--surface); border: 1px solid var(--line-2); box-shadow: 0 30px 80px -20px #000d; animation: pop .45s var(--spring-snappy) backwards; }
   .pv .x { position: absolute; right: 10px; top: 10px; min-width: 36px; font-size: 1.2rem; line-height: 1; z-index: 1; }
   .info { display: grid; gap: 12px; justify-items: start; min-width: min(240px, 100%); }
   .info h3 { margin: 0; font-size: 1.4rem; }

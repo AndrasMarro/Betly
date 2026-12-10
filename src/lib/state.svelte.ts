@@ -13,7 +13,7 @@ const load = <T extends object>(key: string, def: T): T => {
 };
 
 export type Theme = 'noir' | 'midnight' | 'ivory' | 'ember' | 'jade';
-export type CardBack = 'tin' | 'copper' | 'night' | 'gold';
+export type CardBack = 'tin' | 'copper' | 'night' | 'silver' | 'obsidian' | 'rose' | 'gold';
 export type Lang = 'de' | 'en';
 
 export const settings = $state(

@@ -3,7 +3,7 @@
   import { onDestroy } from 'svelte';
   import { settings } from '../lib/state.svelte';
   import { account } from '../lib/account.svelte';
-  import { quests, loadQuests, claimQuest, supplies, loadSupplies } from '../lib/market.svelte';
+  import { quests, loadQuests, claimQuest, claimQuestBonus, supplies, loadSupplies } from '../lib/market.svelte';
   import { take } from '../lib/overflow';
   import { askExchange } from '../lib/exchange.svelte';
 
@@ -31,11 +31,17 @@
   async function claim(id: string) {
     if (qbusy) return;
     qbusy = true;
-    await loadSupplies();
-    const kind = quests.list.find((x) => x.quest === id)?.reward === 'energy' ? 'energy' : 'tokens';
-    const over = supplies.v ? take({ ...supplies.v }, { reward_kind: kind, reward: 1 }) : { energy: 0, tokens: 0 };
-    if ((over.energy || over.tokens) && !(await askExchange(over))) { if (alive) qbusy = false; return; }
     try { await claimQuest(id); } catch { /* message already shown */ }
+    if (alive) qbusy = false;
+  }
+  // all 3 claimed: 1 energy + 1 token, what does not fit turns into credits (asked first)
+  async function claimBonus() {
+    if (qbusy) return;
+    qbusy = true;
+    await loadSupplies();
+    const over = supplies.v ? take({ ...supplies.v }, { reward_kind: 'energy', reward: 1, extra_kind: 'tokens', extra: 1 }) : { energy: 0, tokens: 0 };
+    if ((over.energy || over.tokens) && !(await askExchange(over))) { if (alive) qbusy = false; return; }
+    try { await claimQuestBonus(); } catch { /* message already shown */ }
     if (alive) qbusy = false;
   }
   const done = $derived(quests.list.filter((q) => q.claimed).length);
@@ -43,7 +49,7 @@
   let root = $state<HTMLElement>();
   let btn = $state<HTMLButtonElement>();
   const close = (focus = true) => { open = false; if (focus) btn?.focus(); };
-  const anyReady = $derived(quests.list.some((q) => !q.claimed && q.progress >= q.goal));
+  const anyReady = $derived(quests.list.some((q) => !q.claimed && q.progress >= q.goal) || (quests.bonus.ready && !quests.bonus.claimed));
 </script>
 
 {#snippet list()}
@@ -58,12 +64,20 @@
           <span class="qb"><span class="bar" role="progressbar" aria-valuemin="0" aria-valuemax={q.goal} aria-valuenow={pr}><i style:width="{pr / q.goal * 100}%"></i></span><small class="mono">{pr}/{q.goal}</small></span>
         </div>
         <span class="rws">
-          <span class="rw {q.reward === 'energy' ? 're' : 'rt'}" title={q.reward === 'energy' ? L('Energie', 'Energy') : L('Tauschmarke', 'Trade token')}><CardIcon name={q.reward === 'energy' ? 'energy' : 'token'} size={14} />+1</span>
           {#if q.credits}<span class="rw rc" title="Credits"><CardIcon name="credits" size={14} />+{q.credits.toLocaleString('de-CH')}</span>{/if}
         </span>
         <button class="btn" onclick={() => claim(q.quest)} disabled={qbusy || q.claimed || q.progress < q.goal}>{q.claimed ? L('Abgeholt', 'Claimed') : L('Abholen', 'Claim')}</button>
       </div>
     {/each}
+    <div class="q bonus" class:fin={quests.bonus.claimed} class:ready={quests.bonus.ready && !quests.bonus.claimed}>
+      <span class="qi"><CardIcon name={quests.bonus.claimed ? 'check' : 'gift'} size={18} /></span>
+      <div class="qt"><span class="qn">{L('Alle 3 geschafft: 1 Energie + 1 Marke', 'All 3 done: 1 energy + 1 token')}</span></div>
+      <span class="rws">
+        <span class="rw re" title={L('Energie', 'Energy')}><CardIcon name="energy" size={14} />+1</span>
+        <span class="rw rt" title={L('Tauschmarke', 'Trade token')}><CardIcon name="token" size={14} />+1</span>
+      </span>
+      <button class="btn" onclick={claimBonus} disabled={qbusy || quests.bonus.claimed || !quests.bonus.ready}>{quests.bonus.claimed ? L('Abgeholt', 'Claimed') : L('Abholen', 'Claim')}</button>
+    </div>
   </div>
   <a class="guide" href="#/cards-guide/quests" onclick={() => close(false)}><CardIcon name="guide" size={14} />{L('Wofür sind Energie und Marken?', 'What are energy and tokens for?')}</a>
 {/snippet}

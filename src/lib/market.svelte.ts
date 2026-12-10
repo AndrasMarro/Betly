@@ -14,7 +14,7 @@ export type Ware = {
 };
 
 export const supplies = $state({ v: null as Supplies | null });
-export const quests = $state({ list: [] as Quest[], loaded: false });
+export const quests = $state({ list: [] as Quest[], loaded: false, bonus: { ready: false, claimed: false } });
 export const lucky = $state({ list: [] as Lucky[], loaded: false });
 export const market = $state({ list: [] as Ware[], loaded: false });
 
@@ -23,6 +23,7 @@ const WHY: Record<string, [string, string]> = {
   quest: ['Diese Aufgabe gibt es heute nicht.', 'That quest is not available today.'],
   progress: ['Ziel noch nicht erreicht.', 'Goal not reached yet.'],
   claimed: ['Schon abgeholt.', 'Already claimed.'],
+  notyet: ['Erst alle 3 Aufgaben abholen.', 'Claim all 3 quests first.'],
   energy: ['Keine Energie mehr. Morgen gibt es neue, oder hol dir welche über die Tagesaufgaben.', 'No energy left. More comes tomorrow, or earn some with the daily quests.'],
   offer: ['Dieses Angebot gilt nicht mehr.', 'This offer is no longer valid.'],
   slot: ['Diese Ware gibt es nicht.', 'That item does not exist.'],
@@ -56,7 +57,11 @@ export async function loadSupplies() {
 }
 export async function loadQuests() {
   if (!account.user) return;
-  try { quests.list = (await rpc('my_quests')) ?? []; quests.loaded = true; } catch { /* shown */ }
+  try { quests.list = (await rpc('my_quests')) ?? []; quests.bonus = ((await rpc('my_quest_bonus')) as { ready: boolean; claimed: boolean }[])?.[0] ?? { ready: false, claimed: false }; quests.loaded = true; } catch { /* shown */ }
+}
+export async function claimQuestBonus() {
+  supplies.v = sup(await rpc('claim_quest_bonus'));
+  await loadQuests();
 }
 export async function claimQuest(id: string) {
   supplies.v = sup(await rpc('claim_quest', { p_quest: id }));

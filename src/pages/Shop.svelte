@@ -17,7 +17,7 @@
   const KINDS: ItemKind[] = ['theme', 'cardback', 'title', 'frame'];
   const KIND_DE: Record<ItemKind, [string, string]> = { theme: ['Themes', 'Themes'], cardback: ['Kartenrücken', 'Card backs'], title: ['Titel', 'Titles'], frame: ['Rahmen', 'Frames'] };
   // offline catalog (not signed in): same ids and prices as the server
-  const PRICE: Record<string, number> = { 'theme-ember': 20000, 'theme-jade': 20000, 'back-copper': 8000, 'back-night': 8000, 'back-gold': 8000, 'title-collector': 10000, 'title-highroller': 10000, 'title-lucky': 10000, 'title-dealer': 10000, 'frame-silver': 15000, 'frame-gold': 15000, 'frame-neon': 15000 };
+  const PRICE: Record<string, number> = { 'theme-ember': 20000, 'theme-jade': 20000, 'back-copper': 8000, 'back-night': 12000, 'back-silver': 20000, 'back-obsidian': 35000, 'back-rose': 50000, 'back-gold': 80000, 'title-collector': 10000, 'title-highroller': 10000, 'title-lucky': 10000, 'title-dealer': 10000, 'frame-silver': 15000, 'frame-gold': 15000, 'frame-neon': 15000 };
   const kindOf = (id: string): ItemKind => (id.startsWith('theme') ? 'theme' : id.startsWith('back') ? 'cardback' : id.startsWith('title') ? 'title' : 'frame');
   const unlockSet = new Set(UNLOCK_TITLES.map((u) => u.id));
   const catalog = $derived(shop.loaded ? shop.list : Object.keys(ITEM_NAMES).filter((id) => !unlockSet.has(id)).map((id) => ({ id, kind: kindOf(id), price: PRICE[id], owned: false })));
@@ -50,7 +50,7 @@
     try { if (await setCosmetic(k, id) && alive) cur[k] = id; } finally { busy = false; }
   }
 
-  const SKIN = { 'back-copper': 'copper', 'back-night': 'night', 'back-gold': 'gold' } as const;
+  const SKIN = { 'back-copper': 'copper', 'back-night': 'night', 'back-silver': 'silver', 'back-obsidian': 'obsidian', 'back-rose': 'rose', 'back-gold': 'gold' } as const;
   const BACK_STD = 'tin' as const;
   const sample = toCard(CARD_SET_1[0]);
   const initial = $derived((settings.name[0] ?? '?').toUpperCase());
@@ -132,7 +132,7 @@
 
   {#if kind === 'title'}
     <div class="ui-head sect"><h2>{L('Freischaltbare Titel (Erfolge)', 'Unlockable titles (Achievements)')}</h2><span class="ui-sub">{L('Diese Nametags können nicht gekauft werden — du schaltest sie über spezielle Erfolge frei.', 'These nametags cannot be bought — unlock them through special achievements.')}</span></div>
-    <div class="ui-grid grid">
+    <div class="grid ugrid">
       {#each UNLOCK_TITLES.filter((u) => !u.pending || owns(u.id)) as u, i (u.id)}
         {@const eq = cur.title === u.id}
         {@const have = owns(u.id)}
@@ -143,7 +143,7 @@
           <div class="row">
             {#if !have}
               <span class="cprice mut">{g ? gameName(g) : u.game}</span>
-              <a class="btn sm ghost" href="#/achievements">{L('Erfolg', 'Achievement')}</a>
+              <a class="ui-pill ach" href="#/achievements" title={L('Zum Erfolg', 'Go to achievement')} aria-label={L('Zum Erfolg', 'Go to achievement')}><CardIcon name="trophy" size={16} /></a>
             {:else}
               <span class="ui-badge ok"><CardIcon name="check" size={14} /> {eq ? L('Angelegt', 'Equipped') : L('Freigeschaltet', 'Unlocked')}</span>
               {#if !eq}
@@ -170,11 +170,17 @@
   .cprice { display: inline-flex; align-items: center; gap: 7px; font-weight: 650; font-size: .85rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .sect { margin-top: 26px; }
   .it.locked { opacity: .72; }
-  .cprice.mut { color: var(--muted); font-size: .78rem; font-family: inherit; }
+  .cprice.mut { color: var(--muted); font-size: .78rem; font-family: inherit; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+  .it { min-width: 0; }
+  .chead { overflow-wrap: anywhere; }
+  .ugrid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, 200px); justify-content: start; }
+  .ugrid .row { flex-wrap: wrap; }
+  .ach { flex: none; width: 34px; height: 34px; padding: 0; border-radius: 50%; display: inline-grid; place-items: center; border: 1px solid var(--line-2); background: var(--surface); color: var(--gold); }
+  @media (hover: hover) { .ach:hover { border-color: var(--gold); } }
   .sw { display: flex; width: 100%; height: 64px; border-radius: 10px; overflow: hidden; border: 1px solid var(--line-2); }
   .sw i { flex: 1; }
   .tag { display: grid; gap: 2px; padding: 8px 14px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line-2); }
   .tag em { font-style: normal; font-size: .7rem; color: var(--gold); }
   .av { --pfp-bg: var(--surface-2); --s: 64px; width: 64px; height: 64px; border-radius: 50%; display: grid; place-items: center; font-style: normal; font-weight: 700; font-size: 1.5rem; background: var(--surface-2); color: var(--text); }
-  @media (max-width: 560px) { .row { gap: 4px; } .grid { --min: 130px; gap: 10px; } .it { padding: 10px; } .pv { padding: 8px; } }
+  @media (max-width: 560px) { .ugrid { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px; } .row { gap: 4px; } .grid { --min: 130px; gap: 10px; } .it { padding: 10px; } .pv { padding: 8px; } }
 </style>

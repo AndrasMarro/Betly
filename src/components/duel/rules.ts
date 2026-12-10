@@ -29,7 +29,7 @@ export const cardFinal = (id: string, deck: readonly string[], field: CardGroup 
   return { ...c, power: f[0], stats: c.stats.map((s, i) => [s[0], s[1], f[i + 1]] as [string, string, number]) };
 };
 export { values, FIELD, SYNERGY };
-/** Name of value k on a card, as printed on it: Power, then the two group stats; cards without own stats say Power for all three. */
+/** Name of value k on a card, as printed on it: Power, then the two stats of its group. */
 export const statLabel = (c: SetCardDef, k: number) => (k > 0 && STAT_LABELS[c.group] ? L(...STAT_LABELS[c.group]![k - 1]) : L('Kraft', 'Power'));
 
 export type Stage = {

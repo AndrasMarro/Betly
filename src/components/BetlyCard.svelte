@@ -32,6 +32,9 @@
     tin: ['#c79a5c', '#a67a44', '#aab3bd', '#6f7a86', '#4a535e', '#2b3139', '#2d3640', '#10151b', '#f1f3f5', '#8a949f', '#3d454e', '#d9dee3', '#b8302a', '#1a2028'],
     copper: ['#7a4a2a', '#5c3519', '#e0a070', '#b0653a', '#6e3a20', '#3a1d0e', '#4a5e50', '#1c2a24', '#ffd9b8', '#c0764a', '#6a3a22', '#5fb89a', '#3f8f78', '#2a140a'],
     night: ['#1a2442', '#101a33', '#34508c', '#1c2d5c', '#0d1733', '#050a1a', '#1a2750', '#070c1f', '#e8eeff', '#8fa6e0', '#34457a', '#aebbe8', '#3a2f7a', '#aebbe8'],
+    silver: ['#6e7680', '#4f5660', '#f2f5f8', '#b9c1ca', '#6c7480', '#2f353d', '#58606b', '#1c2128', '#ffffff', '#c8d0d8', '#6c7480', '#ffffff', '#3a6fb8', '#1c2128'],
+    obsidian: ['#1b1b22', '#101015', '#4b3f66', '#2a2338', '#14101c', '#07060b', '#241c34', '#07060b', '#efe6ff', '#9a88c4', '#3c3256', '#b79cf0', '#7a3fd0', '#d9ccff'],
+    rose: ['#9a5a54', '#7a423d', '#ffd9cc', '#e3a190', '#a8645a', '#5a2e2a', '#7a4640', '#2e1513', '#fff0ea', '#efb8a8', '#a8645a', '#ffe3d8', '#2f8f7e', '#2e1513'],
     gold: ['#8a6a1c', '#6b4f10', '#fbe7a1', '#d9a937', '#8c6414', '#4a3208', '#6a4a10', '#2a1c04', '#fffbe0', '#e8c25a', '#8a6414', '#fff0b0', '#b8302a', '#3a2606'],
   };
   const pal = $derived(PAL[sk]);
@@ -123,8 +126,19 @@
           <rect x="7" y="7" width="86" height="126" rx="3" fill="none" stroke={pal[11]} stroke-opacity=".4" stroke-width=".35"/>
           <circle cx="50" cy="70" r="40" fill="url(#bk-{sk}-glow)"/>
           <g transform="translate(50 70)" fill="none" stroke={pal[11]} stroke-opacity=".28" stroke-width=".3">
-            {#each Array(12) as _, i}<ellipse rx="38" ry="13" transform="rotate({i * 15})"/>{/each}
-            <circle r="38"/><circle r="31"/>
+            {#if sk === 'obsidian'}
+              {#each Array(7) as _, i}<path d="M{-42 + i * 14} -60L{-42 + i * 14 + 60} 0L{-42 + i * 14} 60M{-42 + i * 14} -60L{-42 + i * 14 - 60} 0L{-42 + i * 14} 60"/>{/each}
+              <circle r="38"/>
+            {:else if sk === 'rose'}
+              {#each [38, 34, 30, 26, 22] as r}<circle {r} stroke-dasharray={r > 30 ? '2 1.4' : 'none'}/>{/each}
+              {#each Array(24) as _, i}<path d="M0 -38V-31" transform="rotate({i * 15})"/>{/each}
+            {:else if sk === 'silver'}
+              {#each Array(18) as _, i}<path d="M0 0V-38" transform="rotate({i * 20})"/>{/each}
+              <circle r="38"/><circle r="31"/>
+            {:else}
+              {#each Array(12) as _, i}<ellipse rx="38" ry="13" transform="rotate({i * 15})"/>{/each}
+              <circle r="38"/><circle r="31"/>
+            {/if}
           </g>
           <g transform="translate(50 70)">
             <circle r="25" fill="url(#bk-{sk}-chip)" stroke="#0006" stroke-width=".5"/>
