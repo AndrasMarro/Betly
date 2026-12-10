@@ -1,6 +1,6 @@
 # Konzept Kartenset Serie 3 «Bleiglas»
 
-Stand: 8.12.2026, Entwurf zum Abnicken. Bilder lokal mit **FLUX 3 Image Klein**, Rahmen, Name und Werte zeichnet weiterhin der Code.
+Stand: 10.12.2026, **entschieden: Bleiglas**. Die Bilder erzeugt Andras selbst mit FLUX (eigener Chat); Bilder lokal mit **FLUX 3 Image Klein**, Rahmen, Name und Werte zeichnet weiterhin der Code.
 
 ## Idee
 
@@ -11,7 +11,6 @@ Warum der Stil passt:
 - Er bleibt bei 600 × 840 px und kleinem Vorschaubild lesbar.
 - Er passt zur Karte: Holo wird irisierendes Glas, Gold wird Blattgold.
 
-Alternative, falls dir Glas zu feierlich ist: **«Risodruck-Nachtmarkt»** (drei Druckfarben, grobes Korn, versetzter Druck). Frecher, aber das Korn macht die Dateien grösser.
 
 ## Seltenheit sieht man im Glas
 
@@ -99,11 +98,9 @@ for card in json.load(open("serie3.json", encoding="utf-8")):
         img.save(f"out/{card['id']}-{seed}.png")
 ```
 
-## Hardware (bitte klären)
+## Hardware
 
-- Die Modellkarte nennt für den Referenzcode **25 bis 31 GB** Grafikspeicher. Quantisierte ComfyUI-Versionen sollen laut Dritten ab etwa 8 GB (NVIDIA) laufen, nicht selbst geprüft.
-- Dein Windows-Rechner meldet nur eine **integrierte AMD-Grafik** (62 GB RAM). Darauf wäre es sehr langsam oder gar nicht lauffähig, und das Skript oben setzt eine NVIDIA-Karte (`cuda`) voraus.
-- Hat der Linux-Rechner eine eigene Grafikkarte, nimm den. Welche?
+Erzeugung läuft bei Andras (eigener Chat/Rechner). Für das Repo zählt nur das Ergebnis: Bilder nach Ablieferung-Regeln oben.
 
 ## Lizenz
 
@@ -113,10 +110,16 @@ FLUX Kommunity License: Bilder dürfen genutzt werden, solange der Jahresumsatz 
 
 Migration mit den 42 Karten und eigenem Pack «Bleiglas», Texte DE/EN, Album-Reiter für Serie 3, Rahmen in Bleirute. Preise und Chancen rechne ich vorher nach.
 
-## Offen für dich
+## Ablieferung an das Repo
 
-1. Bleiglas oder Risodruck?
-2. 42 Karten und diese vier Fraktionen in Ordnung?
-3. Welcher Rechner mit welcher Grafikkarte?
+1. Bilder als `src/assets/cards/<id>.webp` (600 × 840, WebP Q80, < 60 KB), Dateiname = Karten-ID (Vorschlag: `s3-<fraktion>-<nr>`, z. B. `s3-wache-01`).
+2. Dazu `docs/serie3.json` mit `[{ "id", "name_de", "name_en", "fraktion", "seltenheit", "seed" }]`, damit Migration und Texte daraus entstehen.
+3. Danach: Migration, Pack «Bleiglas», Album-Reiter, Bleiruten-Rahmen, Preise und Chancen (economist).
+
+## Entschieden
+
+- Stil: **Bleiglas**.
+- 42 Karten in vier Fraktionen wie oben (änderbar, solange die Bilder noch nicht fertig sind).
+- Bilder: Andras mit FLUX, eigener Chat.
 
 Quellen: [Modellkarte](https://huggingface.co/black-forest-labs/flux-3-image-klein) · [Lizenz](https://huggingface.co/black-forest-labs/flux-3-image-klein/blob/main/LICENSE.md)

@@ -7,13 +7,13 @@ Offene Punkte, die noch nicht umgesetzt sind. Nach jedem Auftrag werden sie als 
 ## Offen
 - [ ] **[Andras]** Neues Quartett-Duell angemeldet spielen: Decks bauen, Kampagne, erschöpfte Karten, Belohnungen und Boss-Pack, Schwierigkeit (nur simuliert abgestimmt), neue Tresor-Navigation.
 - [ ] **[Andras]** Pappkameraden Endlos anspielen: Schwierigkeit, Erfolgsziele (10 und 25 Räume), Koop, 3D-Ansicht; der Lauf soll in der Rangliste erscheinen.
-- [ ] **[Andras: Entscheid]** Kartenset Serie 3 (`docs/konzept-kartenset-3.md`): Bleiglas oder Risodruck, 42 Karten, und auf welchem Rechner mit welcher Grafikkarte erzeugt wird (der Windows-Rechner hat nur integrierte AMD-Grafik).
 - [ ] **[Andras]** Läufe sofort prüfen (Token hinterlegt, Start aus der Datenbank geprüft): einmal Crossy oder Snake spielen und schauen, dass der Lauf nach etwa einer Minute bestätigt ist. Läuft der Token ab, ihn mit `vault.update_secret` ersetzen.
 - [ ] **[Andras]** v3.35.0 angemeldet ansehen: Hold'em-Startauswahl, Versicherung mit J/N, Tagesbonus bei Wortjagd, Snake, Slot des Tages und Lotto.
 - [ ] **[Andras]** v3.34.0 angemeldet ansehen: Tauschfrage bei vollem Speicher (Erfolge, Tagesaufgaben), Aufgaben-Felder, Erfolgsliste im Spiel bis unten scrollen, Zerlegen-Übersicht im Arsenal, Tagesspiel-Bonus nach einem Gewinn (Migration 034 ist ausgeführt).
 - [ ] **[Andras]** Erfolg bei vollem Speicher abholen und Tagesaufgaben-Credits ansehen (Migration 031 ist ausgeführt).
 - [ ] **[extern ok, Plan zuerst]** Bank mit Zinsen (Spielgeld anlegen, Zins pro Tag, Obergrenze gegen Ausnutzen) und Börse mit Anleihen/Aktien in Betly – vorher Konzept in `docs/` und Ökonomie-Rechnung (economist), dann Migration + UI.
-- [ ] **[Andras]** Neue Kartensets (Serie 3 …): Motive, Raritäten, Packs; erstellt Andras selbst.
+- [ ] **[Andras]** Serie 3 «Bleiglas»: 42 Bilder mit FLUX erzeugen und nach `docs/konzept-kartenset-3.md` (Abschnitt Ablieferung) ins Repo legen.
+- [ ] **[extern ok, nach den Bildern]** Serie 3 einbauen: Migration, Pack «Bleiglas», Album-Reiter, Bleiruten-Rahmen, Preise/Chancen nachrechnen.
 - [ ] **[Andras]** Die 6 Replay-Spezial-Erfolge testen, Migration 032 ist ausgeführt (Crossy 15 Münzen, 2048 1024/2048, Tetris Vierer-Reihe, Tanks Boss & 100 Abschüsse).
 - [ ] **[Andras]** v3.50.0 angemeldet ansehen: Session-Feld bei den Slots, vor allem der erhaltene Bonus beim Slot des Tages (nur mit nachgestelltem Server geprüft).
 - [ ] **[Andras]** v3.49.0 angemeldet ansehen: Spezial-Erfolge im Casino und in Party-Spielen (Meldung nach der Runde, Abholen unter «Erfolge»), auch einmal als Gast in einem Raum (Jass, Durak). Im Browser noch nicht gesehen: Blackjack mit 5 Karten, Hold'em, Wortjagd, Schiffe, Stadt Land Fluss, Kritzelpost, Tetris.
