@@ -9,6 +9,7 @@ Betly folgt [Semantic Versioning](https://semver.org/lang/de/): `MAJOR.MINOR.PAT
 
 Jede Version gehört zu einem Commit (Kurz-Hash in der Liste); `bash scripts/tag-versions.sh` setzt dafür die Git-Tags `vX.Y.Z` und pusht sie. Die Version steht auch in `package.json` und klein im Footer der Seite. Die drei Commits mit dem vorläufigen Präfix `v2.1.10a` sind nachträglich als 2.20.0, 2.20.1 und 2.21.0 eingeordnet.
 
+- **3.50.3** (2027-01-01) Geteilte Links zu Betly zeigen jetzt Bild, Titel und Beschreibung
 - **3.50.2** (2027-01-01) Build-Werkzeug Vite aktualisiert, behebt eine kritische Sicherheitslücke im Entwicklungsserver
 - **3.50.1** (2026-12-10) Doku: Kartenset Serie 3 als «Bleiglas» entschieden, Ablieferung der Bilder beschrieben
 - **3.50.0** (2026-12-10) Slots: Session-Feld mit Plus/Minus, den letzten 8 Gewinnen (Betrag und Vielfaches des Einsatzes) und dem wirklich gutgeschriebenen Tagesbonus, bei den übrigen Automaten mit Hinweis auf den Slot des Tages; Walzen bleiben ohne Verbindung nicht mehr hängen
